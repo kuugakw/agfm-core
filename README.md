@@ -465,7 +465,7 @@ transitions 日志，返回 `DoctorReport { healthy, checked_files, issues }`；
 
 ## 测试与质量门禁
 
-当前 checkout 在 WSL Debian（Rust 1.85.1）上验证：
+主要面向 **Windows**（`x86_64-pc-windows-msvc`）。已在 Windows + Rust 1.85.1 上验证过以下命令；同一套测试也在 WSL Debian 的 Rust 1.85.1 上跑通过，CI 只跑 `windows-latest`：
 
 ```bash
 cargo fmt --all --check
@@ -507,7 +507,7 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 - [ ] 长文档分块与 chunk 级评分、可选真实 embedding / reranker trait；
 - [ ] 可选 HTTP / MCP 适配层（独立 opt-in crate，不进入核心依赖）；
 - [ ] 与原型 `rag_index/documents` 的一键导入命令；
-- [ ] 在 Windows / macOS CI 上的真实运行记录与基准数据（延迟、召回、体积）。
+- [ ] 基准数据（延迟、召回、体积）与规模压测。
 
 设计取舍的详细解释见 [`docs/DESIGN.md`](docs/DESIGN.md)；版本变化见 [`CHANGELOG.md`](CHANGELOG.md)。
 

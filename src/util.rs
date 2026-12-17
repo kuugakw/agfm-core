@@ -1,6 +1,6 @@
 //! 纯工具函数：时间戳、去重 ID、token 估算、文件名脱敏、原子写入。
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -212,7 +212,7 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 #[cfg(unix)]
 fn sync_parent_dir(parent: &Path) {
     // 目录 fsync 只在 Unix 上可用；失败不影响已完成的 rename。
-    if let Ok(dir) = File::open(parent) {
+    if let Ok(dir) = fs::File::open(parent) {
         let _ = dir.sync_all();
     }
 }
