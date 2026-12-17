@@ -21,14 +21,14 @@ Python 原型（`prototype` 分支，已冻结、不再更新）重构为独立�
 ```toml
 # Cargo.toml
 [dependencies]
-ai-game-for-memory = { git = "https://github.com/kuugakw/ai-game-for-memory", tag = "v0.1.0" }
+ai-game-for-memory = "0.1.0"
 ```
 
 ```bash
-cargo install --git https://github.com/kuugakw/ai-game-for-memory --tag v0.1.0 --locked
+cargo install ai-game-for-memory --version 0.1.0 --locked
 ```
 
-crates.io 尚未发布。
+也可以在 [crates.io](https://crates.io/crates/ai-game-for-memory/0.1.0) 查看本版本。
 
 ## 验证
 
