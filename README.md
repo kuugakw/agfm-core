@@ -3,7 +3,7 @@
 [![tests](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Status](https://img.shields.io/badge/status-0.1.0%20%C2%B7%20beta-blue.svg)]()
+[![Release](https://img.shields.io/badge/release-0.1.0-blue.svg)](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.0)
 
 > 给**本地 / 离线 AI 应用与游戏**用的分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
 >
@@ -12,7 +12,7 @@
 
 **仓库**：<https://github.com/kuugakw/ai-game-for-memory> · **crate**：`ai-game-for-memory` · **库导入名**：`ai_game_for_memory` · **命令行**：`agfm`
 
-> 当前 `main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。尚未发布到 crates.io / 新 tag。
+> 当前版本 **0.1.0**（[GitHub Release](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.0)）。`main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。crates.io 尚未发布。
 
 ---
 
@@ -79,9 +79,12 @@ NAS / Git 同步、SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH �
 ### 作为库使用
 
 ```toml
-# Cargo.toml（在仓库根目录用 path 依赖；发布到 crates.io 后可换成版本号）
+# Cargo.toml：从 GitHub Release tag 依赖（crates.io 尚未发布）
 [dependencies]
-ai-game-for-memory = { path = "../ai-game-for-memory" }
+ai-game-for-memory = { git = "https://github.com/kuugakw/ai-game-for-memory", tag = "v0.1.0" }
+
+# 或在仓库根目录用本地 path 依赖：
+# ai-game-for-memory = { path = "../ai-game-for-memory" }
 ```
 
 ```rust
@@ -165,7 +168,9 @@ cargo run --example demo
 ### 作为命令行工具使用
 
 ```bash
-cargo install --path .        # 安装出 agfm；或 cargo run -- ...
+# 直接安装 v0.1.0（仓库根目录也可用 cargo install --path .）
+cargo install --git https://github.com/kuugakw/ai-game-for-memory --tag v0.1.0 --locked
+
 agfm -w save_001_memory stage action "进入酒馆" --source game_loop
 agfm -w save_001_memory archive
 agfm -w save_001_memory remember "酒馆老板叫老约翰" --category world_facts --source dialogue

@@ -1,6 +1,6 @@
 # 更新记录
 
-## 0.1.0 — Rust 重写（当前 `main` 分支）
+## 0.1.0 — 2026-12-17 · 首个 Rust 版本
 
 Python 原型重构为独立的 Rust 记忆引擎（库 `ai_game_for_memory` + CLI `agfm`）。
 
