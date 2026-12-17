@@ -90,13 +90,18 @@
   得到 `MemoryError::Locked`。锁由 OS 在进程崩溃时释放，锁文件保留（删除它会引入 inode 竞态）。
 - **整文件状态**（meta、context、知识文档、快照、行为、决策审查）用 `write_atomic`：
   写同目录临时文件 → `sync_all` → rename 覆盖 →（Unix）fsync 父目录。
-- **只追加日志**（staging / archival / transitions）按行写并 flush。读取容忍坏行；写入前
-  `repair_trailing_newline` 修复上一次崩溃留下的半行。重启后 staging 从已有文件行数恢复 `entry_index`，
-  保证新 `dedup_id` 不撞旧 ID。
+- **只追加日志**（staging / archival / transitions）按行写并 flush。读取按字节切行：单行非法 UTF-8
+  只记为该行损坏，不会让整个文件不可读；写入前 `repair_trailing_newline` 修复上一次崩溃留下的半行。
+  重启后 staging 从已有文件字节行数恢复 `entry_index`，保证新 `dedup_id` 不撞旧 ID；写失败后关闭并
+  丢弃行数缓存，下次重新修复尾部。`MemoryHub::stage` 随后写上下文失败时会截断回滚刚追加的 staging 行。
 - 不把错误打印后吞掉：库返回 `Result`；读取时跳过坏行是可用性策略，`doctor()` 把跳过的每一处明确列出来。
 
 边界：JSONL 追加没有逐条 fsync；一次归档跨多个分类文件不是全局原子事务，靠 per-category `dedup_id`
-幂等重放收敛。这是“本地优先、进程崩溃安全”的务实取舍，而不是数据库级保证。
+幂等重放收敛。状态与日志也不是数据库事务，而是在每个可恢复的 I/O 失败点做内存回滚或撤销刚写文件
+（例如上下文、知识删除）。行为状态使用 `pending_transition` 写前意图：先原子写入“新状态 + pending”，
+再追加带同一 `transition_id` 的日志，最后清除 pending；状态与日志之间任何位置中断，下一次打开都会
+按日志中是否已有该 ID 来补写或清除，不重复、不静默丢失。`append_json_lines` 在写入 / flush 失败时
+截断回原长度。这是“本地优先、进程崩溃安全”的务实取舍，而不是数据库级保证。
 
 ### 3.3 Staging → Archival：幂等靠 dedup_id，不靠 marker
 
@@ -107,6 +112,8 @@
 
 同一记录允许被显式归档到多个分类（各分类独立去重）；自动路由按 `CoarseType` 唯一映射到
 `ArchiveCategory`；`unknown → action_logs`。`ui_maps`、`snapshots` 保留给显式归档。
+`ArchivalStats.failed` 同时统计无法解析的坏行与缺少 `dedup_id` 的记录；任一 `failed > 0` 时
+`full_cleanup` 不删除任何过期 staging 文件，避免把尚未归档或可人工抢救的坏行连同源文件一起删掉。
 
 ### 3.4 状态与知识分开
 
@@ -135,6 +142,10 @@
   - 跨分类相同文本不算冲突；
 - 被拦下的写入不留任何痕迹（不写待处理队列）；调用方根据返回的 `similarity / conflict_reason / doc` 决定；
 - `needs_confirmation` 是正常返回而非 `Err`：它需要宿主的交互决策，不是技术失败。
+
+完全相同判断位于阈值开关之外：`conflict_threshold = 0` 只关闭“相似但不相同”的拦截，不关闭重复写入的
+幂等去重。`unchanged` 只比较正文，不会应用本次请求里的 `verified / source / tags / evidence` 等元数据
+修改；升级确认状态使用 `confirm_knowledge`。
 
 局限：Jaccard 是词面集合相似度，可能把“A 杀了 B”和“B 杀了 A”当成相似（bag-of-words 的经典盲点），
 也可能漏掉完全改写措辞的冲突。它的定位是提示人工确认，不是自动事实核验。`0` 可关闭相似文本拦截
@@ -172,12 +183,16 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   向量通道只给与查询共享至少一个 token 的哈希文档非零分，避免哈希碰撞把零共享词的文档拉进来。
 - **hybrid**：不再对分数做 min-max 线性混合（对分数量纲 / 离群值敏感），改为 RRF：
   `score = Σ weight / (10 + rank)`，BM25 权重 1.0，向量权重 `hybrid_vector_weight`（默认 0.5）。
-  只有进入某通道正分排名才拿该通道的贡献。
+  只有进入某通道正分排名才拿该通道的贡献；权重为 0 时不建立向量排名，不返回零分向量命中。
 - **trust**：最终得分乘文档 trust 权重；`bm25_rank / vector_rank` 仍报告通道内原始名次。
 - **外部向量**：文档带 `vector` 则标记为 external；只有调用方提供 `query_vector` 时才参与向量通道。
   没有 `query_vector` 时外部向量文档不参与向量通道（避免把哈希查询向量和外部空间混算）。
-  两套向量可以共存：一次查询只走其中一种空间。
-- **摘要**：`snippet` 取最长命中 token 的首个出现位置，向前 1/3 窗口、向后取满 max 160 字符，两端加 `…`；
+  两套向量可以共存：一次查询只走其中一种空间。`query_vector` 必须非空且全部有限，并与每个参与比较的
+  外部文档向量严格同维；`text::cosine` 不再截断比较不同长度向量，维度不一致返回 `InvalidInput`。
+  写入端还要求整个知识库只使用一种外部向量维度，之后的 `remember` 若维度不同直接返回 `InvalidInput`。
+- **摘要**：`snippet` 对整串做与索引相同的 NFKC + 小写来定位最长命中 token，再用原文前缀规范化后
+  的字符数二分映射回原文位置（处理 `İ` 扩张、`e + ◌́ → é` 之类跨字符规范化），向前 1/3 窗口、
+  向后取满 max 160 字符，两端加 `…`；
   完整正文照旧在 `text`。没有做长文档分块（列在后续方向）。
 
 ### 3.8 上下文窗口
@@ -187,20 +202,28 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - `current_tokens` 严格定义为各条目 `estimate_tokens(entry.text + "\n")` 之和；`add` 的淘汰循环保证
   `current_tokens <= max_tokens`；单条超过整个窗口时先二分找最长可容纳前缀再加 `…[truncated]`；
 - 淘汰按 `keep = max(1, floor(len * (1 - eviction_ratio)))`，一次淘汰最旧若干条，再重算 tokens；
-- 每个变更都 `write_json_atomic`。`clear_context` 的快照逻辑在 Hub 层（组件不互相调用）：
+- 每个变更都 `write_json_atomic`，写盘失败会把内存状态恢复到调用前（`add / clear / restore_*`）；
+  `clear_context` 的快照逻辑在 Hub 层（组件不互相调用）：
   默认先 `create_snapshot("before_context_clear", …, include_context=true)` 再清空；
 - 恢复快照的上下文是原样替换（包括空 → 清空）；它可能超过当前更小的 `max_tokens`，下一次 `add` 时按新上限淘汰。
+  极小但合法的 `context_eviction_ratio` 被浮点舍入成“一条都不淘汰”时，`evict_once` 会在多条时强制至少淘汰一条。
 - `context_state.json` 兼容原型扁平文本：`{context_window, context_tokens}` → 按非空行转为条目、重算 tokens。
 
 ### 3.9 错误与体检
 
 - `MemoryError`：`Io / Json / Config / InvalidInput / Locked / NotFound / Corrupt / UnsupportedFormat`；
 - 读路径对坏行宽容（可用性），体检对坏行严格（可诊断性）；两者配合而不是互相替代；
-- `meta.json` 的 `schema_version` 大于当前支持值直接拒绝打开（不拿旧规则写新格式）。
+- `meta.json` 必须匹配 `format` 且含合法整数 `schema_version`；大于当前支持值直接拒绝打开（不拿旧规则写新格式），
+  缺失或类型错误按 `Corrupt` 拒绝；
+- `diagnose_workspace(path)` 是独立只读的体检入口：不构造 `MemoryHub`、不取独占锁、不创建目录或文件。
+  `MemoryHub::doctor()` 转调它。因此 `meta.json` / `context_state.json` 损坏时 CLI 仍能得到报告并以 2 退出；
+  目录或目录项读取失败也进入 issues，不会被当成空目录。
+  不取锁意味着与活跃写者并发时，正在追加的 JSONL 尾行可能被报告为损坏；需要稳定结果时应在写者空闲时运行。
 
 ## 4. 不变量
 
-1. 同一 workspace 同时只有一个 `MemoryHub`；锁在 drop 时释放。
+1. 同一 workspace 同时只有一个 `MemoryHub`；锁在 drop 时释放。各上层 Store 的构造器是 crate 内部可见，
+   外部只能通过 `MemoryHub` 访问；删除快照、清空等写方法都要求 `&mut self`。
 2. `context.current_tokens == sum(entry.tokens)` 且 `<= max_tokens`（恢复超大历史快照后的下一次 add 前例外）。
 3. 每次 staging `append` 成功才推进 `entry_index`；`dedup_id` 在 workspace 搬迁后不变。
 4. 归档对 `(category, dedup_id)` 幂等：重复 `process_archival` 不新增 `ARCHIVE_ENTRY`。
@@ -209,7 +232,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 7. 决策审查的 `audit.advisory_only == true`，结论只由结构字段决定。
 8. 所有 `snapshot_id` / `doc_id` 等不受信任字符串都不能逃出各自目录（`safe_stem` / `hashed_stem` /
    `is_safe_snapshot_id`）。
-9. 空文本、空分类、非法枚举、越界 confidence、非法向量等一律 `MemoryError::InvalidInput` / `Config`，不静默降级。
+9. 空文本、空分类、非法枚举、越界 confidence、空或非有限向量、维度不一致的查询向量等一律
+   `MemoryError::InvalidInput` / `Config`，不静默降级。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -231,10 +255,13 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - 单元测试贴着实现（37）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
   `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计。
-- 集成测试只走公共 API（51）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
-  provenance / 冲突闸门 / 结构化决策 / 报告与退出码；
+- 集成测试只走公共 API（70）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+  provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
+  等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
+  行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
-- 文档测试保证 README / lib 文档里的最小例子可编译运行。
+- 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README 里的较长代码块目前由人工检查，
+  没有接进 `cargo test`。
 
 ## 7. 后续工作（开放问题）
 
@@ -244,4 +271,4 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 3. **生命周期**：模型写入的低价值知识永久保留？需要 TTL / 重要度 / 归档（参考插件但简化）。
 4. **更强的冲突判定**：按槽位 / 属性检测（“HP 上限 = 100 → 200”）而不仅靠 Jaccard；需要领域结构。
 5. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-6. **平台**：主要面向 Windows；已在 Windows（MSVC，Rust 1.85.1）与 WSL Linux 上验证 fmt / clippy / 89 项测试 / demo，CI 只跑 `windows-latest`；macOS 未验证。
+6. **平台**：主要面向 Windows；已在 Windows（MSVC，Rust 1.85.1）与 WSL Linux 上验证 fmt / clippy / 108 项测试 / demo，CI 只跑 `windows-latest`；macOS 未验证。

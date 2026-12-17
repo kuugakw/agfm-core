@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 
 use ai_game_for_memory::{
     ArchiveCategory, BehaviorStatus, CoarseType, DecisionRequest, MemoryError, MemoryHub,
-    Provenance, RememberRequest, RiskLevel, SearchMode, SearchOptions, StageOptions, VerifyStatus,
+    Provenance, RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions,
+    StageOptions, VerifyStatus,
 };
 
 #[derive(Parser, Debug)]
@@ -260,8 +261,16 @@ enum ContextCommand {
 
 type CliResult = Result<i32, Box<dyn std::error::Error>>;
 
+/// 已执行完成，但数据不健康或用户尚未确认（doctor 不健康 / archive 有失败 / clear-all 缺 --yes）。
+const EXIT_ATTENTION: i32 = 2;
+/// 需要调用方补充确认或信息：remember 的 needs_confirmation / decide 的 needs_more_info。
+const EXIT_NEEDS_ACTION: i32 = 3;
+/// 决策被明确拒绝。
+const EXIT_REJECTED: i32 = 4;
+
 fn main() {
     let cli = Cli::parse();
+    let as_json = cli.json;
     match run(cli) {
         Ok(code) => {
             if code != 0 {
@@ -269,7 +278,15 @@ fn main() {
             }
         }
         Err(err) => {
-            eprintln!("错误: {err}");
+            if as_json {
+                let payload = json!({"ok": false, "error": err.to_string()});
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).unwrap_or_default()
+                );
+            } else {
+                eprintln!("错误: {err}");
+            }
             std::process::exit(1);
         }
     }
@@ -337,6 +354,37 @@ fn run(cli: Cli) -> CliResult {
         json: as_json,
         command,
     } = cli;
+
+    // doctor 必须在构造 MemoryHub 之前分派：否则不存在的 workspace 会被创建，
+    // 而损坏的 meta/context 会让 open 直接失败，诊断报告反而无法产生。
+    if matches!(&command, Command::Doctor) {
+        let report = ai_game_for_memory::diagnose_workspace(&workspace);
+        if as_json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else if report.healthy {
+            println!(
+                "健康：已检查 {} 个文件，没有发现问题。",
+                report.checked_files
+            );
+        } else {
+            println!(
+                "发现 {} 个问题（已检查 {} 个文件）：",
+                report.issues.len(),
+                report.checked_files
+            );
+            for issue in &report.issues {
+                match issue.line {
+                    Some(line) => println!(
+                        "- [{}] {}:{}  {}",
+                        issue.layer, issue.path, line, issue.message
+                    ),
+                    None => println!("- [{}] {}  {}", issue.layer, issue.path, issue.message),
+                }
+            }
+        }
+        return Ok(if report.healthy { 0 } else { EXIT_ATTENTION });
+    }
+
     let mut hub = match MemoryHub::open(&workspace) {
         Ok(hub) => hub,
         Err(err) => return Err(Box::new(err)),
@@ -403,14 +451,16 @@ fn run(cli: Cli) -> CliResult {
         }
         Command::Archive { category } => {
             let stats = hub.process_archival(category)?;
+            let code = if stats.failed > 0 { EXIT_ATTENTION } else { 0 };
             if as_json {
-                return emit_json(&stats);
+                println!("{}", serde_json::to_string_pretty(&stats)?);
+                return Ok(code);
             }
             println!(
                 "归档完成：archived={} skipped={} failed={}",
                 stats.archived, stats.skipped, stats.failed
             );
-            Ok(0)
+            Ok(code)
         }
         Command::Snapshot { command } => match command {
             SnapshotCommand::Create {
@@ -513,7 +563,12 @@ fn run(cli: Cli) -> CliResult {
             }
             let result = hub.remember(request)?;
             if as_json {
-                return emit_json(&result);
+                println!("{}", serde_json::to_string_pretty(&result)?);
+                return Ok(if result.status == RememberStatus::NeedsConfirmation {
+                    EXIT_NEEDS_ACTION
+                } else {
+                    0
+                });
             }
             let doc = result.doc.as_ref();
             match result.status {
@@ -559,7 +614,11 @@ fn run(cli: Cli) -> CliResult {
                     println!("本次未写入。确认覆盖 / 更新请加 --confirm 重试。");
                 }
             }
-            Ok(0)
+            Ok(if result.status == RememberStatus::NeedsConfirmation {
+                EXIT_NEEDS_ACTION
+            } else {
+                0
+            })
         }
         Command::Recall {
             query,
@@ -635,8 +694,8 @@ fn run(cli: Cli) -> CliResult {
                     return emit_json(&doc);
                 }
                 println!(
-                    "已确认知识 {}（verified=true，provenance=user，source=user-confirmed，revision={}）",
-                    doc.doc_id, doc.revision
+                    "知识 {}：verified={}，provenance={}，source={}，revision={}",
+                    doc.doc_id, doc.verified, doc.provenance, doc.source, doc.revision
                 );
                 Ok(0)
             }
@@ -677,7 +736,12 @@ fn run(cli: Cli) -> CliResult {
             }
             let review = hub.review_decision(request)?;
             if as_json {
-                return emit_json(&review);
+                println!("{}", serde_json::to_string_pretty(&review)?);
+                return Ok(match review.outcome {
+                    ai_game_for_memory::ReviewOutcome::Approved => 0,
+                    ai_game_for_memory::ReviewOutcome::NeedsMoreInfo => EXIT_NEEDS_ACTION,
+                    ai_game_for_memory::ReviewOutcome::Rejected => EXIT_REJECTED,
+                });
             }
             println!(
                 "结论: {}（{}）",
@@ -695,7 +759,11 @@ fn run(cli: Cli) -> CliResult {
                 review.audit.antithesis_weight,
                 review.audit.risk_adjusted_score
             );
-            Ok(0)
+            Ok(match review.outcome {
+                ai_game_for_memory::ReviewOutcome::Approved => 0,
+                ai_game_for_memory::ReviewOutcome::NeedsMoreInfo => EXIT_NEEDS_ACTION,
+                ai_game_for_memory::ReviewOutcome::Rejected => EXIT_REJECTED,
+            })
         }
         Command::Behavior { command } => match command {
             BehaviorCommand::Register {
@@ -822,8 +890,14 @@ fn run(cli: Cli) -> CliResult {
         },
         Command::Cleanup => {
             let report = hub.full_cleanup()?;
+            let code = if report.archival.failed > 0 {
+                EXIT_ATTENTION
+            } else {
+                0
+            };
             if as_json {
-                return emit_json(&report);
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                return Ok(code);
             }
             println!(
                 "归档: archived={} skipped={} failed={}",
@@ -838,7 +912,7 @@ fn run(cli: Cli) -> CliResult {
                 report.context_info.max_tokens,
                 report.snapshots
             );
-            Ok(0)
+            Ok(code)
         }
         Command::Stats => {
             let stats = hub.stats()?;
@@ -863,41 +937,23 @@ fn run(cli: Cli) -> CliResult {
             }
             Ok(0)
         }
-        Command::Doctor => {
-            let report = hub.doctor()?;
-            if as_json {
-                let code = if report.healthy { 0 } else { 2 };
-                println!("{}", serde_json::to_string_pretty(&report)?);
-                return Ok(code);
-            }
-            if report.healthy {
-                println!(
-                    "健康：已检查 {} 个文件，没有发现问题。",
-                    report.checked_files
-                );
-                Ok(0)
-            } else {
-                println!(
-                    "发现 {} 个问题（已检查 {} 个文件）：",
-                    report.issues.len(),
-                    report.checked_files
-                );
-                for issue in &report.issues {
-                    match issue.line {
-                        Some(line) => println!(
-                            "- [{}] {}:{}  {}",
-                            issue.layer, issue.path, line, issue.message
-                        ),
-                        None => println!("- [{}] {}  {}", issue.layer, issue.path, issue.message),
-                    }
-                }
-                Ok(2)
-            }
-        }
+        Command::Doctor => unreachable!("doctor is handled before opening MemoryHub"),
         Command::ClearAll { yes } => {
             if !yes {
-                eprintln!("clear-all 会删除 workspace 里全部记忆数据；确认请加 --yes");
-                return Ok(2);
+                if as_json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "refused": true,
+                            "error": "confirmation_required",
+                            "message": "clear-all 会删除 workspace 里全部记忆数据；确认请加 --yes",
+                            "required_flag": "--yes"
+                        }))?
+                    );
+                } else {
+                    eprintln!("clear-all 会删除 workspace 里全部记忆数据；确认请加 --yes");
+                }
+                return Ok(EXIT_ATTENTION);
             }
             let removed = hub.clear_all()?;
             if as_json {

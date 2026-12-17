@@ -40,11 +40,11 @@ pub mod text;
 pub mod util;
 
 pub use archival::{ArchivalStats, ArchivalStore};
-pub use behavior::{Behavior, BehaviorStore};
+pub use behavior::{Behavior, BehaviorStore, BehaviorTransition};
 pub use config::Config;
 pub use context::{ContextEntry, ContextInfo, ContextState, ContextWindow};
 pub use decision::{DecisionAudit, DecisionGate, DecisionRequest, DecisionReview, DecisionStore};
-pub use doctor::{DoctorReport, HealthIssue};
+pub use doctor::{diagnose_workspace, DoctorReport, HealthIssue};
 pub use error::{MemoryError, Result};
 pub use hub::{CleanupReport, HubStats, MemoryHub, FORMAT_NAME, SCHEMA_VERSION};
 pub use knowledge::{

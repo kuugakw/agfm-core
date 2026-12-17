@@ -8,9 +8,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-use chrono::{Datelike, Timelike};
+use chrono::{DateTime, Datelike, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -71,7 +70,7 @@ pub struct SnapshotStore {
 
 impl SnapshotStore {
     /// 打开（或创建）`<workspace>/snapshots/`。
-    pub fn new(workspace: &Path) -> Result<Self> {
+    pub(crate) fn new(workspace: &Path) -> Result<Self> {
         let dir = workspace.join("snapshots");
         fs::create_dir_all(&dir)?;
         Ok(Self { dir })
@@ -86,14 +85,14 @@ impl SnapshotStore {
         self.dir.join(format!("{snapshot_id}.json"))
     }
 
-    /// 按写入时间从旧到新返回所有快照 ID。
+    /// 返回所有快照文件名主干（字典序；真正的“新旧”由内嵌时间戳决定）。
     fn ids(&self) -> Result<Vec<String>> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(err) => return Err(err.into()),
         };
-        let mut items: Vec<(SystemTime, String)> = Vec::new();
+        let mut ids: Vec<String> = Vec::new();
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
@@ -103,21 +102,17 @@ impl SnapshotStore {
             let Some(stem) = path.file_stem() else {
                 continue;
             };
-            let modified = entry
-                .metadata()
-                .and_then(|meta| meta.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            items.push((modified, stem.to_string_lossy().into_owned()));
+            ids.push(stem.to_string_lossy().into_owned());
         }
-        items.sort();
-        Ok(items.into_iter().map(|(_, id)| id).collect())
+        ids.sort();
+        Ok(ids)
     }
 
     /// 创建一个快照。
     ///
     /// `state` 必须是 JSON 对象；`context` 由 `MemoryHub` 传入当前上下文状态。
     pub fn create(
-        &self,
+        &mut self,
         name: &str,
         state: &Value,
         context: Option<SnapshotContext>,
@@ -192,28 +187,74 @@ impl SnapshotStore {
         if id_or_name.is_empty() {
             return Ok(None);
         }
-        let ids = self.ids()?;
-        if ids.iter().any(|id| id == id_or_name) {
+        if is_safe_snapshot_id(id_or_name) && self.path_for(id_or_name).exists() {
             return Ok(Some(id_or_name.to_string()));
         }
-        let mut by_name: Option<String> = None;
+        let ids = self.ids()?;
+        let name_stem = util::safe_stem(id_or_name, "snapshot");
+        let mut by_name: Option<(String, u32, String)> = None;
+        let mut by_prefix: Option<(String, u32, String)> = None;
+        let mut blocked_name: Option<((String, u32, String), String)> = None;
+        let mut blocked_prefix: Option<((String, u32, String), String)> = None;
         for id in &ids {
-            if let Ok(Some(snapshot)) = self.read_by_id(id) {
-                if snapshot.name == id_or_name {
-                    by_name = Some(id.clone());
+            let prefix_match = id.starts_with(id_or_name);
+            let family_match =
+                snapshot_id_info(id).is_some_and(|info| info.0 == name_stem.as_str());
+            let snapshot = match self.read_by_id(id) {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) => continue,
+                Err(err) => {
+                    // 损坏候选不能一概立即报错：较旧的同名坏文件不应阻断较新的有效快照。
+                    // 用 ID 内嵌的时间/序号估算它的新旧，最后只在它可能更新时报告损坏。
+                    if family_match || prefix_match {
+                        let Some(key) = recency_key_from_id(id) else {
+                            return Err(MemoryError::Corrupt(format!(
+                                "快照 {id} 无法读取（{err}），且无法从 ID 判断新旧"
+                            )));
+                        };
+                        if family_match && blocked_name.as_ref().is_none_or(|(best, _)| key > *best)
+                        {
+                            blocked_name = Some((key.clone(), err.to_string()));
+                        }
+                        if prefix_match
+                            && blocked_prefix.as_ref().is_none_or(|(best, _)| key > *best)
+                        {
+                            blocked_prefix = Some((key, err.to_string()));
+                        }
+                    }
+                    continue;
+                }
+            };
+            let key = recency_key(&snapshot, id);
+            if snapshot.name == id_or_name && by_name.as_ref().is_none_or(|best| key > *best) {
+                by_name = Some(key.clone());
+            }
+            if prefix_match && by_prefix.as_ref().is_none_or(|best| key > *best) {
+                by_prefix = Some(key);
+            }
+        }
+        if let Some((wall_time, ordinal, id)) = by_name {
+            let best_key = (wall_time, ordinal, id.clone());
+            if let Some((blocked_key, message)) = blocked_name {
+                if blocked_key > best_key {
+                    return Err(MemoryError::Corrupt(message));
                 }
             }
+            return Ok(Some(id));
         }
-        if by_name.is_some() {
-            return Ok(by_name);
-        }
-        let mut by_prefix: Option<String> = None;
-        for id in &ids {
-            if id.starts_with(id_or_name) {
-                by_prefix = Some(id.clone());
+        if let Some((wall_time, ordinal, id)) = by_prefix {
+            let best_key = (wall_time, ordinal, id.clone());
+            if let Some((blocked_key, message)) = blocked_prefix {
+                if blocked_key > best_key {
+                    return Err(MemoryError::Corrupt(message));
+                }
             }
+            return Ok(Some(id));
         }
-        Ok(by_prefix)
+        if let Some((_, message)) = blocked_prefix.or(blocked_name) {
+            return Err(MemoryError::Corrupt(message));
+        }
+        Ok(None)
     }
 
     /// 按 ID / 名称读取完整快照；找不到返回 `Ok(None)`。
@@ -229,13 +270,20 @@ impl SnapshotStore {
         Ok(self.load(id_or_name)?.map(|snapshot| snapshot.state))
     }
 
-    /// 列出所有快照元信息（按创建时间从旧到新；损坏文件被跳过，由 `doctor()` 报告）。
+    /// 列出所有快照元信息（按内嵌创建时间从旧到新；损坏文件会被跳过，由 `doctor()` 报告）。
     pub fn list(&self) -> Result<Vec<SnapshotMeta>> {
-        let mut metas = Vec::new();
+        let mut loaded: Vec<(String, Snapshot)> = Vec::new();
         for id in self.ids()? {
-            let Ok(Some(snapshot)) = self.read_by_id(&id) else {
-                continue;
-            };
+            if let Ok(Some(snapshot)) = self.read_by_id(&id) {
+                loaded.push((id, snapshot));
+            }
+        }
+        // 以快照内嵌的 RFC3339 时间排序，而不是可能被复制 / checkout 改写的文件 mtime。
+        loaded.sort_by(|(id_a, snapshot_a), (id_b, snapshot_b)| {
+            recency_key(snapshot_a, id_a).cmp(&recency_key(snapshot_b, id_b))
+        });
+        let mut metas = Vec::with_capacity(loaded.len());
+        for (id, snapshot) in loaded {
             metas.push(SnapshotMeta {
                 snapshot_id: snapshot.snapshot_id,
                 file_path: self.path_for(&id),
@@ -249,7 +297,7 @@ impl SnapshotStore {
     }
 
     /// 按精确 snapshot_id 删除快照。
-    pub fn delete(&self, snapshot_id: &str) -> Result<bool> {
+    pub fn delete(&mut self, snapshot_id: &str) -> Result<bool> {
         if !is_safe_snapshot_id(snapshot_id) {
             return Ok(false);
         }
@@ -262,7 +310,7 @@ impl SnapshotStore {
     }
 
     /// 删除所有快照文件；返回删除的数量。
-    pub fn clear_all(&self) -> Result<usize> {
+    pub fn clear_all(&mut self) -> Result<usize> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -282,6 +330,53 @@ impl SnapshotStore {
         }
         Ok(removed)
     }
+}
+
+fn recency_key(snapshot: &Snapshot, id: &str) -> (String, u32, String) {
+    let info = snapshot_id_info(id);
+    let ordinal = info.as_ref().map_or(1, |info| info.2);
+    let wall_time = DateTime::parse_from_rfc3339(&snapshot.timestamp)
+        .map(|time| time.naive_local().format("%Y%m%d%H%M%S").to_string())
+        .ok()
+        .or_else(|| info.map(|info| info.1))
+        .unwrap_or_default();
+    (wall_time, ordinal, id.to_string())
+}
+
+/// 从 `stem_YYYYMMDD_HHMMSS[_N]` 形式的快照 ID 解析名称主干、本地时间与数值序号。
+fn snapshot_id_info(id: &str) -> Option<(&str, String, u32)> {
+    let parts: Vec<&str> = id.rsplit('_').take(4).collect();
+    let is_date = |value: &str| value.len() == 8 && value.bytes().all(|byte| byte.is_ascii_digit());
+    let is_time = |value: &str| value.len() == 6 && value.bytes().all(|byte| byte.is_ascii_digit());
+    if parts.len() >= 4
+        && parts[0].bytes().all(|byte| byte.is_ascii_digit())
+        && is_date(parts[2])
+        && is_time(parts[1])
+    {
+        if let Ok(ordinal) = parts[0].parse::<u32>() {
+            let consumed = parts[0].len() + parts[1].len() + parts[2].len() + 3;
+            return Some((
+                &id[..id.len() - consumed],
+                format!("{}{}", parts[2], parts[1]),
+                ordinal.max(1),
+            ));
+        }
+    }
+    if parts.len() >= 3 && is_date(parts[1]) && is_time(parts[0]) {
+        let consumed = parts[0].len() + parts[1].len() + 2;
+        return Some((
+            &id[..id.len() - consumed],
+            format!("{}{}", parts[1], parts[0]),
+            1,
+        ));
+    }
+    None
+}
+
+fn recency_key_from_id(id: &str) -> Option<(String, u32, String)> {
+    let (_, wall_time, ordinal) = snapshot_id_info(id)?;
+    // 与有效快照的 recency_key 使用同一排序空间：创建时的本地墙上时间 + 数值序号 + id。
+    Some((wall_time, ordinal, id.to_string()))
 }
 
 fn is_safe_snapshot_id(id: &str) -> bool {

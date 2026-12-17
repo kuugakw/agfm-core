@@ -259,8 +259,21 @@ pub fn append_json_lines(path: &Path, lines: &[String]) -> Result<()> {
         buffer.push('\n');
     }
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    file.write_all(buffer.as_bytes())?;
-    file.flush()?;
+    let start_len = file.metadata()?.len();
+    if let Err(err) = file.write_all(buffer.as_bytes()).and_then(|_| file.flush()) {
+        // 追加失败时截断本次已经写入的字节，避免留下半行 / 重复前缀让后续重试读到坏数据。
+        return match file.set_len(start_len) {
+            Ok(()) => {
+                let _ = file.sync_all();
+                Err(err.into())
+            }
+            Err(rollback_err) => Err(std::io::Error::new(
+                err.kind(),
+                format!("追加 {path:?} 失败（{err}），且回滚到原长度失败（{rollback_err}）"),
+            )
+            .into()),
+        };
+    }
     Ok(())
 }
 

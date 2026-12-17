@@ -24,7 +24,9 @@ pub struct ArchivalStats {
     pub archived: usize,
     /// 已经归档过、本次跳过的条目数。
     pub skipped: usize,
-    /// 缺少 `dedup_id` 等无法处理的条目数。
+    /// 无法处理的条目数（无法解析的坏行，或缺少 `dedup_id` 的记录）。
+    ///
+    /// `failed > 0` 时 [`crate::hub::MemoryHub::full_cleanup`] 不会删除任何过期 staging 文件。
     pub failed: usize,
 }
 
@@ -64,7 +66,7 @@ pub struct ArchivalStore {
 
 impl ArchivalStore {
     /// 打开（或创建）`<workspace>/archival/`。
-    pub fn new(workspace: &Path) -> Result<Self> {
+    pub(crate) fn new(workspace: &Path) -> Result<Self> {
         let archival_dir = workspace.join("archival");
         fs::create_dir_all(&archival_dir)?;
         Ok(Self {
@@ -88,17 +90,16 @@ impl ArchivalStore {
         }
         let path = self.category_file(category);
         let mut ids = HashSet::new();
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(err) => return Err(err.into()),
         };
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() {
+        for line in bytes.split(|byte| *byte == b'\n') {
+            if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            let Ok(value) = serde_json::from_str::<Value>(line) else {
+            let Ok(value) = serde_json::from_slice::<Value>(line) else {
                 // 崩溃留下的坏行：跳过，真正的诊断由 doctor() 给出
                 continue;
             };
@@ -174,7 +175,12 @@ impl ArchivalStore {
         category: Option<ArchiveCategory>,
     ) -> Result<ArchivalStats> {
         let scan = staging.scan()?;
-        let mut stats = ArchivalStats::default();
+        let mut stats = ArchivalStats {
+            // 坏行也算 failed：它们是尚未归档、且可能含原始内容的条目，
+            // 不能被 full_cleanup 当作“全部归档成功”而删掉。
+            failed: scan.corrupt.len(),
+            ..ArchivalStats::default()
+        };
         let mut pending: Vec<(&StagingRecord, ArchiveCategory)> = Vec::new();
         for record in &scan.records {
             if record.dedup_id.is_empty() {
@@ -262,18 +268,17 @@ impl ArchivalStore {
     }
 
     fn count_file(&self, path: &Path) -> Result<usize> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(err) => return Err(err.into()),
         };
         let mut count = 0;
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() {
+        for line in bytes.split(|byte| *byte == b'\n') {
+            if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            let Ok(value) = serde_json::from_str::<Value>(line) else {
+            let Ok(value) = serde_json::from_slice::<Value>(line) else {
                 continue;
             };
             if value.get("type").and_then(Value::as_str) != Some("START_MARKER") {

@@ -90,7 +90,7 @@ pub struct ContextWindow {
 
 impl ContextWindow {
     /// 打开 `<workspace>/context_state.json`；文件不存在时从空窗口开始。
-    pub fn open(workspace: &Path, max_tokens: usize, eviction_ratio: f64) -> Result<Self> {
+    pub(crate) fn open(workspace: &Path, max_tokens: usize, eviction_ratio: f64) -> Result<Self> {
         if max_tokens == 0 {
             return Err(MemoryError::Config("context_max_tokens 必须大于 0".into()));
         }
@@ -109,25 +109,9 @@ impl ContextWindow {
         };
         if window.path.exists() {
             let bytes = fs::read(&window.path)?;
-            let value: Value = serde_json::from_slice(&bytes).map_err(|err| {
+            let state = parse_state_bytes(&bytes).map_err(|err| {
                 MemoryError::Corrupt(format!("解析 {} 失败: {err}", window.path.display()))
             })?;
-            let state = if value.get("entries").is_some() {
-                serde_json::from_value::<ContextState>(value).map_err(|err| {
-                    MemoryError::Corrupt(format!(
-                        "{} 不是合法的上下文状态: {err}",
-                        window.path.display()
-                    ))
-                })?
-            } else if let Some(legacy) = value.get("context_window").and_then(Value::as_str) {
-                // 兼容 Python 原型写出的扁平文本格式
-                state_from_legacy_text(legacy)
-            } else {
-                return Err(MemoryError::Corrupt(format!(
-                    "{} 不是可识别的上下文状态",
-                    window.path.display()
-                )));
-            };
             window.state = normalize_state(state);
         }
         Ok(window)
@@ -180,6 +164,15 @@ impl ContextWindow {
         util::write_json_atomic(&self.path, &self.state)
     }
 
+    /// 保存当前状态；写盘失败时把内存恢复到调用前的状态。
+    fn commit(&mut self, previous: ContextState) -> Result<()> {
+        if let Err(err) = self.save() {
+            self.state = previous;
+            return Err(err);
+        }
+        Ok(())
+    }
+
     fn recount(&mut self) {
         self.state.current_tokens = self.state.entries.iter().map(|entry| entry.tokens).sum();
     }
@@ -192,7 +185,12 @@ impl ContextWindow {
             return false;
         }
         let keep = ((len as f64) * (1.0 - self.eviction_ratio)).floor() as usize;
-        let keep = keep.max(1).min(len);
+        let mut keep = keep.max(1).min(len);
+        // 极小但合法的 ratio 可能被 f64 舍入成“一个都不淘汰”。
+        // 只要有多条，就至少淘汰一条，保证 add 最终能把窗口压回上限。
+        if len > 1 && keep >= len {
+            keep = len - 1;
+        }
         if keep >= len {
             return false;
         }
@@ -207,6 +205,7 @@ impl ContextWindow {
         if text.is_empty() {
             return Ok(false);
         }
+        let previous = self.state.clone();
         let formatted = format!("[{source}] {text}");
         let fitted = fit_entry(&formatted, self.max_tokens);
         let tokens = entry_tokens(&fitted);
@@ -229,16 +228,17 @@ impl ContextWindow {
                 break;
             }
         }
-        self.save()?;
+        self.commit(previous)?;
         Ok(true)
     }
 
     /// 清空窗口（不创建快照——快照编排在 `MemoryHub::clear_context`）；返回被清掉的 token 数。
     pub fn clear(&mut self) -> Result<usize> {
+        let previous = self.state.clone();
         let cleared = self.state.current_tokens;
         self.state.entries.clear();
         self.state.current_tokens = 0;
-        self.save()?;
+        self.commit(previous)?;
         Ok(cleared)
     }
 
@@ -248,14 +248,31 @@ impl ContextWindow {
     /// 下一次 [`Self::add`] 时会按当前上限淘汰）。每次条目的 `tokens`
     /// 都会按正文重新估算，避免信任过期 / 不一致的计数。
     pub fn restore_state(&mut self, state: ContextState) -> Result<()> {
+        let previous = self.state.clone();
         self.state = normalize_state(state);
-        self.save()
+        self.commit(previous)
     }
 
     /// 用 Python 原型保存的原始上下文文本恢复窗口。
     pub fn restore_legacy_text(&mut self, text: &str) -> Result<()> {
-        self.state = normalize_state(state_from_legacy_text(text));
-        self.save()
+        self.restore_state(state_from_legacy_text(text))
+    }
+}
+
+/// 解析 `context_state.json` 或快照里的上下文状态。
+///
+/// 既支持当前结构化格式，也支持 Python 原型写出的 `context_window` 纯文本格式。
+/// 该函数不访问文件系统，供 `ContextWindow::open` 与只读 `doctor` 共用。
+pub(crate) fn parse_state_bytes(bytes: &[u8]) -> Result<ContextState> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|err| MemoryError::Corrupt(format!("不是合法 JSON: {err}")))?;
+    if value.get("entries").is_some() {
+        serde_json::from_value::<ContextState>(value)
+            .map_err(|err| MemoryError::Corrupt(format!("不是合法的上下文状态: {err}")))
+    } else if let Some(legacy) = value.get("context_window").and_then(Value::as_str) {
+        Ok(state_from_legacy_text(legacy))
+    } else {
+        Err(MemoryError::Corrupt("不是可识别的上下文状态".into()))
     }
 }
 

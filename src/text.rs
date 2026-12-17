@@ -126,12 +126,15 @@ pub fn text_vector(text: &str) -> Vec<f32> {
     hashed_vector(&tokenize(text), VECTOR_DIM)
 }
 
-/// 余弦相似度；两个向量长度不同时按较短长度截断（与原型一致）。
+/// 余弦相似度。
+///
+/// 只比较相同维度的向量；长度不同或任一为空返回 `0.0`。调用方需要区分“不相似”
+/// 与“输入非法”时，应先校验向量维度并返回明确错误，而不是比较部分维度。
 pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
-    let len = a.len().min(b.len());
-    if len == 0 {
+    if a.is_empty() || a.len() != b.len() {
         return 0.0;
     }
+    let len = a.len();
     let mut dot = 0.0f64;
     let mut norm_a = 0.0f64;
     let mut norm_b = 0.0f64;
@@ -176,7 +179,10 @@ pub fn snippet(text: &str, query_tokens: &[String], max_chars: usize) -> String 
     if max_chars == 0 {
         return String::new();
     }
-    let lower = text.to_lowercase();
+    let chars: Vec<char> = text.chars().collect();
+    // 必须对整串做与索引完全相同的规范化；NFKC 与小写都不是字符局部操作
+    // （e + 组合尖音符会合成 é；某些字符小写后会扩张码点数）。
+    let lower = normalize_text(text);
     // 先尝试更长的 token（中文 bigram / 完整英文词），避免常见的单字把窗口拉偏
     let mut ordered: Vec<&String> = query_tokens.iter().collect();
     ordered.sort_by_key(|token| std::cmp::Reverse(token.chars().count()));
@@ -186,11 +192,24 @@ pub fn snippet(text: &str, query_tokens: &[String], max_chars: usize) -> String 
             continue;
         }
         if let Some(byte_pos) = lower.find(token.as_str()) {
-            anchor_char = Some(lower[..byte_pos].chars().count());
+            let normalized_char = lower[..byte_pos].chars().count();
+            // 用原文前缀规范化后的字符数做二分，找到包含该规范化字符的原文字符。
+            // 规范化前缀的字符数随前缀增长单调不减，因此无需逐字符近似 NFKC。
+            let mut low = 0usize;
+            let mut high = chars.len();
+            while low < high {
+                let mid = (low + high) / 2;
+                let prefix: String = chars[..=mid].iter().collect();
+                if normalize_text(&prefix).chars().count() > normalized_char {
+                    high = mid;
+                } else {
+                    low = mid + 1;
+                }
+            }
+            anchor_char = Some(low.min(chars.len() - 1));
             break;
         }
     }
-    let chars: Vec<char> = text.chars().collect();
     let start = match anchor_char {
         Some(pos) => {
             let lead = max_chars / 3;
@@ -261,8 +280,8 @@ mod tests {
     }
 
     #[test]
-    fn cosine_truncates_to_shorter_vector() {
-        assert!(cosine(&[1.0, 0.0], &[1.0, 0.0, 5.0]) > 0.999);
+    fn cosine_rejects_different_dimensions() {
+        assert_eq!(cosine(&[1.0, 0.0], &[1.0, 0.0, 5.0]), 0.0);
         assert_eq!(cosine(&[], &[1.0]), 0.0);
     }
 

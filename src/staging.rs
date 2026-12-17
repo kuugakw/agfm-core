@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, Local, Timelike};
@@ -129,6 +129,13 @@ struct OpenFile {
     source_key: String,
 }
 
+#[derive(Debug)]
+struct LastAppend {
+    path: PathBuf,
+    entry_index: u64,
+    start_len: u64,
+}
+
 /// 临时流水管理器。
 pub struct StagingLog {
     workspace: PathBuf,
@@ -136,11 +143,12 @@ pub struct StagingLog {
     roll_hours: u32,
     current: Option<OpenFile>,
     counted_lines: HashMap<PathBuf, u64>,
+    last_append: Option<LastAppend>,
 }
 
 impl StagingLog {
     /// 打开（或创建）`<workspace>/staging/`。
-    pub fn new(workspace: &Path, roll_hours: u32) -> Result<Self> {
+    pub(crate) fn new(workspace: &Path, roll_hours: u32) -> Result<Self> {
         if !(1..=24).contains(&roll_hours) {
             return Err(MemoryError::Config(
                 "staging_roll_hours 必须是 1~24 之间的整数".into(),
@@ -154,6 +162,7 @@ impl StagingLog {
             roll_hours,
             current: None,
             counted_lines: HashMap::new(),
+            last_append: None,
         })
     }
 
@@ -252,12 +261,19 @@ impl StagingLog {
             return Err(MemoryError::InvalidInput("content 必须为非空字符串".into()));
         }
         self.ensure_open(now)?;
-        let open = self.current.as_mut().expect("ensure_open 之后一定存在");
-        let index = open.next_index;
-        let dedup = util::dedup_id(&open.source_key, index);
+        let (index, source_key, path, start_len) = {
+            let open = self.current.as_ref().expect("ensure_open 之后一定存在");
+            (
+                open.next_index,
+                open.source_key.clone(),
+                open.path.clone(),
+                open.file.metadata()?.len(),
+            )
+        };
+        let dedup = util::dedup_id(&source_key, index);
         let record = StagingRecord {
             dedup_id: dedup,
-            source_file: open.source_key.clone(),
+            source_file: source_key,
             entry_index: index,
             timestamp: util::format_timestamp(now),
             coarse_type,
@@ -270,23 +286,52 @@ impl StagingLog {
         };
         let mut line = serde_json::to_string(&record)?;
         line.push('\n');
-        let path = open.path.clone();
-        let write_result = open
-            .file
-            .write_all(line.as_bytes())
-            .and_then(|_| open.file.flush());
+        let write_result = {
+            let open = self.current.as_mut().expect("ensure_open 之后一定存在");
+            open.file
+                .write_all(line.as_bytes())
+                .and_then(|_| open.file.flush())
+        };
         if let Err(err) = write_result {
+            // 失败后不能再沿用一个可能已经写了半行的句柄；关闭并丢弃行数缓存，
+            // 下次 append 会重新补换行并从字节行数恢复序号。
+            self.close();
+            self.counted_lines.remove(&path);
             return Err(MemoryError::Io(std::io::Error::new(
                 err.kind(),
                 format!("写入临时流水失败 {}: {err}", path.display()),
             )));
         }
         // 只有写入成功才推进序号；失败时下一次追加不会跳过序号造成 dedup 空洞。
-        open.next_index = index + 1;
+        self.current
+            .as_mut()
+            .expect("ensure_open 之后一定存在")
+            .next_index = index + 1;
         if let Some(count) = self.counted_lines.get_mut(&path) {
-            *count = open.next_index;
+            *count = index + 1;
         }
+        self.last_append = Some(LastAppend {
+            path,
+            entry_index: index,
+            start_len,
+        });
         Ok(record)
+    }
+
+    /// 撤回刚刚成功追加的最后一行（用于 `MemoryHub::stage` 的跨文件补偿）。
+    pub(crate) fn rollback_last(&mut self) -> Result<()> {
+        let Some(last) = self.last_append.take() else {
+            return Err(MemoryError::InvalidInput("没有可回滚的临时流水追加".into()));
+        };
+        self.close();
+        let file = OpenOptions::new().write(true).open(&last.path)?;
+        file.set_len(last.start_len)?;
+        // set_len 已经成功后，无论 sync_all 是否成功，物理行数都回到了 entry_index；
+        // 先更新缓存，避免继续使用同一实例时跳过序号并在重启后生成重复 dedup_id。
+        self.counted_lines
+            .insert(last.path.clone(), last.entry_index);
+        file.sync_all()?;
+        Ok(())
     }
 
     /// 追加一条流水记录到当前小时的临时文件。
@@ -324,13 +369,13 @@ impl StagingLog {
             .collect();
         files.sort();
         for path in files {
-            let text = fs::read_to_string(&path)?;
-            for (line_index, line) in text.lines().enumerate() {
-                let line = line.trim();
-                if line.is_empty() {
+            // 按字节切行：一行里被截断的 UTF-8 只影响这一行，不应让整个文件不可读。
+            let bytes = fs::read(&path)?;
+            for (line_index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+                if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                match serde_json::from_str::<StagingRecord>(line) {
+                match serde_json::from_slice::<StagingRecord>(line) {
                     Ok(record) => scan.records.push(record),
                     Err(err) => scan.corrupt.push(CorruptLine {
                         path: path.clone(),
@@ -353,6 +398,7 @@ impl StagingLog {
         if let Some(mut open) = self.current.take() {
             let _ = open.file.flush();
         }
+        self.last_append = None;
     }
 
     /// 删除所有临时流水文件并重置内存状态；返回删除的文件数。
@@ -386,15 +432,15 @@ impl StagingLog {
 }
 
 fn count_non_empty_lines(path: &Path) -> Result<u64> {
-    let mut text = String::new();
-    match File::open(path) {
-        Ok(mut file) => {
-            file.read_to_string(&mut text)?;
-        }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(err) => return Err(err.into()),
-    }
-    Ok(text.lines().filter(|line| !line.trim().is_empty()).count() as u64)
+    };
+    Ok(bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+        .count() as u64)
 }
 
 #[cfg(test)]

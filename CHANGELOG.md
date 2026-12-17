@@ -1,5 +1,25 @@
 # 更新记录
 
+## Unreleased — 数据安全与体检修复
+
+### 修复
+
+- **只读体检**：新增 `diagnose_workspace(path)`；`agfm doctor` 不再先创建 / 打开 `MemoryHub`，不会创建目录、写 meta 或抢独占锁。`meta.json` / `context_state.json` 损坏、workspace 不存在、目录不可读都会进入 `DoctorReport`，`--json` 输出报告并退出 2。
+- **清理保护**：归档扫描把无法解析的坏行计入 `failed`；`full_cleanup` 在有坏行时不再删除过期 staging 文件。
+- **崩溃尾巴**：staging / archival 的 JSONL 改为按字节切行，单行截断的 UTF-8 只算该行损坏；staging 写失败会关闭并重置行数缓存，`stage` 随后写上下文失败会截断回滚刚追加的行。
+- **失败回滚**：`ContextWindow` 保存失败回滚内存；知识删除改为先删文件后更新内存，`clear_all` 失败后从磁盘重建视图；`append_json_lines` 写入 / flush 失败时截断回原长度。行为状态变化改为 `pending_transition` 写前意图 + 带 `transition_id` 的迁移日志，普通失败回滚旧状态并返回组合错误，进程在状态与日志之间中断则由下次打开补写或清除，不重复、不静默丢失审计。
+- **知识检索**：`conflict_threshold=0` 仍保留同分类完全同文的幂等去重；`query_vector` 校验非空 / 有限 / 同维，写入端也拒绝混入不同维度的外部向量；`text::cosine` 不再截断比较不同长度向量；hybrid 向量权重为 0 不再返回零分向量命中；摘要对整串做与索引相同的规范化，再用前缀二分映射回原文（覆盖全角、组合字符与小写扩张）。
+- **快照**：按快照内嵌创建时间和数值序号排序 / 取最新，不再依赖文件 mtime；损坏候选只在按 ID 时间/序号可能比当前最佳有效快照更新时才报告错误，不静默恢复旧快照，较旧损坏或仅共享前缀的其它名称不阻断查询。
+- **边界**：极小正的 `context_eviction_ratio` 不会导致窗口突破上限；`meta.json` 校验 `format` 和整数 `schema_version`，缺失 / 类型错误按 `Corrupt` 拒绝。
+- **CLI**：`remember` 需确认退出 3，`decide` 需更多信息退出 3、拒绝退出 4，`archive` / `cleanup` 有失败退出 2，`clear-all` 缺 `--yes` 的 JSON 输出统一为结构化对象；`--json` 下的运行期错误输出 `{"ok":false,"error":...}`。
+
+### API / 行为变化
+
+- 上层 Store 的构造器（`StagingLog::new`、`KnowledgeStore::new`、`SnapshotStore::new` 等）改为 crate 内部可见；外部统一通过持有 workspace 锁的 `MemoryHub` 使用。`SnapshotStore::create/delete/clear_all`、`MemoryHub::delete_snapshot` 要求 `&mut self`。
+- `MemoryHub::close` 改为 `&mut self`，与“关闭后还可继续使用”的文档一致。
+- `Behavior` 新增 `pending_transition: Option<BehaviorTransition>`（序列化时 `None` 省略，旧行为 JSON 仍可读），并导出 `BehaviorTransition`；迁移日志每行新增 `transition_id` 字段。
+- 新增回归测试；测试总数 108（37 单元 + 70 集成 + 1 文档）。README / DESIGN 同步更新。
+
 ## 0.1.0 — 2026-12-17 · 首个 Rust 版本
 
 Python 原型重构为独立的 Rust 记忆引擎（库 `ai_game_for_memory` + CLI `agfm`）。

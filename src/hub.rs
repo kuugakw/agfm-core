@@ -116,10 +116,21 @@ impl MemoryHub {
             let meta: Value = serde_json::from_slice(&bytes).map_err(|err| {
                 MemoryError::Corrupt(format!("解析 {} 失败: {err}", meta_path.display()))
             })?;
+            if meta.get("format").and_then(Value::as_str) != Some(FORMAT_NAME) {
+                return Err(MemoryError::Corrupt(format!(
+                    "{} 的 format 不是 {FORMAT_NAME}",
+                    meta_path.display()
+                )));
+            }
             let version = meta
                 .get("schema_version")
                 .and_then(Value::as_u64)
-                .unwrap_or(SCHEMA_VERSION);
+                .ok_or_else(|| {
+                    MemoryError::Corrupt(format!(
+                        "{} 缺少合法的整数 schema_version",
+                        meta_path.display()
+                    ))
+                })?;
             if version > SCHEMA_VERSION {
                 return Err(MemoryError::UnsupportedFormat(format!(
                     "{} 的 schema_version={version} 高于当前支持的 {SCHEMA_VERSION}",
@@ -207,10 +218,19 @@ impl MemoryHub {
         let record = self
             .staging
             .append(content, coarse_type, &source, verify, risk, metadata)?;
-        self.context.add(
+        if let Err(context_err) = self.context.add(
             &format!("[{}] {}", coarse_type.context_label(), content),
             &source,
-        )?;
+        ) {
+            // 两个文件无法组成一个真正的原子事务；在 context 保存失败时撤销刚写的流水行，
+            // 让调用方看到的 Err 不会留下一条以后会被再次重试的“幽灵记录”。
+            return match self.staging.rollback_last() {
+                Ok(()) => Err(context_err),
+                Err(rollback_err) => Err(MemoryError::Io(std::io::Error::other(format!(
+                    "上下文写入失败（{context_err}），且回滚临时流水失败（{rollback_err}）"
+                )))),
+            };
+        }
         Ok(record)
     }
 
@@ -339,7 +359,7 @@ impl MemoryHub {
     }
 
     /// 按精确 snapshot_id 删除快照。
-    pub fn delete_snapshot(&self, snapshot_id: &str) -> Result<bool> {
+    pub fn delete_snapshot(&mut self, snapshot_id: &str) -> Result<bool> {
         self.snapshots.delete(snapshot_id)
     }
 
@@ -529,7 +549,7 @@ impl MemoryHub {
 
     /// 完整整理：归档 → 清理过期临时文件 → 返回统计。
     ///
-    /// 与原型一致：如果本次归档有失败条目（`failed > 0`），跳过过期文件清理，
+    /// 如果本次归档有失败条目（`failed > 0`，包括无法解析的坏行），跳过过期文件清理，
     /// 避免“归档没成功、源文件先被删掉”。
     pub fn full_cleanup(&mut self) -> Result<CleanupReport> {
         let archival = self.process_archival(None)?;
@@ -600,11 +620,11 @@ impl MemoryHub {
 
     /// 数据体检：扫描所有 JSON / JSONL 文件并报告无法解析的行或文件。
     pub fn doctor(&self) -> Result<DoctorReport> {
-        crate::doctor::check(self)
+        crate::doctor::check(&self.workspace)
     }
 
     /// 显式关闭：刷新流水文件句柄。之后可继续使用该实例（会自动重新打开）。
-    pub fn close(mut self) -> Result<()> {
+    pub fn close(&mut self) -> Result<()> {
         self.staging.close();
         Ok(())
     }

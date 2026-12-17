@@ -94,7 +94,7 @@ fn cli_end_to_end_flow() {
         "--doc-id",
         "owner",
     ]);
-    assert!(out.status.success());
+    assert_eq!(out.status.code(), Some(3));
     let blocked = stdout_json(&out);
     assert_eq!(blocked["status"], "needs_confirmation");
     assert_eq!(blocked["conflict_reason"], "existing_doc_id");
@@ -228,7 +228,7 @@ fn cli_decide_behavior_and_context() {
         "--risk",
         "high",
     ]);
-    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert_eq!(out.status.code(), Some(3), "stderr={}", stderr_text(&out));
     let review = stdout_json(&out);
     assert_eq!(review["outcome"], "needs_more_info");
     assert_eq!(review["audit"]["gate"], "missing_sides");
@@ -248,7 +248,7 @@ fn cli_decide_behavior_and_context() {
         "--irreversible",
         "true",
     ]);
-    assert!(out.status.success());
+    assert_eq!(out.status.code(), Some(4));
     let review = stdout_json(&out);
     assert_eq!(review["outcome"], "rejected");
     assert_eq!(review["approved"], false);
@@ -360,4 +360,84 @@ fn cli_reports_errors_with_nonzero_exit_codes() {
     let out = agfm(&["-w", w, "--json", "stats"]);
     assert!(out.status.success());
     assert_eq!(stdout_json(&out)["knowledge_docs"], 0);
+}
+
+#[test]
+fn cli_doctor_is_read_only_and_machine_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("new-workspace");
+    let w = workspace.to_string_lossy().into_owned();
+
+    let out = agfm(&["-w", &w, "--json", "doctor"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!workspace.exists(), "doctor 不得创建 workspace");
+    let report = stdout_json(&out);
+    assert_eq!(report["healthy"], false);
+    assert!(report["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|issue| issue["layer"] == "workspace"));
+
+    let out = agfm(&["-w", &w, "--json", "stats"]);
+    assert!(out.status.success());
+    std::fs::write(workspace.join("context_state.json"), b"{not-json").unwrap();
+    let out = agfm(&["-w", &w, "--json", "doctor"]);
+    assert_eq!(out.status.code(), Some(2), "stderr={}", stderr_text(&out));
+    let report = stdout_json(&out);
+    assert_eq!(report["healthy"], false);
+    assert!(report["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|issue| issue["layer"] == "context"));
+    // doctor 不修复、不代替 MemoryHub 的打开校验。
+    assert_eq!(
+        std::fs::read(workspace.join("context_state.json")).unwrap(),
+        b"{not-json"
+    );
+}
+
+#[test]
+fn cli_json_errors_and_negative_outcomes_are_machine_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = dir.path().to_string_lossy().into_owned();
+
+    let out = agfm(&["-w", &w, "--json", "clear-all"]);
+    assert_eq!(out.status.code(), Some(2));
+    let refused = stdout_json(&out);
+    assert_eq!(refused["refused"], true);
+    assert_eq!(refused["error"], "confirmation_required");
+
+    let out = agfm(&["-w", &w, "--json", "snapshot", "restore", "missing"]);
+    assert_eq!(out.status.code(), Some(1));
+    let error = stdout_json(&out);
+    assert_eq!(error["ok"], false);
+    assert!(error["error"].as_str().unwrap().contains("找不到快照"));
+
+    let out = agfm(&[
+        "-w",
+        &w,
+        "--json",
+        "remember",
+        "事实一",
+        "--category",
+        "facts",
+        "--doc-id",
+        "fact",
+    ]);
+    assert!(out.status.success());
+    let out = agfm(&[
+        "-w",
+        &w,
+        "--json",
+        "remember",
+        "事实二",
+        "--category",
+        "facts",
+        "--doc-id",
+        "fact",
+    ]);
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(stdout_json(&out)["status"], "needs_confirmation");
 }

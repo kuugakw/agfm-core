@@ -50,7 +50,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 
 | 原型 | Rust 版 | 来自哪里的经验 |
 |---|---|---|
-| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 89 个测试 + CI | 工程化 |
+| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 108 个测试 + CI | 工程化 |
 | 状态直接用 `open(..., "w")` 写 | 所有 JSON 状态 **原子写**（临时文件 + `sync_all` + rename） | 崩溃安全 |
 | 无并发保护 | 每个 workspace 打开时获取**操作系统级独占文件锁** | 单写者是硬约束 |
 | 错误打印一行然后吞掉 | 库返回 [`MemoryError`](src/error.rs)，读取坏行时跳过但 `doctor()` 可查 | 诚实报错 |
@@ -185,9 +185,16 @@ agfm -w save_001_memory stats
 agfm -w save_001_memory doctor
 ```
 
-所有子命令都支持 `--json` 输出（stdout 为机器可读 JSON）；默认输出中文摘要。
+所有子命令都支持 `--json` 输出（stdout 为机器可读 JSON）；默认输出中文摘要。`--json` 下的运行期错误和
+`clear-all` 拒执行也会在 stdout 输出 JSON（分别为 `{"ok":false,"error":...}` 和
+`{"refused":true,...}`）；clap 的参数解析错误仍由 clap 自行输出。
 `-w / --workspace` 可放在子命令前后，也可用环境变量 `AGFM_WORKSPACE` 指定。
 默认 workspace 是当前目录下的 `ai_game_for_memory_data/`。
+
+退出码：`0` 成功；`1` 运行期 / 技术错误；`2` 数据不健康或需用户补标志（`doctor` 不健康、`archive` / `cleanup`
+有 `failed`、`clear-all` 缺 `--yes`）；clap 的参数 / 用法错误同样退出 `2`，但输出在 stderr 且不是 JSON；
+`3` 需要补充信息（`remember` 的 `needs_confirmation`、`decide` 的 `needs_more_info`）；`4` 决策被拒绝。
+脚本应同时检查 `status / outcome / healthy` 等 JSON 字段。
 
 常用命令：
 
@@ -228,7 +235,8 @@ agfm -w save_001_memory doctor
 - 追加到按 `staging_roll_hours` 对齐的 JSONL 文件；`entry_index` 从 0 递增；`dedup_id = sha256(相对路径 + 换行 + 序号 + 换行)[:40]`；
 - 相对路径使整个数据目录搬家后 `dedup_id` 不变；
 - 每行写完 `flush`；读到坏行跳过，`doctor()` 报出路径与行号；
-- 打开文件时若末尾没有换行（上次写了一半崩溃），先补 `\n` 再追加，避免两条记录粘成一行；
+- JSONL 按字节切行，单行损坏（包括被截断的 UTF-8 中文字符）只影响该行；打开文件时若末尾没有换行（上次写了一半崩溃），先补 `\n` 再追加，避免两条记录粘成一行；
+- 追加中途 I/O 失败会关闭并丢弃当前句柄，下次从文件字节行数恢复序号；`stage` 若随后写上下文失败，会截断回滚刚追加的流水行，避免调用方重试产生重复记录；
 - 重启后从已有文件恢复序号；
 - **与原型一致**：`MemoryHub::stage_*` 在写流水的同时把 `[ACTION] …` 这样的条目加入上下文窗口；
 - `error` 默认 `verify_status=fail`、`risk_level=medium`，其余默认 `pending/low`；可用 `StageOptions` 覆盖；`metadata` 为任意 JSON。
@@ -239,13 +247,13 @@ agfm -w save_001_memory doctor
 - 幂等按“目标分类 + `dedup_id`”去重；同一记录可以被显式归档到多个分类，各自独立去重；
 - 只有确实有待归档条目时才会写 `START_MARKER`（含 `batch_id / timestamp / source_files / category`）；真正防重复靠 `dedup_id`；
 - 批次写入后更新内存已处理集合；I/O 失败会丢弃该分类缓存，下次从磁盘重读，避免内存与磁盘不一致；
-- 崩溃后重新调用 `process_archival` 即补齐缺失条目，不会重复。
+- 崩溃后重新调用 `process_archival` 即补齐缺失条目，不会重复；无法解析的坏行计入 `failed`，且会阻断 `full_cleanup` 删除过期 staging 文件。
 
 ### 3. 精确快照 Snapshot
 
 - `create_snapshot(name, state, include_context, metadata)`：`state` 必须是 JSON 对象；`state=None` 记录当前上下文统计；
 - 快照 ID = `safe_stem(name) + "_" + 本地时间(YYYYMMDD_HHMMSS)`，同一秒同名自动 `_2`、`_3`… 不覆盖；
-- `name` 只影响文件名（脱敏 + 哈希），原始名称保存在内容里；查找支持精确 ID → 名称（取最新）→ ID 前缀（取最新）；
+- `name` 只影响文件名（脱敏 + 哈希），原始名称保存在内容里；查找支持精确 ID → 名称（取最新）→ ID 前缀（取最新），“最新”按快照内嵌创建时间与同秒数值序号判断，不依赖文件 mtime；若损坏候选按 ID 时间/序号可能比当前最佳有效快照更新则返回错误，不会静默回退；较旧的损坏文件或仅共享名称前缀的其它快照不会阻断查询；
 - `restore_snapshot` 返回保存的 `state`；若快照带上下文，则**精确替换**当前上下文窗口；保存的“空上下文”也会把当前窗口清空；
 - `delete_snapshot` 只接受精确且安全的 `snapshot_id`，路径穿越字符串返回 `false`；
 - 快照的 `context` 字段新版是结构化 [`ContextState`]，同时能读取 Python 原型写出的纯文本 `context`。
@@ -289,6 +297,9 @@ agfm -w save_001_memory doctor
 | 不同分类文本相同 | 不冲突，正常新建 | 正常新建 |
 
 规范化比较使用 NFKC + 小写 + 压缩空白；相似度只管“像到需要问一下”，被拦下的写入不会留任何痕迹。
+`conflict_threshold = 0` 只关闭“相似但不相同”的拦截，同分类规范化完全相同仍然去重。
+`Unchanged` 只按正文判断：它不会应用本次请求里的 `verified / provenance / source / tags / evidence` 等元数据修改；
+已有条目要升级确认状态请用 `confirm_knowledge`。
 `confirm` 的语义是“批准覆盖冲突报告里返回的那条已有知识”，不是跳过所有校验：空文本、空分类、越界
 `confidence`、空 / 非有限 `vector` 依然返回错误。`RememberResult` 的 `doc` 字段在四种状态下都会返回
 对应文档（新建的、更新后的、或冲突 / 未变更时磁盘上已有的）。
@@ -315,8 +326,9 @@ agfm -w save_001_memory doctor
 - **防碰撞误命中**：哈希向量通道只给“与查询至少共享一个 token”的文档打非零分；没有共同词的查询在所有模式都返回空；
 - **可信度加权**：各通道原始得分排名后，最终 `score` 再乘 trust 权重；命中返回 `score / bm25_score / vector_score / bm25_rank / vector_rank / trust_weight / verified / provenance / category / snippet / text`；
 - **摘要片段**：`snippet` 是围绕最佳命中 token 的约 160 字符窗口（超长加 `…`），全文仍在 `text`；
-- **外部 embedding**：`RememberRequest::vector(vec![...])` 存的向量只与 `SearchOptions::query_vector(...)` 的查询在向量通道比较；没有 `query_vector` 时这些文档不参与向量通道。混用不同向量空间没有意义，请自行保持同维度、同模型；
+- **外部 embedding**：`RememberRequest::vector(vec![...])` 存的向量只与 `SearchOptions::query_vector(...)` 的查询在向量通道比较；没有 `query_vector` 时这些文档不参与向量通道。一个知识库只接受一种外部向量维度：写入维度不一致的第二个向量会返回 `InvalidInput`；查询向量也必须是同维度的非空有限数字列表（不比较部分维度）。同一空间内仍请使用同一模型；
 - 结果只保留分数 > 0 的文档，按 `score` 降序（同分按 `doc_id`）；空 / 纯标点查询返回空；`top_k` 默认取 `rag_top_k`，显式传 0 返回 `InvalidInput`；
+  `hybrid_vector_weight = 0` 表示 hybrid 不启用向量通道，不会泄漏零分向量命中；
 - 内存索引由文档构建，写入 / 覆盖 / 删除时增量维护；启动时从 `knowledge/*.json` 重建。单篇 JSON 损坏会被跳过，`doctor()` 报告。
 
 ### 6. 决策审查：正反合 + 结构闸门
@@ -363,7 +375,7 @@ hub.retire_behavior("handle_timeout")?;     // → retired
 ```
 
 - 重新 `register` 同一 ID 会更新 `pattern / description / status`；
-- 状态发生变化（包括 `register` 时状态不同）追加一行 `workflow/transitions.log`：`{timestamp, behavior_id, from, to}`；
+- 状态发生变化（包括 `register` 时状态不同）追加一行 `workflow/transitions.log`：`{transition_id, timestamp, behavior_id, from, to}`；状态文件在提交期间会临时带 `pending_transition`，下次打开据此补齐或清理日志（正常完成后该字段不写出）；
 - 状态相同的重复调用是幂等的，不追加日志；未知 ID 的 `complete/activate/retire` 返回 `Ok(false)`，`get_behavior` 返回 `None`。
 
 ### 8. 上下文窗口
@@ -404,7 +416,7 @@ let hub = MemoryHub::with_config(config)?;
 | `review_high_risk_only` | `true` | `true`：只审查高风险；`false`：中风险也审查 |
 | `snapshot_on_context_clear` | `true` | 清空上下文前自动快照 |
 | `retention_days` | `7` | 流水文件保留天数；`full_cleanup` 按文件修改时间清理过期文件（跳过当前活动文件） |
-| `conflict_threshold` | `0.6` | 同分类相似文本冲突阈值（Jaccard），`0` 关闭相似文本拦截 |
+| `conflict_threshold` | `0.6` | 同分类相似文本冲突阈值（Jaccard），`0` 关闭相似度拦截（完全同文仍去重） |
 | `hybrid_vector_weight` | `0.5` | hybrid RRF 中向量通道权重，`[0, 1]` |
 
 `MemoryHub::with_config` 会先 `validate()`；非法配置返回 `MemoryError::Config`，不会创建半个 hub 或残留锁。
@@ -436,17 +448,18 @@ my_workspace/
 **保证**
 
 - 所有整文件 JSON 状态（meta / context / 知识 / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
+- 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge`、`clear_all` 删除失败时保持内存与磁盘一致；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
 - 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
 - 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
-- `full_cleanup()` 先归档；本次归档有 `failed` 条目时跳过过期文件清理；当前正在写的文件永不清理；
+- `full_cleanup()` 先归档；本次归档有 `failed` 条目（包括无法解析的坏行）时跳过过期文件清理；当前正在写的文件永不清理；
 - `clear_all()` 清空全部业务数据后，`meta.json`、锁和目录结构保留，hub 可继续使用。
 
 **不保证**
 
 - 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
-- 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提（Rust 的 `&mut self` 写 API 在编译期阻止同进程并发写）；
+- 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提：上层 Store 的构造器仅 crate 内部可见，外部统一通过 `MemoryHub` 使用，且其写 API 要求 `&mut self`（`&self` 方法只读）；
 - 没有数据加密 / 脱敏 / 访问控制；数据目录里可能是完整玩家对话；
-- `doctor()` 只检查可解析性，不做语义校验或跨层一致性校验。
+- `doctor` 只检查元数据、类型与可解析性，不做跨层一致性校验，例如不会验证归档 dedup 是否覆盖 staging 全部记录。
 
 **数据体检**
 
@@ -454,9 +467,12 @@ my_workspace/
 agfm -w save_001_memory doctor
 ```
 
-`doctor()` 只读扫描 meta、context、staging、archival、snapshots、knowledge、workflow 下的 JSON / JSONL 与
-transitions 日志，返回 `DoctorReport { healthy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
-发现损坏时 CLI 退出码为 2。
+`diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
+knowledge、workflow 下的 JSON / JSONL 与 transitions 日志，返回
+`DoctorReport { healthy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
+诊断不构造 `MemoryHub`、不获取独占锁、不创建目录或文件，因此在 `meta.json` 或 `context_state.json` 已损坏时
+仍能给出报告；目录枚举失败也会成为 issue。发现损坏时 CLI 退出码为 2。
+因为没有取锁，写者缓存尚未 flush / 正在追加时并发运行诊断，可能把进行中的尾行报告为损坏；需要稳定结果时请在写者空闲时运行。
 
 ---
 
@@ -481,7 +497,7 @@ cargo test
 cargo run --example demo
 ```
 
-测试共 **89** 项：37 个单元测试 + 51 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端）+ 1 个文档测试。覆盖包括：
+测试共 **108** 项：37 个单元测试 + 70 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
 
 - 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
 - 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；
@@ -490,6 +506,7 @@ cargo run --example demo
 - 决策 6 种闸门与“理由长度不影响结论”、行为三态与审计日志；
 - 独占锁与释放、格式版本、总体统计、`clear_all`、损坏体检、重启恢复；
 - `agfm` 的 stage→archive→remember→recall→snapshot→context→stats→doctor→clear-all 等端到端流程与错误退出码。
+- 失败注入回归：只读/拒绝写入目录场景下的上下文回滚、`stage` 流水补偿、知识删除与行为日志一致性、pending 迁移在两种中断窗口后的恢复、非活动旧文件的坏行阻断过期清理、截断 UTF-8 尾部恢复、独立 doctor、外部向量维度校验、全角/组合字符摘要与快照排序。
 
 CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 

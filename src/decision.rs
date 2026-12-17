@@ -173,7 +173,7 @@ pub struct DecisionStore {
 
 impl DecisionStore {
     /// 打开（或创建）`<workspace>/workflow/reviews/`。
-    pub fn new(workspace: &Path, review_high_risk_only: bool) -> Result<Self> {
+    pub(crate) fn new(workspace: &Path, review_high_risk_only: bool) -> Result<Self> {
         let reviews_dir = workspace.join("workflow").join("reviews");
         fs::create_dir_all(&reviews_dir)?;
         Ok(Self {

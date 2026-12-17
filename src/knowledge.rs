@@ -129,6 +129,10 @@ impl KnowledgeDoc {
 /// [`RememberRequest::new`] 的默认值是“模型自述”：`provenance = model`、`verified = false`。
 /// 宿主应用确认过的事实时请显式调用 `.verified(true).provenance(Provenance::User)`，
 /// 或之后用 `MemoryHub::confirm_knowledge(doc_id)`。
+///
+/// 注意：同分类已有规范化后完全相同的正文时，`remember` 返回 `Unchanged`，只保留已有文档，
+/// 不会应用本请求里的 `verified / provenance / source / tags / evidence` 等元数据修改。
+/// 已有条目的确认状态请用 `confirm_knowledge` 更新。
 #[derive(Debug, Clone)]
 pub struct RememberRequest {
     /// 可选的显式 `doc_id`；不传则按正文生成 `k_<hash>`。
@@ -396,7 +400,7 @@ pub struct KnowledgeStore {
 
 impl KnowledgeStore {
     /// 打开（或创建）`<workspace>/knowledge/` 并加载全部文档、重建内存索引。
-    pub fn new(
+    pub(crate) fn new(
         workspace: &Path,
         top_k: usize,
         conflict_threshold: f64,
@@ -498,11 +502,7 @@ impl KnowledgeStore {
             }
         }
         if let Some(vector) = &req.vector {
-            if vector.is_empty() || vector.iter().any(|value| !value.is_finite()) {
-                return Err(MemoryError::InvalidInput(
-                    "vector 必须是非空的有限数字列表".into(),
-                ));
-            }
+            validate_vector(vector, "vector")?;
         }
         Ok(())
     }
@@ -520,6 +520,9 @@ impl KnowledgeStore {
     /// 3. 无冲突 → 新建。
     pub fn remember(&mut self, req: RememberRequest) -> Result<RememberResult> {
         self.validate_request(&req)?;
+        if let Some(vector) = &req.vector {
+            self.validate_vector_dimension(vector)?;
+        }
         let now = util::now_timestamp();
         let text = req.text.trim().to_string();
         let category = req.category.trim().to_string();
@@ -565,6 +568,22 @@ impl KnowledgeStore {
             }
         }
 
+        // 同分类的规范化完全相同条目与阈值无关：即使 conflict_threshold=0
+        // 关闭了“相似文本”拦截，重复写入同一句事实仍应幂等。
+        let canonical = text::canonical_text(&text);
+        if let Some(existing) = self
+            .docs
+            .values()
+            .find(|doc| doc.category == category && text::canonical_text(&doc.text) == canonical)
+        {
+            return Ok(RememberResult {
+                status: RememberStatus::Unchanged,
+                doc: Some(existing.clone()),
+                similarity: Some(1.0),
+                conflict_reason: None,
+            });
+        }
+
         // 2) 同分类相似文本检测
         if self.conflict_threshold > 0.0 {
             let new_set = text::token_set(&text);
@@ -588,14 +607,6 @@ impl KnowledgeStore {
                     .get(&existing_id)
                     .cloned()
                     .expect("相似检测来源一定存在");
-                if text::canonical_text(&existing.text) == text::canonical_text(&text) {
-                    return Ok(RememberResult {
-                        status: RememberStatus::Unchanged,
-                        doc: Some(existing),
-                        similarity: Some(round4(similarity)),
-                        conflict_reason: None,
-                    });
-                }
                 if !req.confirm {
                     return Ok(RememberResult {
                         status: RememberStatus::NeedsConfirmation,
@@ -669,6 +680,23 @@ impl KnowledgeStore {
         candidate
     }
 
+    /// 一个知识库只使用一个外部向量空间：新写入向量的维度必须与已有外部向量一致。
+    fn validate_vector_dimension(&self, vector: &[f32]) -> Result<()> {
+        for doc in self.docs.values() {
+            if let Some(existing) = &doc.vector {
+                if existing.len() != vector.len() {
+                    return Err(MemoryError::InvalidInput(format!(
+                        "vector 维度 {} 与已有文档 {} 的外部向量维度 {} 不一致；同一 workspace 只能使用一个向量空间",
+                        vector.len(),
+                        doc.doc_id,
+                        existing.len()
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 确认一条知识：`verified = true`、`provenance = user`、`source = user-confirmed`。
     pub fn confirm(&mut self, doc_id: &str) -> Result<KnowledgeDoc> {
         let existing = self
@@ -697,16 +725,17 @@ impl KnowledgeStore {
 
     /// 删除一条知识；返回是否确实删除了。
     pub fn remove(&mut self, doc_id: &str) -> Result<bool> {
-        if self.docs.remove(doc_id).is_none() {
+        if !self.docs.contains_key(doc_id) {
             return Ok(false);
         }
-        self.index.remove(doc_id);
         let path = self.doc_path(doc_id);
         match fs::remove_file(&path) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
         }
+        self.docs.remove(doc_id);
+        self.index.remove(doc_id);
         Ok(true)
     }
 
@@ -735,24 +764,36 @@ impl KnowledgeStore {
 
     /// 删除全部知识文件；返回删除的条目数。
     pub fn clear_all(&mut self) -> Result<usize> {
-        let removed = self.docs.len();
-        self.docs.clear();
-        self.index.clear();
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(removed),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.docs.clear();
+                self.index.clear();
+                return Ok(0);
+            }
             Err(err) => return Err(err.into()),
         };
+        let mut paths = Vec::new();
         for entry in entries {
             let path = entry?.path();
             if path.extension().is_some_and(|ext| ext == "json") {
-                match fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(err) => return Err(err.into()),
+                paths.push(path);
+            }
+        }
+        let mut removed = 0;
+        for path in paths {
+            match fs::remove_file(&path) {
+                Ok(()) => removed += 1,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    // 已删除一部分时从磁盘重建内存视图，避免“内存全空、磁盘还有文件”。
+                    let _ = self.load();
+                    return Err(err.into());
                 }
             }
         }
+        self.docs.clear();
+        self.index.clear();
         Ok(removed)
     }
 
@@ -764,6 +805,9 @@ impl KnowledgeStore {
         let top_k = options.top_k.unwrap_or(self.top_k);
         if top_k == 0 {
             return Err(MemoryError::InvalidInput("top_k 必须大于 0".into()));
+        }
+        if let Some(vector) = options.query_vector.as_deref() {
+            validate_vector(vector, "query_vector")?;
         }
         let query_tokens = text::tokenize(query);
         if query_tokens.is_empty() {
@@ -846,6 +890,14 @@ impl KnowledgeStore {
             if options.mode != SearchMode::Bm25 {
                 if let Some(qv) = query_external {
                     if index.has_external_vector {
+                        if qv.len() != index.vector.len() {
+                            return Err(MemoryError::InvalidInput(format!(
+                                "query_vector 维度 {} 与文档 {} 的向量维度 {} 不一致",
+                                qv.len(),
+                                doc.doc_id,
+                                index.vector.len()
+                            )));
+                        }
                         vector = text::cosine(qv, &index.vector);
                     }
                 } else if let Some(hq) = &hashed_query {
@@ -926,8 +978,12 @@ impl KnowledgeStore {
                         .total_cmp(&a.bm25)
                         .then_with(|| a.doc.doc_id.cmp(&b.doc.doc_id))
                 });
-                let mut vector_ranked: Vec<&Row<'_>> =
-                    rows.iter().filter(|row| row.vector > 0.0).collect();
+                // 权重为 0 表示 hybrid 不启用向量通道；否则纯向量命中会以 score=0 泄漏出来。
+                let mut vector_ranked: Vec<&Row<'_>> = if self.hybrid_vector_weight > 0.0 {
+                    rows.iter().filter(|row| row.vector > 0.0).collect()
+                } else {
+                    Vec::new()
+                };
                 vector_ranked.sort_by(|a, b| {
                     b.vector
                         .total_cmp(&a.vector)
@@ -1011,6 +1067,15 @@ fn normalize_source(source: &str) -> String {
     } else {
         trimmed.to_string()
     }
+}
+
+fn validate_vector(vector: &[f32], field: &str) -> Result<()> {
+    if vector.is_empty() || vector.iter().any(|value| !value.is_finite()) {
+        return Err(MemoryError::InvalidInput(format!(
+            "{field} 必须是非空的有限数字列表"
+        )));
+    }
+    Ok(())
 }
 
 fn clean_tags(tags: Vec<String>) -> Vec<String> {
