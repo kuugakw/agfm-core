@@ -1,6 +1,6 @@
 # 更新记录
 
-## 0.1.0 — Rust 重写（`rust-rewrite` 分支）
+## 0.1.0 — Rust 重写（当前 `main` 分支）
 
 Python 原型重构为独立的 Rust 记忆引擎（库 `ai_game_for_memory` + CLI `agfm`）。
 
@@ -21,4 +21,4 @@ Python 原型重构为独立的 Rust 记忆引擎（库 `ai_game_for_memory` + C
 
 ### 移除
 
-- Python 包 `ai_game_for_memory/`、`pyproject.toml`、Python 示例与测试（仍在 git 历史及 `main` 分支）。
+- Python 包 `ai_game_for_memory/`、`pyproject.toml`、Python 示例与测试（完整保留在 `prototype` 分支，已冻结、不再更新；也在 git 历史中）。

@@ -12,7 +12,7 @@
 
 **仓库**：<https://github.com/kuugakw/ai-game-for-memory> · **crate**：`ai-game-for-memory` · **库导入名**：`ai_game_for_memory` · **命令行**：`agfm`
 
-> 当前工作在 `rust-rewrite` 分支：Python 原型已替换为 Rust 实现，尚未发布到 crates.io / 新 tag。
+> 当前 `main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。尚未发布到 crates.io / 新 tag。
 
 ---
 
