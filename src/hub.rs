@@ -1,0 +1,611 @@
+//! `MemoryHub`：整个记忆引擎的统一入口。
+//!
+//! 它协调七个子系统：
+//! - [`StagingLog`] 临时流水
+//! - [`ArchivalStore`] 分类归档
+//! - [`SnapshotStore`] 精确状态快照
+//! - [`KnowledgeStore`] 知识库 + 本地检索
+//! - [`DecisionStore`] 决策审查
+//! - [`BehaviorStore`] 行为三态
+//! - [`ContextWindow`] 有上界的上下文窗口
+//!
+//! 打开 workspace 时会获取操作系统级独占文件锁；同一个 workspace 只允许一个
+//! `MemoryHub` 实例（同进程 / 跨进程都会得到 [`MemoryError::Locked`]）。
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::archival::{ArchivalStats, ArchivalStore};
+use crate::behavior::{Behavior, BehaviorStore};
+use crate::config::Config;
+use crate::context::{ContextInfo, ContextWindow};
+use crate::decision::{DecisionRequest, DecisionReview, DecisionStore};
+use crate::doctor::DoctorReport;
+use crate::error::{MemoryError, Result};
+use crate::knowledge::{
+    KnowledgeDoc, KnowledgeStore, RememberRequest, RememberResult, SearchHit, SearchOptions,
+};
+use crate::lock::WorkspaceLock;
+use crate::model::{
+    ArchiveCategory, BehaviorStatus, CoarseType, RiskLevel, SearchMode, VerifyStatus,
+};
+use crate::snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
+use crate::staging::{StageOptions, StagingLog, StagingRecord, StagingScan};
+use crate::util;
+
+/// 当前磁盘格式版本；出现在 `<workspace>/meta.json`。
+pub const SCHEMA_VERSION: u64 = 1;
+/// 磁盘格式的标识名。
+pub const FORMAT_NAME: &str = "ai-game-for-memory";
+
+/// `full_cleanup` 的结果报告。
+#[derive(Debug, Clone, Serialize)]
+pub struct CleanupReport {
+    /// 本次归档统计。
+    pub archival: ArchivalStats,
+    /// 被清理的过期临时流水文件数（归档失败时为 0）。
+    pub expired_staging_removed: usize,
+    /// 当前已有归档文件的分类名。
+    pub archival_categories: Vec<String>,
+    /// 各知识分类的文档数。
+    pub knowledge_category_stats: BTreeMap<String, usize>,
+    /// 上下文窗口信息。
+    pub context_info: ContextInfo,
+    /// 当前快照数量。
+    pub snapshots: usize,
+}
+
+/// `MemoryHub::stats` 的总体统计。
+#[derive(Debug, Clone, Serialize)]
+pub struct HubStats {
+    /// workspace 路径。
+    pub workspace: String,
+    /// 临时流水记录总数（已解析成功的）。
+    pub staging_records: usize,
+    /// 各归档分类的条目数。
+    pub archived_by_category: BTreeMap<String, usize>,
+    /// 快照数量。
+    pub snapshots: usize,
+    /// 知识文档总数。
+    pub knowledge_docs: usize,
+    /// 各知识分类的文档数。
+    pub knowledge_by_category: BTreeMap<String, usize>,
+    /// 行为模式数量。
+    pub behaviors: usize,
+    /// 上下文窗口信息。
+    pub context: ContextInfo,
+    /// 当前正在写的临时流水文件（未写入过则为 `None`）。
+    pub active_staging_file: Option<String>,
+}
+
+/// 分层记忆引擎的统一入口。
+pub struct MemoryHub {
+    config: Config,
+    workspace: PathBuf,
+    _lock: WorkspaceLock,
+    staging: StagingLog,
+    archival: ArchivalStore,
+    snapshots: SnapshotStore,
+    knowledge: KnowledgeStore,
+    decisions: DecisionStore,
+    behaviors: BehaviorStore,
+    context: ContextWindow,
+}
+
+impl MemoryHub {
+    /// 使用默认配置打开（或创建）一个 workspace。
+    pub fn open(workspace: impl AsRef<Path>) -> Result<Self> {
+        Self::with_config(Config::new(workspace.as_ref()))
+    }
+
+    /// 使用完整配置打开（或创建）一个 workspace。
+    pub fn with_config(config: Config) -> Result<Self> {
+        config.validate()?;
+        let workspace = config.workspace.clone();
+        fs::create_dir_all(&workspace)?;
+        let lock = WorkspaceLock::acquire(&workspace)?;
+
+        let meta_path = workspace.join("meta.json");
+        if meta_path.exists() {
+            let bytes = fs::read(&meta_path)?;
+            let meta: Value = serde_json::from_slice(&bytes).map_err(|err| {
+                MemoryError::Corrupt(format!("解析 {} 失败: {err}", meta_path.display()))
+            })?;
+            let version = meta
+                .get("schema_version")
+                .and_then(Value::as_u64)
+                .unwrap_or(SCHEMA_VERSION);
+            if version > SCHEMA_VERSION {
+                return Err(MemoryError::UnsupportedFormat(format!(
+                    "{} 的 schema_version={version} 高于当前支持的 {SCHEMA_VERSION}",
+                    meta_path.display()
+                )));
+            }
+        } else {
+            util::write_json_atomic(
+                &meta_path,
+                &json!({
+                    "format": FORMAT_NAME,
+                    "schema_version": SCHEMA_VERSION,
+                    "created_at": util::now_timestamp(),
+                }),
+            )?;
+        }
+
+        let staging = StagingLog::new(&workspace, config.staging_roll_hours)?;
+        let archival = ArchivalStore::new(&workspace)?;
+        let snapshots = SnapshotStore::new(&workspace)?;
+        let knowledge = KnowledgeStore::new(
+            &workspace,
+            config.rag_top_k,
+            config.conflict_threshold,
+            config.hybrid_vector_weight,
+        )?;
+        let decisions = DecisionStore::new(&workspace, config.review_high_risk_only)?;
+        let behaviors = BehaviorStore::new(&workspace)?;
+        let context = ContextWindow::open(
+            &workspace,
+            config.context_max_tokens,
+            config.context_eviction_ratio,
+        )?;
+
+        Ok(Self {
+            config,
+            workspace,
+            _lock: lock,
+            staging,
+            archival,
+            snapshots,
+            knowledge,
+            decisions,
+            behaviors,
+            context,
+        })
+    }
+
+    /// 当前配置。
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// workspace 根路径。
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
+    }
+
+    // ------------------------------------------------------------------
+    // 第一层：临时流水
+    // ------------------------------------------------------------------
+
+    /// 追加一条临时流水，并（与原型一致）把它写入上下文窗口。
+    ///
+    /// 风险 / 验证状态的默认值按类型确定：`error` 默认 `fail` / `medium`，
+    /// 其余类型默认 `pending` / `low`；可在 `opts` 里覆盖。
+    pub fn stage(
+        &mut self,
+        coarse_type: CoarseType,
+        content: &str,
+        opts: StageOptions,
+    ) -> Result<StagingRecord> {
+        let StageOptions {
+            source,
+            verify_status,
+            risk_level,
+            metadata,
+        } = opts;
+        let (default_verify, default_risk) = match coarse_type {
+            CoarseType::Error => (VerifyStatus::Fail, RiskLevel::Medium),
+            _ => (VerifyStatus::Pending, RiskLevel::Low),
+        };
+        let verify = verify_status.unwrap_or(default_verify);
+        let risk = risk_level.unwrap_or(default_risk);
+        let record = self
+            .staging
+            .append(content, coarse_type, &source, verify, risk, metadata)?;
+        self.context.add(
+            &format!("[{}] {}", coarse_type.context_label(), content),
+            &source,
+        )?;
+        Ok(record)
+    }
+
+    /// 追加一条动作流水。
+    pub fn stage_action(&mut self, content: &str, opts: StageOptions) -> Result<StagingRecord> {
+        self.stage(CoarseType::Action, content, opts)
+    }
+
+    /// 追加一条决策流水。
+    pub fn stage_decision(&mut self, content: &str, opts: StageOptions) -> Result<StagingRecord> {
+        self.stage(CoarseType::Decision, content, opts)
+    }
+
+    /// 追加一条错误流水（默认 `verify_status = fail`、`risk_level = medium`）。
+    pub fn stage_error(&mut self, content: &str, opts: StageOptions) -> Result<StagingRecord> {
+        self.stage(CoarseType::Error, content, opts)
+    }
+
+    /// 追加一条截图摘要流水。
+    pub fn stage_screenshot(&mut self, content: &str, opts: StageOptions) -> Result<StagingRecord> {
+        self.stage(CoarseType::Screenshot, content, opts)
+    }
+
+    /// 追加一条推理过程流水。
+    pub fn stage_reasoning(&mut self, content: &str, opts: StageOptions) -> Result<StagingRecord> {
+        self.stage(CoarseType::Reasoning, content, opts)
+    }
+
+    /// 追加一条状态流水。
+    pub fn stage_state(&mut self, content: &str, opts: StageOptions) -> Result<StagingRecord> {
+        self.stage(CoarseType::State, content, opts)
+    }
+
+    /// 读取全部临时流水（跳过坏行）。
+    pub fn read_all_staging(&self) -> Result<Vec<StagingRecord>> {
+        self.staging.read_all()
+    }
+
+    /// 扫描全部临时流水，同时拿到坏行信息。
+    pub fn scan_staging(&self) -> Result<StagingScan> {
+        self.staging.scan()
+    }
+
+    // ------------------------------------------------------------------
+    // 第二层：分类归档
+    // ------------------------------------------------------------------
+
+    /// 处理临时流水：`category = None` 时按粗分类自动路由，否则全部写入指定分类。
+    pub fn process_archival(&mut self, category: Option<ArchiveCategory>) -> Result<ArchivalStats> {
+        self.archival.process_staging(&self.staging, category)
+    }
+
+    /// 手动把一条流水记录归档到指定分类。
+    pub fn archive_to_category(
+        &mut self,
+        category: ArchiveCategory,
+        record: &StagingRecord,
+    ) -> Result<bool> {
+        self.archival.archive_entry(category, record)
+    }
+
+    /// 统计归档条目数（不含 `START_MARKER`）；`None` 统计全部。
+    pub fn get_archived_count(&self, category: Option<ArchiveCategory>) -> Result<usize> {
+        self.archival.get_archived_count(category)
+    }
+
+    /// 列出已有归档文件的分类名。
+    pub fn list_archival_categories(&self) -> Result<Vec<String>> {
+        self.archival.list_categories()
+    }
+
+    // ------------------------------------------------------------------
+    // 第三层：快照
+    // ------------------------------------------------------------------
+
+    /// 创建全量状态快照。
+    ///
+    /// - `state = None` 时只记录当前上下文的统计信息；
+    /// - `include_context = true` 时把当前上下文窗口原文一并存入快照；
+    /// - `state` 必须是 JSON 对象。
+    pub fn create_snapshot(
+        &mut self,
+        name: &str,
+        state: Option<Value>,
+        include_context: bool,
+        metadata: Option<Value>,
+    ) -> Result<SnapshotMeta> {
+        let state = state.unwrap_or_else(|| {
+            json!({
+                "context_tokens": self.context.current_tokens(),
+                "context_entries": self.context.entry_count(),
+            })
+        });
+        let context = if include_context {
+            Some(SnapshotContext::State(self.context.state()))
+        } else {
+            None
+        };
+        self.snapshots.create(name, &state, context, metadata)
+    }
+
+    /// 按 ID / 名称 / ID 前缀恢复快照，返回快照里的 `state`。
+    ///
+    /// 若快照保存了上下文，会同时精确恢复上下文窗口；找不到返回 `Ok(None)`。
+    pub fn restore_snapshot(&mut self, id_or_name: &str) -> Result<Option<Value>> {
+        let Some(snapshot) = self.snapshots.load(id_or_name)? else {
+            return Ok(None);
+        };
+        if let Some(context) = snapshot.context.clone() {
+            match context {
+                SnapshotContext::State(state) => self.context.restore_state(state)?,
+                SnapshotContext::LegacyText(text) => self.context.restore_legacy_text(&text)?,
+            }
+        }
+        Ok(Some(snapshot.state))
+    }
+
+    /// 按 ID / 名称读取完整快照（包括 context / metadata）。
+    pub fn load_snapshot(&self, id_or_name: &str) -> Result<Option<Snapshot>> {
+        self.snapshots.load(id_or_name)
+    }
+
+    /// 列出所有快照元信息（从旧到新）。
+    pub fn list_snapshots(&self) -> Result<Vec<SnapshotMeta>> {
+        self.snapshots.list()
+    }
+
+    /// 按精确 snapshot_id 删除快照。
+    pub fn delete_snapshot(&self, snapshot_id: &str) -> Result<bool> {
+        self.snapshots.delete(snapshot_id)
+    }
+
+    // ------------------------------------------------------------------
+    // 知识库 + 检索
+    // ------------------------------------------------------------------
+
+    /// 写入一条知识（带冲突闸门，见 [`KnowledgeStore::remember`]）。
+    pub fn remember(&mut self, request: RememberRequest) -> Result<RememberResult> {
+        self.knowledge.remember(request)
+    }
+
+    /// 检索知识。
+    pub fn search(&self, query: &str, options: &SearchOptions) -> Result<Vec<SearchHit>> {
+        self.knowledge.search(query, options)
+    }
+
+    /// 便捷检索（与原型 `rag_search(query, top_k, category, mode)` 对应）。
+    pub fn rag_search(
+        &self,
+        query: &str,
+        top_k: Option<usize>,
+        category: Option<&str>,
+        mode: SearchMode,
+    ) -> Result<Vec<SearchHit>> {
+        let mut options = SearchOptions::default().mode(mode);
+        if let Some(top_k) = top_k {
+            options = options.top_k(top_k);
+        }
+        if let Some(category) = category {
+            options = options.category(category);
+        }
+        self.search(query, &options)
+    }
+
+    /// 按 ID 获取一条知识。
+    pub fn get_knowledge(&self, doc_id: &str) -> Option<&KnowledgeDoc> {
+        self.knowledge.get(doc_id)
+    }
+
+    /// 列出知识（可按分类过滤）。
+    pub fn list_knowledge(&self, category: Option<&str>) -> Vec<KnowledgeDoc> {
+        self.knowledge.list(category)
+    }
+
+    /// 确认一条知识（`verified = true`、`provenance = user`、`source = user-confirmed`）。
+    pub fn confirm_knowledge(&mut self, doc_id: &str) -> Result<KnowledgeDoc> {
+        self.knowledge.confirm(doc_id)
+    }
+
+    /// 删除一条知识；返回是否确实删除了。
+    pub fn remove_knowledge(&mut self, doc_id: &str) -> Result<bool> {
+        self.knowledge.remove(doc_id)
+    }
+
+    /// 各知识分类的文档数。
+    pub fn knowledge_stats(&self) -> BTreeMap<String, usize> {
+        self.knowledge.category_stats()
+    }
+
+    // ------------------------------------------------------------------
+    // 决策审查 + 行为三态
+    // ------------------------------------------------------------------
+
+    /// 评估并落盘一条决策审查记录。
+    pub fn review_decision(&mut self, request: DecisionRequest) -> Result<DecisionReview> {
+        self.decisions.review(request)
+    }
+
+    /// 当前配置下某风险等级是否需要进入正反合审查。
+    pub fn should_review(&self, risk_level: RiskLevel) -> bool {
+        self.decisions.should_review(risk_level)
+    }
+
+    /// 注册 / 更新一个行为模式。
+    pub fn register_behavior(
+        &mut self,
+        behavior_id: &str,
+        pattern: &str,
+        description: &str,
+        status: BehaviorStatus,
+    ) -> Result<Behavior> {
+        self.behaviors
+            .register(behavior_id, pattern, description, status)
+    }
+
+    /// 将行为标记为 `in_progress`。
+    pub fn activate_behavior(&mut self, behavior_id: &str) -> Result<bool> {
+        self.behaviors.activate(behavior_id)
+    }
+
+    /// 将行为标记为 `done`。
+    pub fn complete_behavior(&mut self, behavior_id: &str) -> Result<bool> {
+        self.behaviors.complete(behavior_id)
+    }
+
+    /// 将行为标记为 `retired`。
+    pub fn retire_behavior(&mut self, behavior_id: &str) -> Result<bool> {
+        self.behaviors.retire(behavior_id)
+    }
+
+    /// 获取一个行为模式。
+    pub fn get_behavior(&self, behavior_id: &str) -> Option<&Behavior> {
+        self.behaviors.get(behavior_id)
+    }
+
+    /// 列出行为模式（可按状态过滤）。
+    pub fn list_behaviors(&self, status: Option<BehaviorStatus>) -> Vec<Behavior> {
+        self.behaviors.list(status)
+    }
+
+    // ------------------------------------------------------------------
+    // 上下文窗口
+    // ------------------------------------------------------------------
+
+    /// 往上下文窗口追加一条内容；`text` 为空返回 `Ok(false)`。
+    pub fn add_to_context(&mut self, text: &str, source: &str) -> Result<bool> {
+        self.context.add(text, source)
+    }
+
+    /// 上下文窗口摘要信息。
+    pub fn context_info(&self) -> ContextInfo {
+        self.context.info()
+    }
+
+    /// 当前上下文窗口渲染后的文本。
+    pub fn context_text(&self) -> String {
+        self.context.render()
+    }
+
+    /// 清除上下文窗口，返回被清掉的 token 数。
+    ///
+    /// `create_snapshot = None` 时遵循配置 `snapshot_on_context_clear`。
+    pub fn clear_context(&mut self, create_snapshot: Option<bool>) -> Result<usize> {
+        let should_snapshot = create_snapshot.unwrap_or(self.config.snapshot_on_context_clear);
+        if should_snapshot {
+            let state = json!({
+                "context_tokens": self.context.current_tokens(),
+                "context_entries": self.context.entry_count(),
+            });
+            let context = Some(SnapshotContext::State(self.context.state()));
+            self.snapshots
+                .create("before_context_clear", &state, context, None)?;
+        }
+        self.context.clear()
+    }
+
+    // ------------------------------------------------------------------
+    // 整理、清理、统计、体检
+    // ------------------------------------------------------------------
+
+    fn cleanup_expired_staging(&mut self) -> Result<usize> {
+        let active = self.staging.current_file_path().map(Path::to_path_buf);
+        let now = SystemTime::now();
+        let retention = Duration::from_secs(u64::from(self.config.retention_days) * 86_400);
+        let entries = match fs::read_dir(self.staging.staging_dir()) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(err) => return Err(err.into()),
+        };
+        let mut removed = 0;
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "jsonl") {
+                continue;
+            }
+            if active.as_deref() == Some(path.as_path()) {
+                continue; // 正在写的文件不删
+            }
+            let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+                continue;
+            };
+            let is_expired = now
+                .duration_since(modified)
+                .is_ok_and(|age| age > retention);
+            if is_expired {
+                match fs::remove_file(&path) {
+                    Ok(()) => removed += 1,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
+                }
+            }
+        }
+        Ok(removed)
+    }
+
+    /// 完整整理：归档 → 清理过期临时文件 → 返回统计。
+    ///
+    /// 与原型一致：如果本次归档有失败条目（`failed > 0`），跳过过期文件清理，
+    /// 避免“归档没成功、源文件先被删掉”。
+    pub fn full_cleanup(&mut self) -> Result<CleanupReport> {
+        let archival = self.process_archival(None)?;
+        let expired_staging_removed = if archival.failed == 0 {
+            self.cleanup_expired_staging()?
+        } else {
+            0
+        };
+        let archival_categories = self.list_archival_categories()?;
+        let knowledge_category_stats = self.knowledge_stats();
+        let context_info = self.context_info();
+        let snapshots = self.list_snapshots()?.len();
+        Ok(CleanupReport {
+            archival,
+            expired_staging_removed,
+            archival_categories,
+            knowledge_category_stats,
+            context_info,
+            snapshots,
+        })
+    }
+
+    /// 清空所有业务数据（流水、归档、快照、知识、决策、行为、上下文）。
+    ///
+    /// 返回删除的文件总数；workspace 目录、文件锁和 `meta.json` 保留。
+    pub fn clear_all(&mut self) -> Result<usize> {
+        self.context.clear()?;
+        let mut removed = 0;
+        removed += self.staging.clear_all()?;
+        removed += self.archival.clear_all()?;
+        removed += self.snapshots.clear_all()?;
+        removed += self.knowledge.clear_all()?;
+        removed += self.decisions.clear_all()?;
+        removed += self.behaviors.clear_all()?;
+        Ok(removed)
+    }
+
+    /// 总体统计。
+    pub fn stats(&self) -> Result<HubStats> {
+        let staging_records = self.staging.read_all()?.len();
+        let mut archived_by_category = BTreeMap::new();
+        for name in self.archival.list_categories()? {
+            if let Ok(category) = name.parse::<ArchiveCategory>() {
+                archived_by_category
+                    .insert(name, self.archival.get_archived_count(Some(category))?);
+            }
+        }
+        let snapshots = self.snapshots.list()?.len();
+        let knowledge_by_category = self.knowledge_stats();
+        let knowledge_docs = knowledge_by_category.values().sum();
+        let behaviors = self.behaviors.list(None).len();
+        let active_staging_file = self
+            .staging
+            .current_file_path()
+            .map(|path| path.to_string_lossy().into_owned());
+        Ok(HubStats {
+            workspace: self.workspace.to_string_lossy().into_owned(),
+            staging_records,
+            archived_by_category,
+            snapshots,
+            knowledge_docs,
+            knowledge_by_category,
+            behaviors,
+            context: self.context_info(),
+            active_staging_file,
+        })
+    }
+
+    /// 数据体检：扫描所有 JSON / JSONL 文件并报告无法解析的行或文件。
+    pub fn doctor(&self) -> Result<DoctorReport> {
+        crate::doctor::check(self)
+    }
+
+    /// 显式关闭：刷新流水文件句柄。之后可继续使用该实例（会自动重新打开）。
+    pub fn close(mut self) -> Result<()> {
+        self.staging.close();
+        Ok(())
+    }
+}

@@ -1,0 +1,363 @@
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+fn agfm(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_agfm"))
+        .args(args)
+        .output()
+        .expect("run agfm")
+}
+
+fn stdout_text(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr_text(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn stdout_json(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+        panic!(
+            "stdout is not JSON: {err}\nstdout={}\nstderr={}",
+            stdout_text(output),
+            stderr_text(output)
+        )
+    })
+}
+
+#[test]
+fn cli_end_to_end_flow() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = dir.path().to_string_lossy().into_owned();
+    let w = w.as_str();
+
+    // stage
+    let out = agfm(&["-w", w, "stage", "action", "进入酒馆", "--source", "game"]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert!(stdout_text(&out).contains("已写入流水"));
+
+    // log (没有 --json)
+    let out = agfm(&["-w", w, "log"]);
+    assert!(out.status.success());
+    assert!(stdout_text(&out).contains("进入酒馆"));
+
+    // archive
+    let out = agfm(&["-w", w, "archive"]);
+    assert!(out.status.success());
+    assert!(stdout_text(&out).contains("archived=1"));
+
+    // remember
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "remember",
+        "酒馆老板叫老约翰",
+        "--category",
+        "world_facts",
+        "--source",
+        "dialogue",
+        "--tag",
+        "npc",
+        "--doc-id",
+        "owner",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let created = stdout_json(&out);
+    assert_eq!(created["status"], "created");
+    assert_eq!(created["doc"]["doc_id"], "owner");
+    assert_eq!(created["doc"]["provenance"], "model");
+    assert_eq!(created["doc"]["verified"], false);
+    assert_eq!(created["doc"]["source"], "dialogue");
+    assert_eq!(created["doc"]["tags"][0], "npc");
+
+    // recall
+    let out = agfm(&["-w", w, "--json", "recall", "酒馆老板", "--top-k", "3"]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let hits = stdout_json(&out);
+    assert!(!hits.as_array().unwrap().is_empty());
+    assert_eq!(hits[0]["doc_id"], "owner");
+    assert!(hits[0]["score"].as_f64().unwrap() > 0.0);
+    assert!(hits[0]["snippet"].as_str().unwrap().contains("酒馆老板"));
+
+    // same doc_id with new text needs confirmation
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "remember",
+        "酒馆老板叫小约翰",
+        "--category",
+        "world_facts",
+        "--doc-id",
+        "owner",
+    ]);
+    assert!(out.status.success());
+    let blocked = stdout_json(&out);
+    assert_eq!(blocked["status"], "needs_confirmation");
+    assert_eq!(blocked["conflict_reason"], "existing_doc_id");
+    assert_eq!(blocked["doc"]["text"], "酒馆老板叫老约翰");
+
+    // confirm overwrite
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "remember",
+        "酒馆老板叫小约翰",
+        "--category",
+        "world_facts",
+        "--doc-id",
+        "owner",
+        "--confirm",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let updated = stdout_json(&out);
+    assert_eq!(updated["status"], "updated");
+    assert_eq!(updated["doc"]["text"], "酒馆老板叫小约翰");
+    assert_eq!(updated["doc"]["revision"], 2);
+
+    // confirm knowledge
+    let out = agfm(&["-w", w, "--json", "knowledge", "confirm", "owner"]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let confirmed = stdout_json(&out);
+    assert_eq!(confirmed["verified"], true);
+    assert_eq!(confirmed["provenance"], "user");
+    assert_eq!(confirmed["source"], "user-confirmed");
+    assert_eq!(confirmed["revision"], 3);
+
+    let out = agfm(&["-w", w, "--json", "knowledge", "list"]);
+    assert!(out.status.success());
+    assert_eq!(stdout_json(&out).as_array().unwrap().len(), 1);
+
+    // snapshot create / list / restore
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "snapshot",
+        "create",
+        "checkpoint",
+        "--state",
+        "{\"hp\":42}",
+        "--include-context",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let meta = stdout_json(&out);
+    let snapshot_id = meta["snapshot_id"].as_str().unwrap().to_string();
+    assert_eq!(meta["has_context"], true);
+
+    let out = agfm(&["-w", w, "--json", "snapshot", "list"]);
+    assert_eq!(stdout_json(&out).as_array().unwrap().len(), 1);
+
+    let out = agfm(&["-w", w, "--json", "snapshot", "restore", &snapshot_id]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert_eq!(stdout_json(&out), serde_json::json!({"hp": 42}));
+
+    // context add / clear
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "context",
+        "add",
+        "新的上下文",
+        "--source",
+        "user",
+    ]);
+    assert!(out.status.success());
+    let added = stdout_json(&out);
+    assert_eq!(added["added"], true);
+    assert!(added["context"]["current_tokens"].as_u64().unwrap() > 0);
+    let out = agfm(&["-w", w, "--json", "context", "clear"]);
+    assert!(out.status.success());
+    let cleared = stdout_json(&out);
+    assert!(cleared["tokens_cleared"].as_u64().unwrap() > 0);
+    assert_eq!(cleared["snapshot_created"], true);
+
+    // stats
+    let out = agfm(&["-w", w, "--json", "stats"]);
+    assert!(out.status.success());
+    let stats = stdout_json(&out);
+    assert_eq!(stats["staging_records"], 1);
+    assert_eq!(stats["archived_by_category"]["action_logs"], 1);
+    assert_eq!(stats["knowledge_docs"], 1);
+    assert_eq!(stats["snapshots"], 2);
+    assert_eq!(stats["context"]["current_tokens"], 0);
+
+    // doctor
+    let out = agfm(&["-w", w, "doctor"]);
+    assert!(
+        out.status.success(),
+        "stdout={} stderr={}",
+        stdout_text(&out),
+        stderr_text(&out)
+    );
+    assert!(stdout_text(&out).contains("健康"));
+
+    // clear-all requires --yes
+    let out = agfm(&["-w", w, "clear-all"]);
+    assert_eq!(out.status.code(), Some(2));
+    let out = agfm(&["-w", w, "--json", "stats"]);
+    assert_eq!(stdout_json(&out)["knowledge_docs"], 1);
+
+    let out = agfm(&["-w", w, "--json", "clear-all", "--yes"]);
+    assert!(out.status.success());
+    assert!(stdout_json(&out)["deleted_files"].as_u64().unwrap() > 0);
+    let out = agfm(&["-w", w, "--json", "stats"]);
+    let stats = stdout_json(&out);
+    assert_eq!(stats["knowledge_docs"], 0);
+    assert_eq!(stats["staging_records"], 0);
+    assert_eq!(stats["snapshots"], 0);
+}
+
+#[test]
+fn cli_decide_behavior_and_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = dir.path().to_string_lossy().into_owned();
+    let w = w.as_str();
+
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "decide",
+        "删除所有存档",
+        "--risk",
+        "high",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let review = stdout_json(&out);
+    assert_eq!(review["outcome"], "needs_more_info");
+    assert_eq!(review["audit"]["gate"], "missing_sides");
+
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "decide",
+        "删除所有存档",
+        "--risk",
+        "high",
+        "--thesis",
+        "释放空间",
+        "--antithesis",
+        "可能丢失进度",
+        "--irreversible",
+        "true",
+    ]);
+    assert!(out.status.success());
+    let review = stdout_json(&out);
+    assert_eq!(review["outcome"], "rejected");
+    assert_eq!(review["approved"], false);
+    assert_eq!(review["audit"]["gate"], "irreversible");
+
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "decide",
+        "删除所有存档",
+        "--risk",
+        "high",
+        "--thesis",
+        "释放空间",
+        "--antithesis",
+        "可能丢失进度",
+        "--irreversible",
+        "false",
+        "--recoverable-via",
+        "从快照回滚",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let review = stdout_json(&out);
+    assert_eq!(review["outcome"], "approved");
+    assert_eq!(review["approved"], true);
+    assert_eq!(review["audit"]["gate"], "recoverable");
+    assert!(review["reason"].as_str().unwrap().contains("从快照回滚"));
+
+    // human-readable decide output
+    let out = agfm(&["-w", w, "decide", "低风险调整", "--risk", "low"]);
+    assert!(out.status.success());
+    assert!(stdout_text(&out).contains("结论: approved"));
+
+    // behavior
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "behavior",
+        "register",
+        "greet",
+        "--pattern",
+        "挥手 → 询问来意",
+        "--description",
+        "NPC 初见",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert_eq!(stdout_json(&out)["status"], "in_progress");
+
+    let out = agfm(&["-w", w, "--json", "behavior", "complete", "greet"]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let done = stdout_json(&out);
+    assert_eq!(done["behavior_id"], "greet");
+    assert_eq!(done["status"], "done");
+
+    let out = agfm(&["-w", w, "--json", "behavior", "list", "--status", "done"]);
+    let list = stdout_json(&out);
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["pattern"], "挥手 → 询问来意");
+
+    // context
+    let out = agfm(&["-w", w, "context", "add", "你好", "--source", "user"]);
+    assert!(out.status.success());
+    assert!(stdout_text(&out).contains("已加入上下文"));
+    let out = agfm(&["-w", w, "--json", "context", "info"]);
+    let info = stdout_json(&out);
+    assert!(info["current_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(info["entry_count"], 1);
+    let out = agfm(&["-w", w, "context", "show"]);
+    assert!(out.status.success());
+    assert!(stdout_text(&out).contains("[user] 你好"));
+
+    let out = agfm(&["-w", w, "--json", "context", "clear"]);
+    assert!(out.status.success());
+    assert_eq!(stdout_json(&out)["snapshot_created"], true);
+    let out = agfm(&["-w", w, "--json", "snapshot", "list"]);
+    let snaps = stdout_json(&out);
+    assert_eq!(snaps.as_array().unwrap().len(), 1);
+    assert_eq!(snaps[0]["name"], "before_context_clear");
+}
+
+#[test]
+fn cli_reports_errors_with_nonzero_exit_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = dir.path().to_string_lossy().into_owned();
+    let w = w.as_str();
+
+    // clap 参数错误
+    let out = agfm(&["-w", w, "recall", "x", "--mode", "invalid"]);
+    assert_eq!(out.status.code(), Some(2));
+
+    // 业务错误
+    let out = agfm(&["-w", w, "remember", "", "--category", "lore"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr_text(&out).contains("错误"));
+
+    let out = agfm(&["-w", w, "snapshot", "restore", "no_such_snapshot"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr_text(&out).contains("找不到快照"));
+
+    let out = agfm(&["-w", w, "behavior", "complete", "nope"]);
+    assert_eq!(out.status.code(), Some(1));
+
+    let out = agfm(&["-w", w, "knowledge", "get", "nope"]);
+    assert_eq!(out.status.code(), Some(1));
+
+    // 未初始化 workspace 的 stats 也能工作（空统计）
+    let out = agfm(&["-w", w, "--json", "stats"]);
+    assert!(out.status.success());
+    assert_eq!(stdout_json(&out)["knowledge_docs"], 0);
+}

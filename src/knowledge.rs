@@ -1,0 +1,1130 @@
+//! 知识层：一条一条可检索、可审查的知识，以及本地检索引擎。
+//!
+//! 相比 Python 原型，这一层吸收 dsh-ai-for-memory 插件踩过的坑：
+//! - **来源与确认是一等字段**：模型写入默认 `provenance = model`、`verified = false`，检索时降权；
+//! - **写入冲突闸门**：用已有 `doc_id` 改写、或与已有条目高度相似但不完全相同，都需要 `confirm = true`
+//!   才覆盖；被拦下的写入不会改动磁盘；确认覆盖会记录 `changes` 与 `revision`；
+//! - **JSON 是唯一事实来源**：每个 `doc_id` 一个 JSON 文件；BM25 索引在内存中由文档构建/增量维护；
+//! - **hybrid 用 RRF 排名融合**，不再把 BM25 与余弦分数做无意义的线性混合；
+//! - **已确认知识优先**：最终分数乘以可解释的 trust 权重。
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{MemoryError, Result};
+use crate::model::{Provenance, SearchMode};
+use crate::text;
+use crate::util;
+
+const RRF_K: f64 = 10.0;
+const BM25_K1: f64 = 1.5;
+const BM25_B: f64 = 0.75;
+/// 检索结果摘要片段的字符上限。
+pub const SNIPPET_MAX_CHARS: usize = 160;
+
+/// 一条知识的外部证据引用。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Evidence {
+    /// 证据类型，如 `web`、`context`、`dialogue`、`file`。
+    pub kind: String,
+    /// 引用 / 定位信息。
+    #[serde(default)]
+    pub reference: String,
+    /// 可选时间。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+impl Evidence {
+    /// 创建一条证据引用。
+    pub fn new(kind: impl Into<String>, reference: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            reference: reference.into(),
+            at: None,
+        }
+    }
+}
+
+/// 一条知识的改写 / 确认历史。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeChange {
+    /// 发生时间。
+    pub at: String,
+    /// 原因，如 `overwrite_confirmed`、`similar_text_confirmed`、`verified`。
+    pub reason: String,
+    /// 改写前的正文（确认 / 覆盖时记录）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_text: Option<String>,
+}
+
+/// 一条知识文档（JSON 文件名由 `doc_id` 的脱敏主干 + 哈希构成）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeDoc {
+    /// 唯一标识。
+    pub doc_id: String,
+    /// 正文。
+    pub text: String,
+    /// 分类（宿主自定义，如 `world_facts`、`dialogue`、`errors_fixes`）。
+    pub category: String,
+    /// 来源标识；缺失时归为 `unknown`。
+    #[serde(default = "default_source")]
+    pub source: String,
+    /// 来源可信层级，默认 `model`。
+    #[serde(default)]
+    pub provenance: Provenance,
+    /// 是否已由用户 / 宿主确认。
+    #[serde(default)]
+    pub verified: bool,
+    /// 可选置信度 `[0, 1]`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    /// 标签（也参与检索）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// 证据链。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
+    /// 修订号，从 1 开始；每次覆盖或确认都会 +1。
+    #[serde(default)]
+    pub revision: u32,
+    /// 创建时间（RFC 3339）。
+    pub created_at: String,
+    /// 最近更新时间（RFC 3339）。
+    pub updated_at: String,
+    /// 改写 / 确认历史。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<KnowledgeChange>,
+    /// 可选外部 embedding；缺省时用本地哈希向量检索。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector: Option<Vec<f32>>,
+}
+
+fn default_source() -> String {
+    "unknown".to_string()
+}
+
+impl KnowledgeDoc {
+    /// 检索时使用的可信度权重（1.0 为最高）。
+    ///
+    /// 已确认 = 1.0；未确认时 `user > authored > model`。
+    pub fn trust_weight(&self) -> f64 {
+        if self.verified {
+            1.0
+        } else {
+            match self.provenance {
+                Provenance::User => 0.95,
+                Provenance::Authored => 0.85,
+                Provenance::Model => 0.7,
+            }
+        }
+    }
+}
+
+/// 写入一条知识的请求。
+///
+/// [`RememberRequest::new`] 的默认值是“模型自述”：`provenance = model`、`verified = false`。
+/// 宿主应用确认过的事实时请显式调用 `.verified(true).provenance(Provenance::User)`，
+/// 或之后用 `MemoryHub::confirm_knowledge(doc_id)`。
+#[derive(Debug, Clone)]
+pub struct RememberRequest {
+    /// 可选的显式 `doc_id`；不传则按正文生成 `k_<hash>`。
+    pub doc_id: Option<String>,
+    /// 正文（不能为空）。
+    pub text: String,
+    /// 分类（不能为空）。
+    pub category: String,
+    /// 来源标识；空字符串会被归一为 `unknown`。
+    pub source: String,
+    /// 来源可信层级。
+    pub provenance: Provenance,
+    /// 是否已确认。
+    pub verified: bool,
+    /// 可选置信度 `[0, 1]`。
+    pub confidence: Option<f64>,
+    /// 标签。
+    pub tags: Vec<String>,
+    /// 证据链。
+    pub evidence: Vec<Evidence>,
+    /// 可选外部 embedding；提供后该文档的向量通道只与传入 `query_vector` 的查询比较。
+    pub vector: Option<Vec<f32>>,
+    /// 是否确认覆盖 / 更新已有条目。
+    pub confirm: bool,
+}
+
+impl RememberRequest {
+    /// 创建一个默认“模型自述、未确认”的写入请求。
+    pub fn new(text: impl Into<String>, category: impl Into<String>) -> Self {
+        Self {
+            doc_id: None,
+            text: text.into(),
+            category: category.into(),
+            source: "unknown".to_string(),
+            provenance: Provenance::Model,
+            verified: false,
+            confidence: None,
+            tags: Vec::new(),
+            evidence: Vec::new(),
+            vector: None,
+            confirm: false,
+        }
+    }
+
+    /// 指定显式 `doc_id`。
+    pub fn doc_id(mut self, doc_id: impl Into<String>) -> Self {
+        self.doc_id = Some(doc_id.into());
+        self
+    }
+
+    /// 设置来源标识。
+    pub fn source(mut self, source: impl Into<String>) -> Self {
+        self.source = source.into();
+        self
+    }
+
+    /// 设置来源可信层级。
+    pub fn provenance(mut self, provenance: Provenance) -> Self {
+        self.provenance = provenance;
+        self
+    }
+
+    /// 设置是否已确认。
+    pub fn verified(mut self, verified: bool) -> Self {
+        self.verified = verified;
+        self
+    }
+
+    /// 设置置信度。
+    pub fn confidence(mut self, confidence: f64) -> Self {
+        self.confidence = Some(confidence);
+        self
+    }
+
+    /// 追加一个标签。
+    pub fn tag(mut self, tag: impl Into<String>) -> Self {
+        self.tags.push(tag.into());
+        self
+    }
+
+    /// 追加一条证据引用。
+    pub fn evidence(mut self, evidence: Evidence) -> Self {
+        self.evidence.push(evidence);
+        self
+    }
+
+    /// 传入外部 embedding。
+    pub fn vector(mut self, vector: Vec<f32>) -> Self {
+        self.vector = Some(vector);
+        self
+    }
+
+    /// 设置是否确认覆盖冲突中报告的已有条目。
+    pub fn confirm(mut self, confirm: bool) -> Self {
+        self.confirm = confirm;
+        self
+    }
+}
+
+/// [`RememberResult`] 的状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RememberStatus {
+    /// 新建了一条知识。
+    Created,
+    /// 已确认覆盖 / 更新了已有知识。
+    Updated,
+    /// 与已有条目完全相同，未做改动。
+    Unchanged,
+    /// 检测到冲突，需要调用方 `confirm = true` 后再试；本次没有写入。
+    NeedsConfirmation,
+}
+
+impl RememberStatus {
+    /// 序列化 / CLI 使用的规范字符串。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Updated => "updated",
+            Self::Unchanged => "unchanged",
+            Self::NeedsConfirmation => "needs_confirmation",
+        }
+    }
+}
+
+impl std::fmt::Display for RememberStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// 需要确认的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictReason {
+    /// 显式指定的 `doc_id` 已存在且内容不同。
+    ExistingDocId,
+    /// 同一分类里存在高度相似但文本不同的条目。
+    SimilarText,
+}
+
+/// [`KnowledgeStore::remember`] 的返回值。
+#[derive(Debug, Clone, Serialize)]
+pub struct RememberResult {
+    /// 结果状态。
+    pub status: RememberStatus,
+    /// 写入后的新文档，或冲突 / 未变更时磁盘上已有的文档。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc: Option<KnowledgeDoc>,
+    /// 相似度（`0.0..=1.0`），仅在需要确认或检测冲突时有意义。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub similarity: Option<f64>,
+    /// 需要确认的原因。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict_reason: Option<ConflictReason>,
+}
+
+impl RememberResult {
+    /// 是否完成了写入（新建 / 更新）。
+    pub fn is_written(&self) -> bool {
+        matches!(
+            self.status,
+            RememberStatus::Created | RememberStatus::Updated
+        )
+    }
+}
+
+/// 知识检索选项。
+#[derive(Debug, Clone)]
+pub struct SearchOptions {
+    /// 返回条数；`None` 使用配置的 `rag_top_k`。
+    pub top_k: Option<usize>,
+    /// 只在某个分类内检索。
+    pub category: Option<String>,
+    /// 检索模式，默认 `hybrid`。
+    pub mode: SearchMode,
+    /// 外部查询向量；只有带外部向量的文档会参与向量通道。
+    pub query_vector: Option<Vec<f32>>,
+}
+
+impl Default for SearchOptions {
+    fn default() -> Self {
+        Self {
+            top_k: None,
+            category: None,
+            mode: SearchMode::Hybrid,
+            query_vector: None,
+        }
+    }
+}
+
+impl SearchOptions {
+    /// 设置返回条数。
+    pub fn top_k(mut self, top_k: usize) -> Self {
+        self.top_k = Some(top_k);
+        self
+    }
+
+    /// 设置分类过滤。
+    pub fn category(mut self, category: impl Into<String>) -> Self {
+        self.category = Some(category.into());
+        self
+    }
+
+    /// 设置检索模式。
+    pub fn mode(mut self, mode: SearchMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// 设置外部查询向量。
+    pub fn query_vector(mut self, vector: Vec<f32>) -> Self {
+        self.query_vector = Some(vector);
+        self
+    }
+}
+
+/// 一条检索命中。
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchHit {
+    /// 文档 ID。
+    pub doc_id: String,
+    /// 最终得分（已乘 trust 权重；同一查询内可比，跨查询不可比）。
+    pub score: f64,
+    /// BM25 原始得分。
+    pub bm25_score: f64,
+    /// 余弦相似度原始得分。
+    pub vector_score: f64,
+    /// BM25 通道内排名（1 起）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bm25_rank: Option<usize>,
+    /// 向量通道内排名（1 起）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vector_rank: Option<usize>,
+    /// 分类。
+    pub category: String,
+    /// 围绕命中词的摘要片段。
+    pub snippet: String,
+    /// 完整正文。
+    pub text: String,
+    /// 是否已确认。
+    pub verified: bool,
+    /// 来源可信层级。
+    pub provenance: Provenance,
+    /// 应用到最终得分上的 trust 权重。
+    pub trust_weight: f64,
+}
+
+struct DocIndex {
+    tf: HashMap<String, u32>,
+    len: usize,
+    vector: Vec<f32>,
+    has_external_vector: bool,
+}
+
+/// 知识存储 + 检索引擎。
+pub struct KnowledgeStore {
+    dir: PathBuf,
+    top_k: usize,
+    conflict_threshold: f64,
+    hybrid_vector_weight: f64,
+    docs: BTreeMap<String, KnowledgeDoc>,
+    index: HashMap<String, DocIndex>,
+}
+
+impl KnowledgeStore {
+    /// 打开（或创建）`<workspace>/knowledge/` 并加载全部文档、重建内存索引。
+    pub fn new(
+        workspace: &Path,
+        top_k: usize,
+        conflict_threshold: f64,
+        hybrid_vector_weight: f64,
+    ) -> Result<Self> {
+        if top_k == 0 {
+            return Err(MemoryError::Config("rag_top_k 必须大于 0".into()));
+        }
+        if !(conflict_threshold.is_finite() && (0.0..=1.0).contains(&conflict_threshold)) {
+            return Err(MemoryError::Config(
+                "conflict_threshold 必须在 [0.0, 1.0] 范围内".into(),
+            ));
+        }
+        if !(hybrid_vector_weight.is_finite() && (0.0..=1.0).contains(&hybrid_vector_weight)) {
+            return Err(MemoryError::Config(
+                "hybrid_vector_weight 必须在 [0.0, 1.0] 范围内".into(),
+            ));
+        }
+        let dir = workspace.join("knowledge");
+        fs::create_dir_all(&dir)?;
+        let mut store = Self {
+            dir,
+            top_k,
+            conflict_threshold,
+            hybrid_vector_weight,
+            docs: BTreeMap::new(),
+            index: HashMap::new(),
+        };
+        store.load()?;
+        Ok(store)
+    }
+
+    /// 知识目录。
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn doc_path(&self, doc_id: &str) -> PathBuf {
+        self.dir
+            .join(format!("{}.json", util::hashed_stem(doc_id, "doc")))
+    }
+
+    fn load(&mut self) -> Result<()> {
+        self.docs.clear();
+        self.index.clear();
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.into()),
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let bytes = fs::read(&path)?;
+            // 单篇损坏不影响其它知识；doctor() 会报告具体的坏文件
+            let Ok(doc) = serde_json::from_slice::<KnowledgeDoc>(&bytes) else {
+                continue;
+            };
+            if doc.doc_id.is_empty() {
+                continue;
+            }
+            let index = build_index(&doc);
+            self.index.insert(doc.doc_id.clone(), index);
+            self.docs.insert(doc.doc_id.clone(), doc);
+        }
+        Ok(())
+    }
+
+    fn upsert_doc(&mut self, doc: KnowledgeDoc) -> Result<()> {
+        util::write_json_atomic(&self.doc_path(&doc.doc_id), &doc)?;
+        let index = build_index(&doc);
+        self.index.insert(doc.doc_id.clone(), index);
+        self.docs.insert(doc.doc_id.clone(), doc);
+        Ok(())
+    }
+
+    fn validate_request(&self, req: &RememberRequest) -> Result<()> {
+        if req.text.trim().is_empty() {
+            return Err(MemoryError::InvalidInput("text 不能为空".into()));
+        }
+        if req.category.trim().is_empty() {
+            return Err(MemoryError::InvalidInput(
+                "category 必须为非空字符串".into(),
+            ));
+        }
+        if let Some(id) = &req.doc_id {
+            if id.trim().is_empty() {
+                return Err(MemoryError::InvalidInput("doc_id 必须为非空字符串".into()));
+            }
+        }
+        if let Some(confidence) = req.confidence {
+            if !(confidence.is_finite() && (0.0..=1.0).contains(&confidence)) {
+                return Err(MemoryError::InvalidInput(
+                    "confidence 必须在 [0.0, 1.0] 范围内".into(),
+                ));
+            }
+        }
+        if let Some(vector) = &req.vector {
+            if vector.is_empty() || vector.iter().any(|value| !value.is_finite()) {
+                return Err(MemoryError::InvalidInput(
+                    "vector 必须是非空的有限数字列表".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// 写入一条知识（带冲突闸门）。
+    ///
+    /// 规则：
+    /// 1. 显式 `doc_id` 指向已有条目且文本不同：未 `confirm` 返回 `needs_confirmation`
+    ///    （`existing_doc_id`）；`confirm = true` 覆盖该条目，`revision + 1` 并记录旧正文；
+    /// 2. `doc_id` 是新的、但同分类存在 Jaccard 相似度 ≥ `conflict_threshold` 的条目：
+    ///    - 文本规范化后完全相同 → `unchanged`；
+    ///    - 未 `confirm` → 返回 `needs_confirmation`（`similar_text`）；
+    ///    - `confirm = true`：没有显式新 `doc_id` 时，把高度相似的已有条目视为更新目标覆盖之；
+    ///      若显式指定了一个新的 `doc_id`，则按调用方意图新建一条独立文档；
+    /// 3. 无冲突 → 新建。
+    pub fn remember(&mut self, req: RememberRequest) -> Result<RememberResult> {
+        self.validate_request(&req)?;
+        let now = util::now_timestamp();
+        let text = req.text.trim().to_string();
+        let category = req.category.trim().to_string();
+        let source = normalize_source(&req.source);
+
+        // 1) 显式 doc_id 已存在
+        if let Some(id) = req.doc_id.as_deref() {
+            if let Some(existing) = self.docs.get(id).cloned() {
+                if text::canonical_text(&existing.text) == text::canonical_text(&text) {
+                    return Ok(RememberResult {
+                        status: RememberStatus::Unchanged,
+                        doc: Some(existing),
+                        similarity: Some(1.0),
+                        conflict_reason: None,
+                    });
+                }
+                let similarity =
+                    text::jaccard(&text::token_set(&existing.text), &text::token_set(&text));
+                if !req.confirm {
+                    return Ok(RememberResult {
+                        status: RememberStatus::NeedsConfirmation,
+                        doc: Some(existing),
+                        similarity: Some(round4(similarity)),
+                        conflict_reason: Some(ConflictReason::ExistingDocId),
+                    });
+                }
+                let updated = updated_doc(
+                    &existing,
+                    &req,
+                    &text,
+                    &category,
+                    &source,
+                    &now,
+                    "overwrite_confirmed",
+                );
+                self.upsert_doc(updated.clone())?;
+                return Ok(RememberResult {
+                    status: RememberStatus::Updated,
+                    doc: Some(updated),
+                    similarity: Some(round4(similarity)),
+                    conflict_reason: Some(ConflictReason::ExistingDocId),
+                });
+            }
+        }
+
+        // 2) 同分类相似文本检测
+        if self.conflict_threshold > 0.0 {
+            let new_set = text::token_set(&text);
+            let mut best: Option<(String, f64)> = None;
+            for doc in self.docs.values() {
+                if doc.category != category {
+                    continue;
+                }
+                let similarity = text::jaccard(&new_set, &text::token_set(&doc.text));
+                if similarity >= self.conflict_threshold
+                    && best
+                        .as_ref()
+                        .is_none_or(|(_, best_sim)| similarity > *best_sim)
+                {
+                    best = Some((doc.doc_id.clone(), similarity));
+                }
+            }
+            if let Some((existing_id, similarity)) = best {
+                let existing = self
+                    .docs
+                    .get(&existing_id)
+                    .cloned()
+                    .expect("相似检测来源一定存在");
+                if text::canonical_text(&existing.text) == text::canonical_text(&text) {
+                    return Ok(RememberResult {
+                        status: RememberStatus::Unchanged,
+                        doc: Some(existing),
+                        similarity: Some(round4(similarity)),
+                        conflict_reason: None,
+                    });
+                }
+                if !req.confirm {
+                    return Ok(RememberResult {
+                        status: RememberStatus::NeedsConfirmation,
+                        doc: Some(existing),
+                        similarity: Some(round4(similarity)),
+                        conflict_reason: Some(ConflictReason::SimilarText),
+                    });
+                }
+                // 显式给了新的 doc_id：按调用方意图新建独立条目
+                if req.doc_id.is_none() {
+                    let updated = updated_doc(
+                        &existing,
+                        &req,
+                        &text,
+                        &category,
+                        &source,
+                        &now,
+                        "similar_text_confirmed",
+                    );
+                    self.upsert_doc(updated.clone())?;
+                    return Ok(RememberResult {
+                        status: RememberStatus::Updated,
+                        doc: Some(updated),
+                        similarity: Some(round4(similarity)),
+                        conflict_reason: Some(ConflictReason::SimilarText),
+                    });
+                }
+            }
+        }
+
+        // 3) 新建
+        let doc_id = match &req.doc_id {
+            Some(id) => id.clone(),
+            None => self.generate_doc_id(&category, &text),
+        };
+        let doc = KnowledgeDoc {
+            doc_id,
+            text,
+            category,
+            source,
+            provenance: req.provenance,
+            verified: req.verified,
+            confidence: req.confidence,
+            tags: clean_tags(req.tags.clone()),
+            evidence: req.evidence.clone(),
+            revision: 1,
+            created_at: now.clone(),
+            updated_at: now,
+            changes: Vec::new(),
+            vector: req.vector.clone(),
+        };
+        self.upsert_doc(doc.clone())?;
+        Ok(RememberResult {
+            status: RememberStatus::Created,
+            doc: Some(doc),
+            similarity: None,
+            conflict_reason: None,
+        })
+    }
+
+    fn generate_doc_id(&self, category: &str, text: &str) -> String {
+        let seed = format!("{category}\n{}", text::canonical_text(text));
+        let digest = util::sha256_hex(seed);
+        let base = format!("k_{}", &digest[..12]);
+        let mut candidate = base.clone();
+        let mut counter = 1u32;
+        while self.docs.contains_key(&candidate) {
+            counter += 1;
+            candidate = format!("{base}_{counter}");
+        }
+        candidate
+    }
+
+    /// 确认一条知识：`verified = true`、`provenance = user`、`source = user-confirmed`。
+    pub fn confirm(&mut self, doc_id: &str) -> Result<KnowledgeDoc> {
+        let existing = self
+            .docs
+            .get(doc_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
+        if existing.verified && existing.provenance == Provenance::User {
+            return Ok(existing);
+        }
+        let now = util::now_timestamp();
+        let mut doc = existing;
+        doc.verified = true;
+        doc.provenance = Provenance::User;
+        doc.source = "user-confirmed".to_string();
+        doc.revision = doc.revision.saturating_add(1);
+        doc.updated_at = now.clone();
+        doc.changes.push(KnowledgeChange {
+            at: now,
+            reason: "verified".to_string(),
+            previous_text: None,
+        });
+        self.upsert_doc(doc.clone())?;
+        Ok(doc)
+    }
+
+    /// 删除一条知识；返回是否确实删除了。
+    pub fn remove(&mut self, doc_id: &str) -> Result<bool> {
+        if self.docs.remove(doc_id).is_none() {
+            return Ok(false);
+        }
+        self.index.remove(doc_id);
+        let path = self.doc_path(doc_id);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        Ok(true)
+    }
+
+    /// 按 ID 获取一条知识。
+    pub fn get(&self, doc_id: &str) -> Option<&KnowledgeDoc> {
+        self.docs.get(doc_id)
+    }
+
+    /// 列出全部知识（可按分类过滤），按 `doc_id` 排序。
+    pub fn list(&self, category: Option<&str>) -> Vec<KnowledgeDoc> {
+        self.docs
+            .values()
+            .filter(|doc| category.is_none_or(|wanted| doc.category == wanted))
+            .cloned()
+            .collect()
+    }
+
+    /// 各分类的文档数量。
+    pub fn category_stats(&self) -> BTreeMap<String, usize> {
+        let mut stats = BTreeMap::new();
+        for doc in self.docs.values() {
+            *stats.entry(doc.category.clone()).or_insert(0) += 1;
+        }
+        stats
+    }
+
+    /// 删除全部知识文件；返回删除的条目数。
+    pub fn clear_all(&mut self) -> Result<usize> {
+        let removed = self.docs.len();
+        self.docs.clear();
+        self.index.clear();
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(removed),
+            Err(err) => return Err(err.into()),
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                match fs::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
+                }
+            }
+        }
+        Ok(removed)
+    }
+
+    /// 检索知识。
+    pub fn search(&self, query: &str, options: &SearchOptions) -> Result<Vec<SearchHit>> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let top_k = options.top_k.unwrap_or(self.top_k);
+        if top_k == 0 {
+            return Err(MemoryError::InvalidInput("top_k 必须大于 0".into()));
+        }
+        let query_tokens = text::tokenize(query);
+        if query_tokens.is_empty() {
+            return Ok(Vec::new());
+        }
+        if options.mode == SearchMode::Bm25 && self.docs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let candidates: Vec<&String> = self
+            .docs
+            .iter()
+            .filter(|(_, doc)| {
+                options
+                    .category
+                    .as_deref()
+                    .is_none_or(|wanted| doc.category == wanted)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // 语料级统计；分类过滤只限制候选，不改变 IDF（稳定排序）
+        let total_docs = self.docs.len() as f64;
+        let total_len: usize = self.index.values().map(|index| index.len).sum();
+        let avg_len = if self.index.is_empty() {
+            1.0
+        } else {
+            total_len as f64 / self.index.len() as f64
+        };
+        let mut query_df: HashMap<&str, usize> = HashMap::new();
+        for token in &query_tokens {
+            query_df.entry(token.as_str()).or_insert_with(|| {
+                self.index
+                    .values()
+                    .filter(|index| index.tf.contains_key(token))
+                    .count()
+            });
+        }
+
+        let query_token_set: HashSet<&str> = query_tokens.iter().map(String::as_str).collect();
+        let query_external = options.query_vector.as_deref();
+        let hashed_query = if query_external.is_none() && options.mode != SearchMode::Bm25 {
+            Some(text::hashed_vector(&query_tokens, text::VECTOR_DIM))
+        } else {
+            None
+        };
+
+        struct Row<'a> {
+            doc: &'a KnowledgeDoc,
+            bm25: f64,
+            vector: f64,
+        }
+        let mut rows: Vec<Row<'_>> = Vec::with_capacity(candidates.len());
+        for id in &candidates {
+            let Some(index) = self.index.get(*id) else {
+                continue;
+            };
+            let doc = &self.docs[*id];
+
+            // BM25
+            let mut bm25 = 0.0f64;
+            if index.len > 0 {
+                let length_factor = index.len as f64 / avg_len;
+                for token in &query_tokens {
+                    let Some(&tf) = index.tf.get(token) else {
+                        continue;
+                    };
+                    let df = *query_df.get(token.as_str()).unwrap_or(&0) as f64;
+                    let idf = (total_docs / (df + 1.0)).max(1.0).ln() + 1.0;
+                    let tf_factor = (tf as f64 * (BM25_K1 + 1.0))
+                        / (tf as f64 + BM25_K1 * (1.0 - BM25_B + BM25_B * length_factor));
+                    bm25 += idf * tf_factor;
+                }
+            }
+
+            // 向量通道
+            let mut vector = 0.0f64;
+            if options.mode != SearchMode::Bm25 {
+                if let Some(qv) = query_external {
+                    if index.has_external_vector {
+                        vector = text::cosine(qv, &index.vector);
+                    }
+                } else if let Some(hq) = &hashed_query {
+                    if !index.has_external_vector
+                        && index
+                            .tf
+                            .keys()
+                            .any(|token| query_token_set.contains(token.as_str()))
+                    {
+                        vector = text::cosine(hq, &index.vector);
+                    }
+                }
+            }
+            rows.push(Row { doc, bm25, vector });
+        }
+
+        match options.mode {
+            SearchMode::Bm25 => {
+                let mut ranked: Vec<&Row<'_>> = rows.iter().filter(|row| row.bm25 > 0.0).collect();
+                ranked.sort_by(|a, b| {
+                    b.bm25
+                        .total_cmp(&a.bm25)
+                        .then_with(|| a.doc.doc_id.cmp(&b.doc.doc_id))
+                });
+                let mut hits = Vec::new();
+                for (index, row) in ranked.iter().enumerate() {
+                    hits.push(self.build_hit(
+                        row.doc,
+                        row.bm25 * row.doc.trust_weight(),
+                        row.bm25,
+                        row.vector,
+                        Some(index + 1),
+                        None,
+                        &query_tokens,
+                    ));
+                }
+                hits.sort_by(|a, b| {
+                    b.score
+                        .total_cmp(&a.score)
+                        .then_with(|| a.doc_id.cmp(&b.doc_id))
+                });
+                hits.truncate(top_k);
+                Ok(hits)
+            }
+            SearchMode::Vector => {
+                let mut ranked: Vec<&Row<'_>> =
+                    rows.iter().filter(|row| row.vector > 0.0).collect();
+                ranked.sort_by(|a, b| {
+                    b.vector
+                        .total_cmp(&a.vector)
+                        .then_with(|| a.doc.doc_id.cmp(&b.doc.doc_id))
+                });
+                let mut hits = Vec::new();
+                for (index, row) in ranked.iter().enumerate() {
+                    hits.push(self.build_hit(
+                        row.doc,
+                        row.vector * row.doc.trust_weight(),
+                        row.bm25,
+                        row.vector,
+                        None,
+                        Some(index + 1),
+                        &query_tokens,
+                    ));
+                }
+                hits.sort_by(|a, b| {
+                    b.score
+                        .total_cmp(&a.score)
+                        .then_with(|| a.doc_id.cmp(&b.doc_id))
+                });
+                hits.truncate(top_k);
+                Ok(hits)
+            }
+            SearchMode::Hybrid => {
+                let mut bm25_ranked: Vec<&Row<'_>> =
+                    rows.iter().filter(|row| row.bm25 > 0.0).collect();
+                bm25_ranked.sort_by(|a, b| {
+                    b.bm25
+                        .total_cmp(&a.bm25)
+                        .then_with(|| a.doc.doc_id.cmp(&b.doc.doc_id))
+                });
+                let mut vector_ranked: Vec<&Row<'_>> =
+                    rows.iter().filter(|row| row.vector > 0.0).collect();
+                vector_ranked.sort_by(|a, b| {
+                    b.vector
+                        .total_cmp(&a.vector)
+                        .then_with(|| a.doc.doc_id.cmp(&b.doc.doc_id))
+                });
+                let mut bm25_ranks: HashMap<&str, usize> = HashMap::new();
+                for (index, row) in bm25_ranked.iter().enumerate() {
+                    bm25_ranks.insert(row.doc.doc_id.as_str(), index + 1);
+                }
+                let mut vector_ranks: HashMap<&str, usize> = HashMap::new();
+                for (index, row) in vector_ranked.iter().enumerate() {
+                    vector_ranks.insert(row.doc.doc_id.as_str(), index + 1);
+                }
+                let mut hits = Vec::new();
+                for row in &rows {
+                    let bm25_rank = bm25_ranks.get(row.doc.doc_id.as_str()).copied();
+                    let vector_rank = vector_ranks.get(row.doc.doc_id.as_str()).copied();
+                    if bm25_rank.is_none() && vector_rank.is_none() {
+                        continue;
+                    }
+                    let mut fused = 0.0;
+                    if let Some(rank) = bm25_rank {
+                        fused += 1.0 / (RRF_K + rank as f64);
+                    }
+                    if let Some(rank) = vector_rank {
+                        fused += self.hybrid_vector_weight / (RRF_K + rank as f64);
+                    }
+                    hits.push(self.build_hit(
+                        row.doc,
+                        fused * row.doc.trust_weight(),
+                        row.bm25,
+                        row.vector,
+                        bm25_rank,
+                        vector_rank,
+                        &query_tokens,
+                    ));
+                }
+                hits.sort_by(|a, b| {
+                    b.score
+                        .total_cmp(&a.score)
+                        .then_with(|| a.doc_id.cmp(&b.doc_id))
+                });
+                hits.truncate(top_k);
+                Ok(hits)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_hit(
+        &self,
+        doc: &KnowledgeDoc,
+        score: f64,
+        bm25_score: f64,
+        vector_score: f64,
+        bm25_rank: Option<usize>,
+        vector_rank: Option<usize>,
+        query_tokens: &[String],
+    ) -> SearchHit {
+        SearchHit {
+            doc_id: doc.doc_id.clone(),
+            score,
+            bm25_score,
+            vector_score,
+            bm25_rank,
+            vector_rank,
+            category: doc.category.clone(),
+            snippet: text::snippet(&doc.text, query_tokens, SNIPPET_MAX_CHARS),
+            text: doc.text.clone(),
+            verified: doc.verified,
+            provenance: doc.provenance,
+            trust_weight: doc.trust_weight(),
+        }
+    }
+}
+
+fn normalize_source(source: &str) -> String {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        "unknown".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn clean_tags(tags: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for tag in tags {
+        let trimmed = tag.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(trimmed.to_string()) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+fn round4(value: f64) -> f64 {
+    (value * 10_000.0).round() / 10_000.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn updated_doc(
+    existing: &KnowledgeDoc,
+    req: &RememberRequest,
+    text: &str,
+    category: &str,
+    source: &str,
+    now: &str,
+    reason: &str,
+) -> KnowledgeDoc {
+    let mut doc = existing.clone();
+    doc.text = text.to_string();
+    doc.category = category.to_string();
+    doc.source = source.to_string();
+    doc.provenance = req.provenance;
+    doc.verified = req.verified;
+    doc.confidence = req.confidence;
+    doc.tags = clean_tags(req.tags.clone());
+    doc.evidence = req.evidence.clone();
+    doc.vector = req.vector.clone();
+    doc.revision = existing.revision.saturating_add(1);
+    doc.updated_at = now.to_string();
+    doc.changes.push(KnowledgeChange {
+        at: now.to_string(),
+        reason: reason.to_string(),
+        previous_text: Some(existing.text.clone()),
+    });
+    doc
+}
+
+fn build_index(doc: &KnowledgeDoc) -> DocIndex {
+    let mut tokens = text::tokenize(&doc.text);
+    for tag in &doc.tags {
+        tokens.extend(text::tokenize(tag));
+    }
+    tokens.extend(text::tokenize(&doc.category));
+    let tf = text::token_frequencies(&tokens);
+    let len = tokens.len();
+    let (vector, has_external_vector) = match &doc.vector {
+        Some(vector) if !vector.is_empty() => (vector.clone(), true),
+        _ => (text::hashed_vector(&tokens, text::VECTOR_DIM), false),
+    };
+    DocIndex {
+        tf,
+        len,
+        vector,
+        has_external_vector,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(id: &str, text: &str, verified: bool, provenance: Provenance) -> KnowledgeDoc {
+        KnowledgeDoc {
+            doc_id: id.to_string(),
+            text: text.to_string(),
+            category: "c".to_string(),
+            source: "unknown".to_string(),
+            provenance,
+            verified,
+            confidence: None,
+            tags: vec![],
+            evidence: vec![],
+            revision: 1,
+            created_at: "t".to_string(),
+            updated_at: "t".to_string(),
+            changes: vec![],
+            vector: None,
+        }
+    }
+
+    #[test]
+    fn trust_weight_prefers_verified_and_penalizes_model() {
+        let verified = doc("a", "x", true, Provenance::Model);
+        let model = doc("b", "x", false, Provenance::Model);
+        let user = doc("c", "x", false, Provenance::User);
+        let authored = doc("d", "x", false, Provenance::Authored);
+        assert_eq!(verified.trust_weight(), 1.0);
+        assert_eq!(model.trust_weight(), 0.7);
+        assert!(user.trust_weight() > model.trust_weight());
+        assert!(authored.trust_weight() > model.trust_weight());
+        assert!(user.trust_weight() < 1.0);
+    }
+
+    #[test]
+    fn tags_and_category_are_indexed() {
+        let mut d = doc("a", "qwerty", true, Provenance::Authored);
+        d.tags = vec!["uniquetag".to_string()];
+        d.category = "specialcat".to_string();
+        let index = build_index(&d);
+        assert!(index.tf.contains_key("uniquetag"));
+        assert!(index.tf.contains_key("specialcat"));
+    }
+}

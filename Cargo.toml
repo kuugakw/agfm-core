@@ -1,0 +1,39 @@
+[package]
+name = "ai-game-for-memory"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Local-first, layered memory engine for offline AI applications and games. Pure Rust, plain JSON/JSONL on disk."
+license = "MIT"
+repository = "https://github.com/kuugakw/ai-game-for-memory"
+homepage = "https://github.com/kuugakw/ai-game-for-memory"
+readme = "README.md"
+keywords = ["memory", "agent", "game", "offline", "rag"]
+categories = ["game-development", "artificial-intelligence"]
+
+[lib]
+name = "ai_game_for_memory"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agfm"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+crc32fast = "1"
+fs4 = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

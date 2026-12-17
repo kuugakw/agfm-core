@@ -1,0 +1,910 @@
+//! `agfm` — AI Game for Memory 的命令行入口。
+#![forbid(unsafe_code)]
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use ai_game_for_memory::{
+    ArchiveCategory, BehaviorStatus, CoarseType, DecisionRequest, MemoryError, MemoryHub,
+    Provenance, RememberRequest, RiskLevel, SearchMode, SearchOptions, StageOptions, VerifyStatus,
+};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "agfm",
+    version,
+    about = "AI Game for Memory — 本地优先、可审查的分层记忆引擎 CLI",
+    long_about = "把游戏 / 本地 AI 的记忆存成可读的 JSON 与 JSONL。\n数据目录默认是 ./ai_game_for_memory_data，可用 -w / --workspace 或环境变量 AGFM_WORKSPACE 指定。"
+)]
+struct Cli {
+    /// workspace 数据目录
+    #[arg(
+        short = 'w',
+        long,
+        global = true,
+        env = "AGFM_WORKSPACE",
+        default_value = "ai_game_for_memory_data"
+    )]
+    workspace: PathBuf,
+
+    /// 以 JSON 输出到 stdout
+    #[arg(long, global = true)]
+    json: bool,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// 写入一条临时流水（同时进入上下文窗口）
+    Stage {
+        /// 粗分类
+        kind: CoarseType,
+        /// 流水内容
+        content: String,
+        /// 来源标识，如 gui / dialogue / npc_ai
+        #[arg(long, default_value = "")]
+        source: String,
+        /// 风险等级
+        #[arg(long)]
+        risk: Option<RiskLevel>,
+        /// 验证状态
+        #[arg(long)]
+        verify: Option<VerifyStatus>,
+        /// 附加元数据 JSON（或 @文件）
+        #[arg(long)]
+        metadata: Option<String>,
+    },
+    /// 查看临时流水（只显示最新的 N 条，按时间顺序输出）
+    Log {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// 把临时流水归档到分类文件（幂等，可重复调用）
+    Archive {
+        /// 只写入指定分类（默认按粗分类自动路由）
+        #[arg(long)]
+        category: Option<ArchiveCategory>,
+    },
+    /// 精确状态快照
+    Snapshot {
+        #[command(subcommand)]
+        command: SnapshotCommand,
+    },
+    /// 写入一条知识（默认是未确认的模型自述，相似内容会要求确认）
+    Remember {
+        /// 知识正文
+        text: String,
+        /// 分类
+        #[arg(long, default_value = "general")]
+        category: String,
+        /// 显式 doc_id
+        #[arg(long)]
+        doc_id: Option<String>,
+        /// 来源标识
+        #[arg(long)]
+        source: Option<String>,
+        /// 来源可信层级（默认 model）
+        #[arg(long)]
+        provenance: Option<Provenance>,
+        /// 标记为已确认（宿主确认过的事实）
+        #[arg(long)]
+        verified: bool,
+        /// 置信度 0~1
+        #[arg(long)]
+        confidence: Option<f64>,
+        /// 标签，可重复
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// 确认覆盖 / 更新冲突报告里的已有条目
+        #[arg(long)]
+        confirm: bool,
+    },
+    /// 检索知识（默认 hybrid：BM25 + 本地哈希向量 RRF 融合）
+    Recall {
+        /// 查询文本
+        query: String,
+        /// 返回条数
+        #[arg(long)]
+        top_k: Option<usize>,
+        /// 只在指定分类内检索
+        #[arg(long)]
+        category: Option<String>,
+        /// 检索模式
+        #[arg(long, default_value = "hybrid")]
+        mode: SearchMode,
+    },
+    /// 查看 / 确认 / 删除知识
+    Knowledge {
+        #[command(subcommand)]
+        command: KnowledgeCommand,
+    },
+    /// 正反合决策审查（结构闸门：不可逆拒绝；可逆须给出恢复路径）
+    Decide {
+        /// 决策内容
+        decision: String,
+        /// 风险等级
+        #[arg(long)]
+        risk: RiskLevel,
+        /// 正面理由（支持做）
+        #[arg(long)]
+        thesis: Option<String>,
+        /// 反面理由（反对 / 风险）
+        #[arg(long)]
+        antithesis: Option<String>,
+        /// 操作是否不可逆：true / false
+        #[arg(long, value_name = "true|false")]
+        irreversible: Option<bool>,
+        /// 若可逆：如何回滚 / 恢复
+        #[arg(long)]
+        recoverable_via: Option<String>,
+    },
+    /// 行为三态（in_progress / done / retired）
+    Behavior {
+        #[command(subcommand)]
+        command: BehaviorCommand,
+    },
+    /// 有上界的上下文窗口
+    Context {
+        #[command(subcommand)]
+        command: ContextCommand,
+    },
+    /// 归档 + 清理过期临时流水 + 统计
+    Cleanup,
+    /// 打印总览统计
+    Stats,
+    /// 数据体检（发现坏行 / 坏文件时退出码为 2）
+    Doctor,
+    /// 清空全部业务数据（必须显式加 --yes）
+    ClearAll {
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SnapshotCommand {
+    /// 创建快照
+    Create {
+        /// 快照名称
+        name: String,
+        /// 状态 JSON 对象（或 @文件）
+        #[arg(long)]
+        state: Option<String>,
+        /// 同时保存当前上下文窗口
+        #[arg(long)]
+        include_context: bool,
+        /// 元数据 JSON（或 @文件）
+        #[arg(long)]
+        metadata: Option<String>,
+    },
+    /// 列出快照
+    List,
+    /// 恢复快照（精确 ID、名称或 ID 前缀），打印 state 并同时恢复上下文
+    Restore {
+        /// 快照 ID / 名称 / 前缀
+        target: String,
+    },
+    /// 按精确 snapshot_id 删除快照
+    Delete { snapshot_id: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum KnowledgeCommand {
+    /// 列出知识
+    List {
+        #[arg(long)]
+        category: Option<String>,
+    },
+    /// 查看一条知识
+    Get { doc_id: String },
+    /// 确认一条知识（verified=true，provenance=user）
+    Confirm { doc_id: String },
+    /// 删除一条知识
+    Remove { doc_id: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum BehaviorCommand {
+    /// 注册或更新行为模式
+    Register {
+        behavior_id: String,
+        /// 行为模式（步骤 / 规则）
+        #[arg(long)]
+        pattern: String,
+        /// 说明
+        #[arg(long, default_value = "")]
+        description: String,
+        /// 初始状态
+        #[arg(long, default_value = "in_progress")]
+        status: BehaviorStatus,
+    },
+    /// 列出行为模式
+    List {
+        #[arg(long)]
+        status: Option<BehaviorStatus>,
+    },
+    /// 查看一个行为模式
+    Get { behavior_id: String },
+    /// 标记为 in_progress
+    Activate { behavior_id: String },
+    /// 标记为 done
+    Complete { behavior_id: String },
+    /// 标记为 retired
+    Retire { behavior_id: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum ContextCommand {
+    /// 往上下文窗口追加一条内容
+    Add {
+        text: String,
+        #[arg(long, default_value = "")]
+        source: String,
+    },
+    /// 查看窗口用量
+    Info,
+    /// 打印当前窗口文本
+    Show,
+    /// 清空上下文（默认会先自动创建快照）
+    Clear {
+        /// 不创建清除前快照
+        #[arg(long)]
+        no_snapshot: bool,
+    },
+}
+
+type CliResult = Result<i32, Box<dyn std::error::Error>>;
+
+fn main() {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => {
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
+        Err(err) => {
+            eprintln!("错误: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn emit_json<T: Serialize>(value: &T) -> CliResult {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(0)
+}
+
+fn parse_json_input(raw: Option<&str>) -> Result<Option<Value>, Box<dyn std::error::Error>> {
+    match raw {
+        None => Ok(None),
+        Some(text) if text.starts_with('@') => {
+            let path = &text[1..];
+            let content = std::fs::read_to_string(path)?;
+            Ok(Some(serde_json::from_str(&content)?))
+        }
+        Some(text) => Ok(Some(serde_json::from_str(text)?)),
+    }
+}
+
+fn trust_label(verified: bool, provenance: Provenance) -> String {
+    if verified {
+        "已验证".to_string()
+    } else {
+        format!("未验证 · {provenance}")
+    }
+}
+
+fn outcome_label(outcome: ai_game_for_memory::ReviewOutcome) -> &'static str {
+    match outcome {
+        ai_game_for_memory::ReviewOutcome::Approved => "已批准",
+        ai_game_for_memory::ReviewOutcome::Rejected => "已拒绝",
+        ai_game_for_memory::ReviewOutcome::NeedsMoreInfo => "需要更多信息",
+    }
+}
+
+fn report_behavior_status(
+    hub: &MemoryHub,
+    as_json: bool,
+    behavior_id: &str,
+    verb: &str,
+    ok: bool,
+) -> CliResult {
+    if !ok {
+        return Err(Box::new(MemoryError::NotFound(format!(
+            "行为模式不存在: {behavior_id}"
+        ))));
+    }
+    if as_json {
+        let behavior = hub.get_behavior(behavior_id);
+        return emit_json(&json!({
+            "behavior_id": behavior_id,
+            "status": behavior.map(|item| item.status),
+        }));
+    }
+    println!("行为 {behavior_id} {verb}");
+    Ok(0)
+}
+
+fn run(cli: Cli) -> CliResult {
+    let Cli {
+        workspace,
+        json: as_json,
+        command,
+    } = cli;
+    let mut hub = match MemoryHub::open(&workspace) {
+        Ok(hub) => hub,
+        Err(err) => return Err(Box::new(err)),
+    };
+
+    match command {
+        Command::Stage {
+            kind,
+            content,
+            source,
+            risk,
+            verify,
+            metadata,
+        } => {
+            let metadata = parse_json_input(metadata.as_deref())?;
+            let mut opts = StageOptions::default().source(source);
+            if let Some(risk) = risk {
+                opts = opts.risk_level(risk);
+            }
+            if let Some(verify) = verify {
+                opts = opts.verify_status(verify);
+            }
+            if let Some(metadata) = metadata {
+                opts = opts.metadata(metadata);
+            }
+            let record = hub.stage(kind, &content, opts)?;
+            if as_json {
+                return emit_json(&record);
+            }
+            println!(
+                "已写入流水 {} [{}] entry_index={} risk={} verify={} file={}",
+                record.dedup_id,
+                record.coarse_type,
+                record.entry_index,
+                record.risk_level,
+                record.verify_status,
+                record.source_file
+            );
+            Ok(0)
+        }
+        Command::Log { limit } => {
+            let records = hub.read_all_staging()?;
+            let start = records.len().saturating_sub(limit);
+            let slice = &records[start..];
+            if as_json {
+                return emit_json(&slice);
+            }
+            if slice.is_empty() {
+                println!("（没有临时流水）");
+                return Ok(0);
+            }
+            for record in slice {
+                println!(
+                    "{} [{}] {}  (source={}, risk={}, verify={})",
+                    record.timestamp,
+                    record.coarse_type,
+                    record.content.replace('\n', " ⏎ "),
+                    record.source,
+                    record.risk_level,
+                    record.verify_status
+                );
+            }
+            Ok(0)
+        }
+        Command::Archive { category } => {
+            let stats = hub.process_archival(category)?;
+            if as_json {
+                return emit_json(&stats);
+            }
+            println!(
+                "归档完成：archived={} skipped={} failed={}",
+                stats.archived, stats.skipped, stats.failed
+            );
+            Ok(0)
+        }
+        Command::Snapshot { command } => match command {
+            SnapshotCommand::Create {
+                name,
+                state,
+                include_context,
+                metadata,
+            } => {
+                let state = parse_json_input(state.as_deref())?;
+                let metadata = parse_json_input(metadata.as_deref())?;
+                let meta = hub.create_snapshot(&name, state, include_context, metadata)?;
+                if as_json {
+                    return emit_json(&meta);
+                }
+                println!(
+                    "已创建快照 {}\n文件: {}\n顶层字段数: {}，包含上下文: {}",
+                    meta.snapshot_id,
+                    meta.file_path.display(),
+                    meta.state_size,
+                    meta.has_context
+                );
+                Ok(0)
+            }
+            SnapshotCommand::List => {
+                let metas = hub.list_snapshots()?;
+                if as_json {
+                    return emit_json(&metas);
+                }
+                if metas.is_empty() {
+                    println!("（没有快照）");
+                    return Ok(0);
+                }
+                for meta in metas {
+                    println!(
+                        "{}  {}  name={}  state_size={}  has_context={}",
+                        meta.snapshot_id,
+                        meta.timestamp,
+                        meta.name,
+                        meta.state_size,
+                        meta.has_context
+                    );
+                }
+                Ok(0)
+            }
+            SnapshotCommand::Restore { target } => match hub.restore_snapshot(&target)? {
+                Some(state) => {
+                    if as_json {
+                        return emit_json(&state);
+                    }
+                    println!("已恢复快照 {target}");
+                    println!("{}", serde_json::to_string_pretty(&state)?);
+                    Ok(0)
+                }
+                None => Err(Box::new(MemoryError::NotFound(format!(
+                    "找不到快照: {target}"
+                )))),
+            },
+            SnapshotCommand::Delete { snapshot_id } => {
+                let removed = hub.delete_snapshot(&snapshot_id)?;
+                if !removed {
+                    return Err(Box::new(MemoryError::NotFound(format!(
+                        "找不到快照: {snapshot_id}"
+                    ))));
+                }
+                if as_json {
+                    return emit_json(&json!({"deleted": true, "snapshot_id": snapshot_id}));
+                }
+                println!("已删除快照 {snapshot_id}");
+                Ok(0)
+            }
+        },
+        Command::Remember {
+            text,
+            category,
+            doc_id,
+            source,
+            provenance,
+            verified,
+            confidence,
+            tags,
+            confirm,
+        } => {
+            let mut request = RememberRequest::new(text, category)
+                .verified(verified)
+                .confirm(confirm);
+            if let Some(doc_id) = doc_id {
+                request = request.doc_id(doc_id);
+            }
+            if let Some(source) = source {
+                request = request.source(source);
+            }
+            if let Some(provenance) = provenance {
+                request = request.provenance(provenance);
+            }
+            if let Some(confidence) = confidence {
+                request = request.confidence(confidence);
+            }
+            for tag in tags {
+                request = request.tag(tag);
+            }
+            let result = hub.remember(request)?;
+            if as_json {
+                return emit_json(&result);
+            }
+            let doc = result.doc.as_ref();
+            match result.status {
+                ai_game_for_memory::RememberStatus::Created => {
+                    let doc = doc.expect("created 一定带 doc");
+                    println!(
+                        "已写入知识 {} [{}] revision={} {}",
+                        doc.doc_id,
+                        doc.category,
+                        doc.revision,
+                        trust_label(doc.verified, doc.provenance)
+                    );
+                }
+                ai_game_for_memory::RememberStatus::Updated => {
+                    let doc = doc.expect("updated 一定带 doc");
+                    println!(
+                        "已更新知识 {} [{}] revision={} {}",
+                        doc.doc_id,
+                        doc.category,
+                        doc.revision,
+                        trust_label(doc.verified, doc.provenance)
+                    );
+                }
+                ai_game_for_memory::RememberStatus::Unchanged => {
+                    let doc = doc.expect("unchanged 一定带 doc");
+                    println!("内容已存在，未改动：{}", doc.doc_id);
+                }
+                ai_game_for_memory::RememberStatus::NeedsConfirmation => {
+                    let doc = doc.expect("needs_confirmation 一定带已有 doc");
+                    let reason = match result.conflict_reason {
+                        Some(ai_game_for_memory::ConflictReason::ExistingDocId) => {
+                            "doc_id 已存在且内容不同"
+                        }
+                        Some(ai_game_for_memory::ConflictReason::SimilarText) => {
+                            "同分类存在高度相似的条目"
+                        }
+                        None => "冲突",
+                    };
+                    println!("需要确认：{}", reason);
+                    println!("已有条目：{}", doc.doc_id);
+                    println!("相似度：{:.4}", result.similarity.unwrap_or(0.0));
+                    println!("已有正文：{}", doc.text);
+                    println!("本次未写入。确认覆盖 / 更新请加 --confirm 重试。");
+                }
+            }
+            Ok(0)
+        }
+        Command::Recall {
+            query,
+            top_k,
+            category,
+            mode,
+        } => {
+            let mut options = SearchOptions::default().mode(mode);
+            if let Some(top_k) = top_k {
+                options = options.top_k(top_k);
+            }
+            if let Some(category) = category {
+                options = options.category(category);
+            }
+            let hits = hub.search(&query, &options)?;
+            if as_json {
+                return emit_json(&hits);
+            }
+            if hits.is_empty() {
+                println!("没有命中。");
+                return Ok(0);
+            }
+            for (index, hit) in hits.iter().enumerate() {
+                println!(
+                    "{}. [{:.4}] {} · [{}] · {}",
+                    index + 1,
+                    hit.score,
+                    hit.doc_id,
+                    hit.category,
+                    trust_label(hit.verified, hit.provenance)
+                );
+                println!("   {}", hit.snippet.replace('\n', " ⏎ "));
+            }
+            Ok(0)
+        }
+        Command::Knowledge { command } => match command {
+            KnowledgeCommand::List { category } => {
+                let docs = hub.list_knowledge(category.as_deref());
+                if as_json {
+                    return emit_json(&docs);
+                }
+                if docs.is_empty() {
+                    println!("（没有知识）");
+                    return Ok(0);
+                }
+                for doc in docs {
+                    println!(
+                        "{} [{}] {} rev={} :: {}",
+                        doc.doc_id,
+                        doc.category,
+                        trust_label(doc.verified, doc.provenance),
+                        doc.revision,
+                        doc.text.replace('\n', " ⏎ ")
+                    );
+                }
+                Ok(0)
+            }
+            KnowledgeCommand::Get { doc_id } => match hub.get_knowledge(&doc_id) {
+                Some(doc) => {
+                    if as_json {
+                        return emit_json(doc);
+                    }
+                    println!("{}", serde_json::to_string_pretty(doc)?);
+                    Ok(0)
+                }
+                None => Err(Box::new(MemoryError::NotFound(format!(
+                    "知识条目不存在: {doc_id}"
+                )))),
+            },
+            KnowledgeCommand::Confirm { doc_id } => {
+                let doc = hub.confirm_knowledge(&doc_id)?;
+                if as_json {
+                    return emit_json(&doc);
+                }
+                println!(
+                    "已确认知识 {}（verified=true，provenance=user，source=user-confirmed，revision={}）",
+                    doc.doc_id, doc.revision
+                );
+                Ok(0)
+            }
+            KnowledgeCommand::Remove { doc_id } => {
+                let removed = hub.remove_knowledge(&doc_id)?;
+                if !removed {
+                    return Err(Box::new(MemoryError::NotFound(format!(
+                        "知识条目不存在: {doc_id}"
+                    ))));
+                }
+                if as_json {
+                    return emit_json(&json!({"deleted": true, "doc_id": doc_id}));
+                }
+                println!("已删除知识 {doc_id}");
+                Ok(0)
+            }
+        },
+        Command::Decide {
+            decision,
+            risk,
+            thesis,
+            antithesis,
+            irreversible,
+            recoverable_via,
+        } => {
+            let mut request = DecisionRequest::new(decision, risk);
+            if let Some(thesis) = thesis {
+                request = request.thesis(thesis);
+            }
+            if let Some(antithesis) = antithesis {
+                request = request.antithesis(antithesis);
+            }
+            if let Some(irreversible) = irreversible {
+                request = request.irreversible(irreversible);
+            }
+            if let Some(recoverable_via) = recoverable_via {
+                request = request.recoverable_via(recoverable_via);
+            }
+            let review = hub.review_decision(request)?;
+            if as_json {
+                return emit_json(&review);
+            }
+            println!(
+                "结论: {}（{}）",
+                review.outcome,
+                outcome_label(review.outcome)
+            );
+            println!("decision_id: {}", review.decision_id);
+            println!("是否进入审查: {}", review.reviewed);
+            println!("是否批准: {}", review.approved);
+            println!("说明: {}", review.reason);
+            println!(
+                "审计（不参与判定）: gate={} thesis_weight={:.4} antithesis_weight={:.4} risk_adjusted_score={:.4}",
+                review.audit.gate.as_str(),
+                review.audit.thesis_weight,
+                review.audit.antithesis_weight,
+                review.audit.risk_adjusted_score
+            );
+            Ok(0)
+        }
+        Command::Behavior { command } => match command {
+            BehaviorCommand::Register {
+                behavior_id,
+                pattern,
+                description,
+                status,
+            } => {
+                let behavior =
+                    hub.register_behavior(&behavior_id, &pattern, &description, status)?;
+                if as_json {
+                    return emit_json(&behavior);
+                }
+                println!(
+                    "已注册行为 {}，状态 {}",
+                    behavior.behavior_id, behavior.status
+                );
+                Ok(0)
+            }
+            BehaviorCommand::List { status } => {
+                let behaviors = hub.list_behaviors(status);
+                if as_json {
+                    return emit_json(&behaviors);
+                }
+                if behaviors.is_empty() {
+                    println!("（没有行为模式）");
+                    return Ok(0);
+                }
+                for behavior in behaviors {
+                    println!(
+                        "{} [{}] {} :: {}",
+                        behavior.behavior_id,
+                        behavior.status,
+                        behavior.pattern,
+                        behavior.description
+                    );
+                }
+                Ok(0)
+            }
+            BehaviorCommand::Get { behavior_id } => match hub.get_behavior(&behavior_id) {
+                Some(behavior) => {
+                    if as_json {
+                        return emit_json(behavior);
+                    }
+                    println!("{}", serde_json::to_string_pretty(behavior)?);
+                    Ok(0)
+                }
+                None => Err(Box::new(MemoryError::NotFound(format!(
+                    "行为模式不存在: {behavior_id}"
+                )))),
+            },
+            BehaviorCommand::Activate { behavior_id } => {
+                let ok = hub.activate_behavior(&behavior_id)?;
+                report_behavior_status(&hub, as_json, &behavior_id, "已激活（in_progress）", ok)
+            }
+            BehaviorCommand::Complete { behavior_id } => {
+                let ok = hub.complete_behavior(&behavior_id)?;
+                report_behavior_status(&hub, as_json, &behavior_id, "已完成（done）", ok)
+            }
+            BehaviorCommand::Retire { behavior_id } => {
+                let ok = hub.retire_behavior(&behavior_id)?;
+                report_behavior_status(&hub, as_json, &behavior_id, "已退场（retired）", ok)
+            }
+        },
+        Command::Context { command } => match command {
+            ContextCommand::Add { text, source } => {
+                let added = hub.add_to_context(&text, &source)?;
+                if as_json {
+                    return emit_json(&json!({"added": added, "context": hub.context_info()}));
+                }
+                if added {
+                    println!("已加入上下文。");
+                } else {
+                    println!("文本为空，未写入。");
+                }
+                let info = hub.context_info();
+                println!(
+                    "上下文: {}/{} tokens（{} 条）",
+                    info.current_tokens, info.max_tokens, info.entry_count
+                );
+                Ok(0)
+            }
+            ContextCommand::Info => {
+                let info = hub.context_info();
+                if as_json {
+                    return emit_json(&info);
+                }
+                println!(
+                    "上下文: {}/{} tokens（{:.2}%，{} 条）",
+                    info.current_tokens,
+                    info.max_tokens,
+                    info.usage_ratio * 100.0,
+                    info.entry_count
+                );
+                Ok(0)
+            }
+            ContextCommand::Show => {
+                let text = hub.context_text();
+                if as_json {
+                    return emit_json(&json!({"text": text}));
+                }
+                print!("{text}");
+                Ok(0)
+            }
+            ContextCommand::Clear { no_snapshot } => {
+                let snapshot_created = !no_snapshot && hub.config().snapshot_on_context_clear;
+                let cleared = hub.clear_context(if no_snapshot { Some(false) } else { None })?;
+                if as_json {
+                    return emit_json(&json!({
+                        "tokens_cleared": cleared,
+                        "snapshot_created": snapshot_created
+                    }));
+                }
+                println!(
+                    "已清空上下文（清除 {cleared} tokens，{}）",
+                    if snapshot_created {
+                        "已创建清除前快照"
+                    } else {
+                        "未创建快照"
+                    }
+                );
+                Ok(0)
+            }
+        },
+        Command::Cleanup => {
+            let report = hub.full_cleanup()?;
+            if as_json {
+                return emit_json(&report);
+            }
+            println!(
+                "归档: archived={} skipped={} failed={}",
+                report.archival.archived, report.archival.skipped, report.archival.failed
+            );
+            println!("清理过期流水文件: {}", report.expired_staging_removed);
+            println!("归档分类: {:?}", report.archival_categories);
+            println!("知识分类统计: {:?}", report.knowledge_category_stats);
+            println!(
+                "上下文: {}/{} tokens；快照数: {}",
+                report.context_info.current_tokens,
+                report.context_info.max_tokens,
+                report.snapshots
+            );
+            Ok(0)
+        }
+        Command::Stats => {
+            let stats = hub.stats()?;
+            if as_json {
+                return emit_json(&stats);
+            }
+            println!("workspace: {}", stats.workspace);
+            println!("临时流水: {}", stats.staging_records);
+            println!("归档分类: {:?}", stats.archived_by_category);
+            println!("快照: {}", stats.snapshots);
+            println!(
+                "知识文档: {} {:?}",
+                stats.knowledge_docs, stats.knowledge_by_category
+            );
+            println!("行为模式: {}", stats.behaviors);
+            println!(
+                "上下文: {}/{} tokens（{} 条）",
+                stats.context.current_tokens, stats.context.max_tokens, stats.context.entry_count
+            );
+            if let Some(file) = stats.active_staging_file {
+                println!("当前流水文件: {file}");
+            }
+            Ok(0)
+        }
+        Command::Doctor => {
+            let report = hub.doctor()?;
+            if as_json {
+                let code = if report.healthy { 0 } else { 2 };
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                return Ok(code);
+            }
+            if report.healthy {
+                println!(
+                    "健康：已检查 {} 个文件，没有发现问题。",
+                    report.checked_files
+                );
+                Ok(0)
+            } else {
+                println!(
+                    "发现 {} 个问题（已检查 {} 个文件）：",
+                    report.issues.len(),
+                    report.checked_files
+                );
+                for issue in &report.issues {
+                    match issue.line {
+                        Some(line) => println!(
+                            "- [{}] {}:{}  {}",
+                            issue.layer, issue.path, line, issue.message
+                        ),
+                        None => println!("- [{}] {}  {}", issue.layer, issue.path, issue.message),
+                    }
+                }
+                Ok(2)
+            }
+        }
+        Command::ClearAll { yes } => {
+            if !yes {
+                eprintln!("clear-all 会删除 workspace 里全部记忆数据；确认请加 --yes");
+                return Ok(2);
+            }
+            let removed = hub.clear_all()?;
+            if as_json {
+                return emit_json(&json!({"deleted_files": removed}));
+            }
+            println!("已清空全部记忆数据（删除 {removed} 个文件）。");
+            Ok(0)
+        }
+    }
+}

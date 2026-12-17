@@ -1,0 +1,483 @@
+mod common;
+
+use ai_game_for_memory::{
+    ConflictReason, MemoryError, Provenance, RememberRequest, RememberStatus, SearchMode,
+    SearchOptions,
+};
+
+use common::{open_hub, temp_workspace};
+
+#[test]
+fn remember_creates_document_and_identical_text_is_unchanged() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+
+    let request = RememberRequest::new("玩家的 HP 上限是 100", "world_facts")
+        .source("dialogue")
+        .tag("player");
+    let result = hub.remember(request).unwrap();
+    assert_eq!(result.status, RememberStatus::Created);
+    assert!(result.is_written());
+    let doc = result.doc.clone().unwrap();
+    assert!(doc.doc_id.starts_with("k_"));
+    assert_eq!(doc.revision, 1);
+    assert_eq!(doc.provenance, Provenance::Model);
+    assert!(!doc.verified);
+    assert_eq!(doc.source, "dialogue");
+    assert_eq!(doc.tags, vec!["player".to_string()]);
+    assert_eq!(doc.text, "玩家的 HP 上限是 100");
+    assert!(doc.changes.is_empty());
+    assert_eq!(doc.trust_weight(), 0.7);
+
+    // 文本规范化后相同（NFKC / 大小写 / 空白 / 全角）→ Unchanged，不新增条目
+    let again = hub
+        .remember(RememberRequest::new(
+            "玩家的  HP 上限是 １００",
+            "world_facts",
+        ))
+        .unwrap();
+    assert_eq!(again.status, RememberStatus::Unchanged);
+    assert_eq!(again.doc.unwrap().doc_id, doc.doc_id);
+    assert_eq!(hub.list_knowledge(None).len(), 1);
+
+    let persisted = hub.get_knowledge(&doc.doc_id).unwrap();
+    assert_eq!(persisted.revision, 1);
+}
+
+#[test]
+fn similar_text_requires_confirmation_and_confirm_updates_with_history() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let original = "酒馆老板的名字叫老约翰";
+    let updated = "酒馆老板的名字叫小约翰";
+    let first = hub
+        .remember(RememberRequest::new(original, "world_facts"))
+        .unwrap();
+    assert_eq!(first.status, RememberStatus::Created);
+    let id = first.doc.unwrap().doc_id;
+
+    // 不带 confirm：拦截
+    let blocked = hub
+        .remember(RememberRequest::new(updated, "world_facts"))
+        .unwrap();
+    assert_eq!(blocked.status, RememberStatus::NeedsConfirmation);
+    assert_eq!(blocked.conflict_reason, Some(ConflictReason::SimilarText));
+    assert!(blocked.similarity.unwrap() >= 0.6);
+    assert_eq!(blocked.doc.as_ref().unwrap().doc_id, id);
+    assert_eq!(hub.get_knowledge(&id).unwrap().text, original);
+    assert_eq!(hub.list_knowledge(None).len(), 1);
+
+    // 带 confirm：更新同一条，记录旧正文与 revision
+    let confirmed = hub
+        .remember(RememberRequest::new(updated, "world_facts").confirm(true))
+        .unwrap();
+    assert_eq!(confirmed.status, RememberStatus::Updated);
+    assert_eq!(confirmed.conflict_reason, Some(ConflictReason::SimilarText));
+    let doc = confirmed.doc.unwrap();
+    assert_eq!(doc.doc_id, id);
+    assert_eq!(doc.text, updated);
+    assert_eq!(doc.revision, 2);
+    assert_eq!(doc.changes.len(), 1);
+    assert_eq!(doc.changes[0].reason, "similar_text_confirmed");
+    assert_eq!(doc.changes[0].previous_text.as_deref(), Some(original));
+    assert_eq!(hub.list_knowledge(None).len(), 1);
+}
+
+#[test]
+fn explicit_doc_id_overwrite_requires_confirmation() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let created = hub
+        .remember(RememberRequest::new("勇者等级 3", "general").doc_id("hero"))
+        .unwrap();
+    assert_eq!(created.status, RememberStatus::Created);
+    assert_eq!(created.doc.unwrap().doc_id, "hero");
+
+    let blocked = hub
+        .remember(RememberRequest::new("勇者等级 4", "general").doc_id("hero"))
+        .unwrap();
+    assert_eq!(blocked.status, RememberStatus::NeedsConfirmation);
+    assert_eq!(blocked.conflict_reason, Some(ConflictReason::ExistingDocId));
+    assert_eq!(hub.get_knowledge("hero").unwrap().text, "勇者等级 3");
+
+    // 即使请求声明为 verified，也必须先通过覆盖确认
+    let confirmed = hub
+        .remember(
+            RememberRequest::new("勇者等级 4", "general")
+                .doc_id("hero")
+                .verified(true)
+                .provenance(Provenance::User)
+                .source("player")
+                .confirm(true),
+        )
+        .unwrap();
+    assert_eq!(confirmed.status, RememberStatus::Updated);
+    let doc = confirmed.doc.unwrap();
+    assert_eq!(doc.doc_id, "hero");
+    assert_eq!(doc.text, "勇者等级 4");
+    assert_eq!(doc.revision, 2);
+    assert!(doc.verified);
+    assert_eq!(doc.changes.len(), 1);
+    assert_eq!(doc.changes[0].previous_text.as_deref(), Some("勇者等级 3"));
+    assert_eq!(hub.list_knowledge(None).len(), 1);
+}
+
+#[test]
+fn explicit_new_doc_id_with_confirm_creates_separate_document() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let existing = hub
+        .remember(RememberRequest::new("玩家喜欢在早晨喝咖啡", "player_prefs"))
+        .unwrap()
+        .doc
+        .unwrap();
+    // 显式给出一个新的 doc_id，不带 confirm → 仍然被相似文本闸门拦住
+    let blocked = hub
+        .remember(RememberRequest::new("玩家喜欢在早晨喝茶", "player_prefs").doc_id("fact_tea"))
+        .unwrap();
+    assert_eq!(blocked.status, RememberStatus::NeedsConfirmation);
+    assert_eq!(blocked.conflict_reason, Some(ConflictReason::SimilarText));
+    assert!(hub.get_knowledge("fact_tea").is_none());
+
+    // 显式新 doc_id + confirm → 新建独立条目，不覆盖旧条目
+    let created = hub
+        .remember(
+            RememberRequest::new("玩家喜欢在早晨喝茶", "player_prefs")
+                .doc_id("fact_tea")
+                .confirm(true),
+        )
+        .unwrap();
+    assert_eq!(created.status, RememberStatus::Created);
+    assert_eq!(created.doc.unwrap().doc_id, "fact_tea");
+    assert_eq!(
+        hub.get_knowledge(&existing.doc_id).unwrap().text,
+        "玩家喜欢在早晨喝咖啡"
+    );
+    assert_eq!(hub.list_knowledge(None).len(), 2);
+}
+
+#[test]
+fn same_text_in_another_category_is_not_a_conflict() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let text = "月亮在夜晚升起";
+    let a = hub.remember(RememberRequest::new(text, "lore")).unwrap();
+    let b = hub
+        .remember(RememberRequest::new(text, "dialogue"))
+        .unwrap();
+    assert_eq!(a.status, RememberStatus::Created);
+    assert_eq!(b.status, RememberStatus::Created);
+    assert_ne!(a.doc.unwrap().doc_id, b.doc.unwrap().doc_id);
+    assert_eq!(hub.list_knowledge(None).len(), 2);
+}
+
+#[test]
+fn confirm_knowledge_upgrades_trust_and_persists() {
+    let dir = temp_workspace();
+    let doc_id = {
+        let mut hub = open_hub(&dir);
+        let doc = hub
+            .remember(RememberRequest::new("铁匠铺在广场西侧", "world_facts").source("npc_ai"))
+            .unwrap()
+            .doc
+            .unwrap();
+        let id = doc.doc_id.clone();
+        assert!(!doc.verified);
+
+        let confirmed = hub.confirm_knowledge(&id).unwrap();
+        assert!(confirmed.verified);
+        assert_eq!(confirmed.provenance, Provenance::User);
+        assert_eq!(confirmed.source, "user-confirmed");
+        assert_eq!(confirmed.revision, 2);
+        assert_eq!(confirmed.trust_weight(), 1.0);
+        assert_eq!(confirmed.changes.last().unwrap().reason, "verified");
+
+        // 再次确认是幂等的：不再升 revision
+        let again = hub.confirm_knowledge(&id).unwrap();
+        assert_eq!(again.revision, 2);
+        id
+    };
+    let mut hub = open_hub(&dir);
+    let reloaded = hub.get_knowledge(&doc_id).unwrap();
+    assert!(reloaded.verified);
+    assert_eq!(reloaded.provenance, Provenance::User);
+    assert_eq!(reloaded.revision, 2);
+
+    let err = hub.confirm_knowledge("does-not-exist").unwrap_err();
+    assert!(matches!(err, MemoryError::NotFound(_)));
+}
+
+#[test]
+fn search_finds_chinese_ascii_tags_categories_and_respects_filters() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let timeout = hub
+        .remember(
+            RememberRequest::new("超时后先重试 3 次，仍失败则通知用户", "errors_fixes")
+                .tag("network")
+                .verified(true)
+                .provenance(Provenance::Authored)
+                .source("docs"),
+        )
+        .unwrap()
+        .doc
+        .unwrap();
+    let shop = hub
+        .remember(RememberRequest::new("商人的商店在广场东侧", "world_facts").tag("shop"))
+        .unwrap()
+        .doc
+        .unwrap();
+    let gate = hub
+        .remember(RememberRequest::new("The gate opens at dawn", "world_facts").tag("gate"))
+        .unwrap()
+        .doc
+        .unwrap();
+
+    for mode in [SearchMode::Hybrid, SearchMode::Bm25] {
+        let hits = hub
+            .search("超时重试", &SearchOptions::default().mode(mode))
+            .unwrap();
+        assert!(!hits.is_empty(), "mode={mode} 应命中");
+        assert_eq!(hits[0].doc_id, timeout.doc_id);
+        assert!(hits[0].score > 0.0);
+        assert!(hits[0].bm25_score > 0.0);
+        assert!(hits[0].verified);
+    }
+
+    // 标签也进入词面索引
+    let tag_hits = hub
+        .search("network", &SearchOptions::default().mode(SearchMode::Bm25))
+        .unwrap();
+    assert_eq!(tag_hits[0].doc_id, timeout.doc_id);
+
+    // 英文查询
+    let english = hub
+        .search(
+            "dawn gate",
+            &SearchOptions::default().mode(SearchMode::Bm25),
+        )
+        .unwrap();
+    assert_eq!(english[0].doc_id, gate.doc_id);
+
+    // 分类过滤
+    let filtered = hub
+        .search(
+            "广场",
+            &SearchOptions::default()
+                .mode(SearchMode::Hybrid)
+                .category("world_facts"),
+        )
+        .unwrap();
+    assert!(filtered.iter().all(|hit| hit.category == "world_facts"));
+    assert_eq!(filtered[0].doc_id, shop.doc_id);
+    let none = hub
+        .search("广场", &SearchOptions::default().category("errors_fixes"))
+        .unwrap();
+    assert!(none.is_empty());
+
+    // 无共同词的查询不应返回任何结果
+    for mode in [SearchMode::Hybrid, SearchMode::Bm25, SearchMode::Vector] {
+        let hits = hub
+            .search("火焰法术", &SearchOptions::default().mode(mode))
+            .unwrap();
+        assert!(hits.is_empty(), "mode={mode} 不应命中无关文档: {hits:?}");
+    }
+
+    // top_k 限制
+    let hits = hub
+        .search("广场 商店 超时", &SearchOptions::default().top_k(1))
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+}
+
+#[test]
+fn verified_document_outranks_unverified_model_for_same_text() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let text = "稀有词量子纠缠";
+    let verified = hub
+        .remember(
+            RememberRequest::new(text, "confirmed_lore")
+                .verified(true)
+                .provenance(Provenance::User)
+                .source("user"),
+        )
+        .unwrap()
+        .doc
+        .unwrap();
+    let model = hub
+        .remember(RememberRequest::new(text, "model_lore"))
+        .unwrap()
+        .doc
+        .unwrap();
+    assert_ne!(verified.doc_id, model.doc_id);
+
+    let hits = hub.search("量子纠缠", &SearchOptions::default()).unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].doc_id, verified.doc_id);
+    assert!(hits[0].verified);
+    assert_eq!(hits[0].trust_weight, 1.0);
+    assert!(!hits[1].verified);
+    assert!(hits[1].trust_weight < 1.0);
+    assert!(hits[0].score > hits[1].score);
+    assert!(hits[0].bm25_rank.is_some());
+    assert!(hits[0].vector_rank.is_some());
+}
+
+#[test]
+fn external_vectors_work_with_query_vector() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let apple = hub
+        .remember(RememberRequest::new("苹果", "fruit").vector(vec![1.0, 0.0, 0.0]))
+        .unwrap()
+        .doc
+        .unwrap();
+    let banana = hub
+        .remember(RememberRequest::new("香蕉", "fruit").vector(vec![0.0, 1.0, 0.0]))
+        .unwrap()
+        .doc
+        .unwrap();
+    let hashed = hub
+        .remember(RememberRequest::new("苹果", "other"))
+        .unwrap()
+        .doc
+        .unwrap();
+
+    let hits = hub
+        .search(
+            "苹果",
+            &SearchOptions::default()
+                .mode(SearchMode::Vector)
+                .query_vector(vec![1.0, 0.0, 0.0]),
+        )
+        .unwrap();
+    // query_vector 只与带外部向量的文档比较；余弦为 0 的香蕉被过滤
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].doc_id, apple.doc_id);
+    assert!((hits[0].vector_score - 1.0).abs() < 1e-6);
+    assert_ne!(hits[0].doc_id, hashed.doc_id);
+
+    let banana_hits = hub
+        .search(
+            "anything",
+            &SearchOptions::default()
+                .mode(SearchMode::Vector)
+                .query_vector(vec![0.0, 1.0, 0.0]),
+        )
+        .unwrap();
+    assert_eq!(banana_hits[0].doc_id, banana.doc_id);
+
+    // 没有 query_vector 时，只有没有外部向量的哈希文档参与向量通道
+    let hashed_hits = hub
+        .search("苹果", &SearchOptions::default().mode(SearchMode::Vector))
+        .unwrap();
+    assert_eq!(hashed_hits.len(), 1);
+    assert_eq!(hashed_hits[0].doc_id, hashed.doc_id);
+}
+
+#[test]
+fn long_document_snippet_centers_on_match() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let text = format!("{}关键线索{}", "前".repeat(120), "后".repeat(120));
+    let doc = hub
+        .remember(RememberRequest::new(text, "lore"))
+        .unwrap()
+        .doc
+        .unwrap();
+    let hits = hub.search("关键线索", &SearchOptions::default()).unwrap();
+    assert_eq!(hits[0].doc_id, doc.doc_id);
+    let snippet = &hits[0].snippet;
+    assert!(snippet.contains("关键线索"));
+    assert!(snippet.chars().count() <= 162);
+    assert!(snippet.starts_with('…') && snippet.ends_with('…'));
+    // 完整正文仍在 text 字段里
+    assert_eq!(hits[0].text.chars().count(), 244);
+}
+
+#[test]
+fn search_input_validation_and_remove_clear() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let doc = hub
+        .remember(RememberRequest::new("可以被删除的知识", "lore"))
+        .unwrap()
+        .doc
+        .unwrap();
+    assert_eq!(
+        hub.search("  ", &SearchOptions::default()).unwrap().len(),
+        0
+    );
+    let err = hub
+        .search("知识", &SearchOptions::default().top_k(0))
+        .unwrap_err();
+    assert!(matches!(err, MemoryError::InvalidInput(_)));
+
+    assert_eq!(hub.knowledge_stats().get("lore"), Some(&1));
+    assert!(hub.remove_knowledge(&doc.doc_id).unwrap());
+    assert!(!hub.remove_knowledge(&doc.doc_id).unwrap());
+    assert!(hub.get_knowledge(&doc.doc_id).is_none());
+    assert!(hub
+        .search("知识", &SearchOptions::default())
+        .unwrap()
+        .is_empty());
+    assert!(hub.knowledge_stats().is_empty());
+    // 旧的检索不应在内存索引里留下“幽灵命中”
+    assert_eq!(hub.list_knowledge(None).len(), 0);
+}
+
+#[test]
+fn invalid_remember_requests_are_rejected() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let cases = vec![
+        RememberRequest::new("", "lore"),
+        RememberRequest::new("   ", "lore"),
+        RememberRequest::new("text", "  "),
+        RememberRequest::new("text", "lore").confidence(1.5),
+        RememberRequest::new("text", "lore").confidence(-0.1),
+        RememberRequest::new("text", "lore").vector(vec![]),
+        RememberRequest::new("text", "lore").vector(vec![f32::NAN]),
+        RememberRequest::new("text", "lore").doc_id("  "),
+    ];
+    for request in cases {
+        match hub.remember(request) {
+            Err(MemoryError::InvalidInput(_)) => {}
+            other => panic!("expected InvalidInput, got {other:?}"),
+        }
+    }
+    assert!(hub.list_knowledge(None).is_empty());
+}
+
+#[test]
+fn knowledge_survives_reopen_and_update_reloads_index() {
+    let dir = temp_workspace();
+    let id = {
+        let mut hub = open_hub(&dir);
+        let doc = hub
+            .remember(RememberRequest::new("魔法塔在北方雪原", "world_facts"))
+            .unwrap()
+            .doc
+            .unwrap();
+        let id = doc.doc_id.clone();
+        hub.remember(
+            RememberRequest::new("魔法塔在南方沙漠", "world_facts")
+                .doc_id(&id)
+                .confirm(true)
+                .verified(true)
+                .provenance(Provenance::User),
+        )
+        .unwrap();
+        id
+    };
+    let hub = open_hub(&dir);
+    let doc = hub.get_knowledge(&id).unwrap();
+    assert_eq!(doc.text, "魔法塔在南方沙漠");
+    assert_eq!(doc.revision, 2);
+    assert!(doc.verified);
+    let old_hits = hub.search("雪原", &SearchOptions::default()).unwrap();
+    assert!(old_hits.is_empty(), "更新后旧词不应残留命中");
+    let hits = hub.search("沙漠", &SearchOptions::default()).unwrap();
+    assert_eq!(hits[0].doc_id, id);
+}

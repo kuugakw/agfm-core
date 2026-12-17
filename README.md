@@ -1,587 +1,520 @@
 # AI Game for Memory
 
-[![Python](https://img.shields.io/badge/Python-3.8%2B-blue.svg)](https://www.python.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![tests](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml)
-[![Status](https://img.shields.io/badge/Status-prototype%20%2F%20archived-lightgrey.svg)]()
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Status](https://img.shields.io/badge/status-0.1.0%20%C2%B7%20beta-blue.svg)]()
 
-> 一套给**本地 / 离线 AI** 用的分层记忆骨架：上下文有上界，记忆无上界；状态用快照精确恢复，
-> 知识用 RAG 按需检索；高风险决策走正反合审查。
+> 给**本地 / 离线 AI 应用与游戏**用的分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
 >
-> 纯 Python 标准库实现，复制目录就能用，不联网也能跑。**这是一个原型，不是生产级库。**
+> 上下文有上界，记忆无上界；状态用快照精确恢复，知识用本地检索按需取出；模型自述默认未确认，
+> 冲突改写必须先确认；高风险决策按结构闸门审查——不是按谁的文笔更长。
 
-**仓库**：<https://github.com/kuugakw/ai-game-for-memory> · **Python 包**：`ai-game-for-memory` · **导入名**：`ai_game_for_memory`
+**仓库**：<https://github.com/kuugakw/ai-game-for-memory> · **crate**：`ai-game-for-memory` · **库导入名**：`ai_game_for_memory` · **命令行**：`agfm`
 
----
-
-## 这个仓库是什么
-
-当时在做一个单机游戏，需要一个本地 AI 记住玩家的行为、任务状态、世界事实，又不能让上下文
-无限膨胀，还得在完全离线的环境里跑——不能调云 API、不能依赖外部向量库，最好纯标准库就能落地。
-于是就有了这套三层记忆结构。
-
-后来游戏方向变了，框架没用上。代码一直躺在硬盘里，想了想还是开源出来：
-
-- **它是**：一套可以直接读、直接改的分层记忆设计参考 + 可运行的纯标准库实现；
-- **它不是**：成熟的记忆中间件、生产级向量数据库、经过大规模验证的 Agent 框架；
-- **没有**：并发写保护、真正的语义 embedding、事务性持久化、持续维护承诺。
-
-如果你的本地 AI / 离线 Agent / 单机 NPC 也在头疼"上下文有上界、记忆无上界"这件事，
-里面的结构也许能给你一点参考。**欢迎 fork 改造成你自己的东西。**
+> 当前工作在 `rust-rewrite` 分支：Python 原型已替换为 Rust 实现，尚未发布到 crates.io / 新 tag。
 
 ---
 
-## 它想解决的四个问题
+## 这是什么
 
-| 问题 | 本项目的取向 |
-|------|-------------|
-| **上下文会爆**：多步任务、截图、检索结果迅速占满窗口 | 上下文窗口有上界，接近上限自动淘汰最旧内容 |
-| **单模型决策风险**：一个模型既理解又执行，容易漏约束、在不可逆操作上出错 | 高风险决策走正反合审查，低风险直接放行 |
-| **知识混在一起检索不准**：所有记忆塞进一个大索引，版本之间互相干扰 | 三层记忆分离，RAG 按分类按需检索 |
-| **一清上下文就失忆**：全清重建成本高，且容易丢状态 | 快照保存全量状态，恢复时直接替换，不靠语义检索碰运气 |
-
-### 设计原则
-
-- **上下文有上界**：窗口有 token 上限，超限时按比例淘汰最旧内容；单条超大内容截断并标记
-- **记忆无上界**：三层记忆都落在文件系统（JSON / JSONL），不怕数据变多
-- **状态精确恢复**：快照是全量 dump，恢复时直接替换，不做模糊匹配
-- **知识按需检索**：RAG 只检索知识分类，避免行为流水和知识互相污染
-- **行为可复用可退场**：行为三态 `done / in_progress / retired`
-- **高风险决策审查**：正反合（thesis-antithesis-synthesis）流程，权重可计算、可审计
-- **宁可要"信息不足"，不要编理由**：缺少正反面理由时返回 `needs_more_info`，不替调用方拍板
-
----
-
-## 架构
+`ai-game-for-memory` 是一个可以嵌进**单机游戏、游戏服务器、离线 Agent、桌面本地 AI** 的记忆层：
 
 ```text
-                     ┌──────────────────── MemoryHub ────────────────────┐
-                     │                                                   │
-  每步动作/截图/决策 │  ① 临时流水 Staging       ② 分类归档 Archival     │
-  错误/推理/状态 ────┼──▶ 按小时滚动 .jsonl  ──▶ 按语义路由到分类 .jsonl  │
-                     │        (快、只追加)          (幂等、可重放)        │
-                     │                                                   │
-  不可逆操作前 ──────┼──▶ ③ 快照 Snapshot  全量 JSON dump，精确恢复      │
-                     │                                                   │
-  知识文档 ──────────┼──▶ RAG 检索  BM25 + 本地哈希向量（按分类过滤）   │
-                     │                                                   │
-  需要做的决策 ──────┼──▶ 决策审查  正反合 + 权重（高/中风险）          │
-                     │                                                   │
-  上下文 ────────────┼──▶ 上下文窗口  token 上界 + 自动淘汰 + 清空前快照 │
-                     └───────────────────────────────────────────────────┘
+游戏 / 本地 AI 宿主
+   │  写入动作、对话、事实、决策、状态
+   ▼
+MemoryHub（Rust 库 / agfm CLI）
+   ├── 临时流水 staging   每一刻发生了什么（追加写 JSONL，按小时滚动）
+   ├── 分类归档 archival  按粗分类整理后的档案（幂等、可重放）
+   ├── 快照 snapshots     任意状态的精确存档 / 精确恢复
+   ├── 知识库 knowledge   世界事实、NPC 设定、错误修复……可检索、可审查、可更新
+   ├── 决策审查 decisions 高风险动作的正反合 + 可逆性 / 恢复路径闸门
+   ├── 行为三态 behaviors 可复用、可完成、可退场的做事方法
+   └── 上下文 context     有 token 上界的当前窗口，清空前自动存档
 ```
 
-数据流是单向的：**先写流水（快）→ 再整理归档（可重放）→ 状态用快照兜底**。
-RAG 只负责"知识"，快照只负责"状态"，两者刻意分开。
+它**不是**：
+
+- DSH 插件。另一份成熟项目 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 是面向 DSH 的项目级记忆插件，强依赖 DSH 的会话、工具、面板和模型运行时；本项目是独立的 Rust crate + CLI。
+- 聊天记录收藏夹、向量数据库或托管服务。
+- 生产级分布式存储。默认单写者、单机本地文件；没有事务性 WAL、没有并发写保护之外的写入协调。
+- 安全边界。决策审查是调用方声明驱动的流程；可信度字段由宿主负责如实填写。
+
+### 从 Python 原型到 Rust：保留什么，改了什么
+
+原型（纯 Python 标准库、约 500 行 README 的原型）验证了分层记忆的方向，之后长期未动。
+DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收**对所有本地 AI 应用都通用**的经验，
+不照搬插件形态：
+
+| 原型 | Rust 版 | 来自哪里的经验 |
+|---|---|---|
+| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 89 个测试 + CI | 工程化 |
+| 状态直接用 `open(..., "w")` 写 | 所有 JSON 状态 **原子写**（临时文件 + `sync_all` + rename） | 崩溃安全 |
+| 无并发保护 | 每个 workspace 打开时获取**操作系统级独占文件锁** | 单写者是硬约束 |
+| 错误打印一行然后吞掉 | 库返回 [`MemoryError`](src/error.rs)，读取坏行时跳过但 `doctor()` 可查 | 诚实报错 |
+| 知识只有 `text / category / vector` | 知识有 `source`、`provenance`、`verified`、`tags`、`evidence`、`revision`、`changes` | 插件：模型自述不是事实 |
+| 相同 `doc_id` 直接覆盖、相似文本随便写 | 改写已有 `doc_id` 或与同分类已有条目高度相似 → 返回 `needs_confirmation`，`confirm` 才覆盖，并记录旧正文 | 插件：冲突 / 更新闸门 |
+| BM25 与 128 维哈希向量做 min-max 分数线性混合 | BM25 与向量各自排名后做 **RRF 排名融合**；token 加 NFKC + 中文单字/双字；标签与分类可检索；结果带摘要片段 | 插件：RRF、分词与召回经验 |
+| 正反合按**理由文本长度**决定批准 / 拒绝 | 长度占比降级为**仅审计**；改为**结构闸门**：不可逆一律拒绝、可逆必须给出恢复路径、缺信息返回 `needs_more_info` | 插件：长度阈值会被“多写点理由”绕过，已废弃 |
+| 纯文本上下文 / 恢复时按行切 | 结构化上下文条目；快照保存结构化 `ContextState`；仍兼容读取原型的旧纯文本 | 状态精确恢复 |
+| 原型 `rag_index/documents` 目录 | `knowledge/<脱敏ID>_<哈希>.json`；**JSON 文档是唯一事实来源**，内存索引由文档构建 / 增量更新 | 派生视图可丢 |
+
+### 没有从 DSH 插件照搬的部分
+
+插件是 DSH 的插件，它的很多能力只对 DSH 的宿主模型成立；本项目**刻意不做**：
+
+对话隔离 / 共享层授权、DSH 面板与工具 schema、用户画像层、技能库、MCP / HTTP 服务、
+NAS / Git 同步、SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH 会话日志修复、
+自动注入与上下文续接包。
+
+适用范围不同：插件管理**一个项目里多个对话**的长期协作记忆；本 crate 面向**一个游戏存档 / 一个 NPC /
+一个离线 Agent 实例**的可嵌入记忆。需要多实例 / 多角色时，由宿主为每个角色或存档开一个 workspace，
+在宿主层做范围与权限控制。后续是否增加显式的命名空间 / 作用域，见 [`docs/DESIGN.md`](docs/DESIGN.md)。
 
 ---
 
 ## 快速开始
 
-### 安装
+### 作为库使用
 
-从 GitHub 获取源码：
+```toml
+# Cargo.toml（在仓库根目录用 path 依赖；发布到 crates.io 后可换成版本号）
+[dependencies]
+ai-game-for-memory = { path = "../ai-game-for-memory" }
+```
+
+```rust
+use ai_game_for_memory::{
+    Config, DecisionRequest, MemoryHub, RememberRequest, RiskLevel, SearchOptions, StageOptions,
+};
+
+fn main() -> Result<(), ai_game_for_memory::MemoryError> {
+    // 每个存档 / NPC 一个 workspace；同目录只允许一个实例打开
+    let mut hub = MemoryHub::open("save_001_memory")?;
+    // 或者：MemoryHub::with_config(Config::new("save_001_memory")
+    //     .with_context_max_tokens(8_000).with_rag_top_k(3))?
+
+    // ① 临时流水：动作、错误、推理……写下来，同时进入上下文窗口
+    hub.stage_action("进入酒馆", StageOptions::default().source("game_loop"))?;
+    hub.stage_error("存档写入超时", StageOptions::default().source("save_api"))?;
+
+    // ② 归档：按粗分类幂等路由；重复调用不会写重复条目
+    let stats = hub.process_archival(None)?;
+    println!("archived={} skipped={} failed={}", stats.archived, stats.skipped, stats.failed);
+
+    // ③ 知识：默认是“模型自述、未确认”，检索时会降权
+    let created = hub.remember(
+        RememberRequest::new("酒馆老板叫老约翰", "world_facts")
+            .source("dialogue")
+            .tag("tavern"),
+    )?;
+    let doc = created.doc.expect("created 一定带 doc");
+
+    // 用户 / 宿主确认之后才升级可信度（verified=true, provenance=user）
+    hub.confirm_knowledge(&doc.doc_id)?;
+
+    // 冲突闸门：改口说“叫小约翰”不会直接覆盖——先返回 needs_confirmation
+    let blocked = hub.remember(RememberRequest::new("酒馆老板叫小约翰", "world_facts"))?;
+    println!("{:?}", blocked.status); // NeedsConfirmation
+    // 确认后才更新同一条，revision + 1，旧正文进 changes
+    let updated = hub.remember(
+        RememberRequest::new("酒馆老板叫小约翰", "world_facts").confirm(true),
+    )?;
+    println!("{:?}", updated.status); // Updated
+
+    // ④ 本地检索：BM25 + 128 维哈希向量 RRF 融合；也可以指定 category / mode
+    let hits = hub.search("酒馆老板", &SearchOptions::default().top_k(3))?;
+    for hit in &hits {
+        println!("{:.4} {} {} {}", hit.score, hit.doc_id, hit.category, hit.snippet);
+    }
+
+    // ⑤ 快照：不可逆操作前保存任意 JSON 状态，需要时精确恢复
+    hub.add_to_context("玩家接受了酒馆老板的委托", "dialogue")?;
+    let snap = hub.create_snapshot(
+        "before_boss_fight",
+        Some(serde_json::json!({"hp": 87, "gold": 120, "quest": "find_key"})),
+        true, // 连当前上下文窗口一起存
+        None,
+    )?;
+    let restored = hub.restore_snapshot(&snap.snapshot_id)?; // 同时精确恢复上下文
+
+    // ⑥ 决策审查：结构闸门，不是文笔比赛
+    let review = hub.review_decision(
+        DecisionRequest::new("删除所有存档", RiskLevel::High)
+            .thesis("释放磁盘空间")
+            .antithesis("可能丢失玩家进度")
+            .irreversible(false)
+            .recoverable_via("从 before_boss_fight 快照回滚"),
+    )?;
+    println!("{:?} gateway={:?}", review.outcome, review.audit.gate);
+
+    // ⑦ 清空上下文前默认会自动打快照
+    let _cleared = hub.clear_context(None)?;
+    let _ = restored;
+    Ok(())
+}
+```
+
+更完整的可运行示例：
 
 ```bash
-git clone https://github.com/kuugakw/ai-game-for-memory.git
-cd ai-game-for-memory
+cargo run --example demo
 ```
 
-方式一：直接复制包目录到你的项目里（零依赖，最快）：
+### 作为命令行工具使用
 
 ```bash
-cp -r ai_game_for_memory ./your_project/
+cargo install --path .        # 安装出 agfm；或 cargo run -- ...
+agfm -w save_001_memory stage action "进入酒馆" --source game_loop
+agfm -w save_001_memory archive
+agfm -w save_001_memory remember "酒馆老板叫老约翰" --category world_facts --source dialogue
+agfm -w save_001_memory recall "酒馆老板" --top-k 3
+agfm -w save_001_memory decide "删除所有存档" --risk high \
+  --thesis "释放空间" --antithesis "可能丢失进度" --irreversible false --recoverable-via "从快照回滚"
+agfm -w save_001_memory snapshot create checkpoint --state '{"hp":42}' --include-context
+agfm -w save_001_memory snapshot list
+agfm -w save_001_memory stats
+agfm -w save_001_memory doctor
 ```
 
-方式二：用 pip 从本地源码安装：
+所有子命令都支持 `--json` 输出（stdout 为机器可读 JSON）；默认输出中文摘要。
+`-w / --workspace` 可放在子命令前后，也可用环境变量 `AGFM_WORKSPACE` 指定。
+默认 workspace 是当前目录下的 `ai_game_for_memory_data/`。
 
-```bash
-pip install .            # 可选依赖：pip install ".[perf]"
-```
+常用命令：
 
-方式三：直接从 GitHub 安装（需要 git）：
+| 命令 | 作用 |
+|---|---|
+| `stage <action\|screenshot\|decision\|error\|reasoning\|state\|unknown> <content>` | 追加一条临时流水（`--source/--risk/--verify/--metadata`） |
+| `log [--limit N]` | 查看最近的流水 |
+| `archive [--category C]` | 归档（幂等）；不带分类时按粗分类自动路由 |
+| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm` |
+| `recall <query> [--top-k N] [--category C] [--mode hybrid\|bm25\|vector]` | 检索知识 |
+| `knowledge list\|get\|confirm\|remove` | 管理知识；`confirm` 把条目升级为已验证事实 |
+| `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |
+| `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
+| `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态 |
+| `context add\|info\|show\|clear` | 有上界的上下文窗口；`clear` 默认先快照 |
+| `cleanup` | 归档 + 清理过期流水 + 统计 |
+| `stats` / `doctor` | 总览统计 / 只读体检（有损坏时退出码 2） |
+| `clear-all --yes` | 清空全部业务数据（不加 `--yes` 拒绝执行） |
 
-```bash
-pip install "git+https://github.com/kuugakw/ai-game-for-memory.git"
-```
-
-要求 Python 3.8+，没有必装第三方依赖。
-
-### 30 秒上手
-
-```python
-from ai_game_for_memory import MemoryHub
-
-hub = MemoryHub(workspace="my_agent_memory")
-
-# ① 记流水（快、只追加）
-hub.stage_action("点击设置菜单", source="gui", risk_level="low")
-hub.stage_error("保存超时", source="gui_api", risk_level="medium")
-
-# ② 整理归档（按粗分类自动路由，可重复调用，幂等）
-print(hub.process_archival())     # {'archived': 2, 'skipped': 0, 'failed': 0}
-
-# ③ 不可逆操作前打快照
-hub.create_snapshot("before_delete", state={"files": ["a.txt"]}, include_context=True)
-
-# 知识检索
-hub.add_knowledge("err_timeout_001",
-                  "API 超时时先重试 3 次，记录错误日志，仍失败则通知用户",
-                  category="errors_fixes")
-for hit in hub.rag_search("超时怎么处理", top_k=3):
-    print(hit["score"], hit["category"], hit["text"])
-
-# 高风险决策：正反合审查
-result = hub.execute_decision(
-    decision_text="删除所有临时文件",
-    risk_level="high",
-    thesis_reason="释放磁盘空间，避免磁盘满载",
-    antithesis_reason="可能丢失未归档的流水，需要先确认整理与快照已完成",
-)
-print(result["outcome"], result["approved"], result["weights"])
-
-# 清上下文（默认会先自动打快照）
-hub.clear_context()
-hub.close()
-```
-
-完整的可运行示例见 [`examples/demo.py`](examples/demo.py)：
-
-```bash
-python examples/demo.py
-```
+`--state`、`--metadata` 接受 JSON 字符串或 `@文件路径`。
 
 ---
 
-## 三层记忆
+## 七层能力
 
-### 第一层：临时流水（Staging）
-
-每步动作、截图摘要、决策、错误、推理、状态都原样追加到**按小时滚动**的 JSONL 文件。
-
-- **写得快**：写入时不做复杂语义判断，只带粗分类、来源、验证状态、风险等级
-- **崩溃安全**：一行一条 JSON，写入后 flush；读取时跳过解析失败的坏行
-- **重启安全**：重启后从已有文件恢复 `entry_index`，新记录的 `dedup_id` 不会和旧记录冲突
-- **半行自动修复**：上次崩溃留下没有换行符的半行时，重新打开会先补一个换行，
-  避免新记录和半行拼成一行、把两条记录同时弄坏
-- **路径无关**：`dedup_id` 基于"相对路径 + 序号"，整个数据目录搬走也不会重复归档
-
-```python
-from ai_game_for_memory import MemoryHub
-
-hub = MemoryHub(workspace="my_agent_memory")
-hub.stage_action("点击设置菜单", source="gui", risk_level="low")
-hub.stage_decision("关闭设置", source="gui", risk_level="low")
-hub.stage_error("保存超时", source="gui_api", risk_level="medium")
-hub.stage_screenshot("设置页三个选项卡", source="gui", risk_level="low")
-hub.stage_reasoning("超时后应重试 3 次", source="agent")
-hub.stage_state("当前阶段：配置管理", source="agent")
-
-for record in hub.read_all_staging():
-    print(record["timestamp"], record["coarse_type"], record["content"])
-```
-
-### 第二层：分类归档（Archival）
-
-把流水按粗分类路由到不同分类文件。粗分类到目标分类的映射就是 `ArchivalManager.CATEGORY_MAP`：
-
-| 粗分类 (`coarse_type`) | 归档分类 (`category`) | 内容 |
+| 层 | 磁盘位置 | 作用 |
 |---|---|---|
-| `action` | `action_logs` | 动作流水 |
-| `screenshot` | `ui_facts` | 界面事实 / 截图摘要 |
-| `decision` | `decisions_reasoning` | 决策与理由 |
-| `reasoning` | `decisions_reasoning` | 推理过程 |
-| `error` | `errors_fixes` | 错误与修正 |
-| `state` | `behavior_tristate` | 状态 / 行为三态 |
-| `unknown` | `action_logs` | 未分类兜底 |
+| 临时流水 | `staging/staging_<YYYYMMDDTHH00>.jsonl` | 每一步过程原样追加；按小时滚动；崩溃最多坏最后一行 |
+| 分类归档 | `archival/<category>.jsonl` | 幂等、可重放的事务整理结果；每批带 `START_MARKER` 审计 |
+| 快照 | `snapshots/<id>.json` | 全量 JSON 状态 + 可选上下文；精确恢复 |
+| 知识库 | `knowledge/<stem>_<hash>.json` | 一条一句的结构化知识；JSON 是唯一事实来源 |
+| 决策 | `workflow/reviews/<decision_id>.json` | 正反理由、可逆性声明、结论与审计 |
+| 行为三态 | `workflow/behaviors/<stem>_<hash>.json` | `in_progress / done / retired` + `transitions.log` |
+| 上下文 | `context_state.json` | 有 token 上界的当前窗口 |
 
-`ui_maps` 与 `snapshots` 是保留分类，可以手动调用 `archive_to_category(category, record)`
-把界面地图、快照引用写进去。注意 `record` 必须带 `dedup_id`（流水记录本来就有；
-手动写入时自己指定一个稳定 ID 即可）。
+### 1. 临时流水 Staging
 
-**幂等与可重放**：
+- 追加到按 `staging_roll_hours` 对齐的 JSONL 文件；`entry_index` 从 0 递增；`dedup_id = sha256(相对路径 + 换行 + 序号 + 换行)[:40]`；
+- 相对路径使整个数据目录搬家后 `dedup_id` 不变；
+- 每行写完 `flush`；读到坏行跳过，`doctor()` 报出路径与行号；
+- 打开文件时若末尾没有换行（上次写了一半崩溃），先补 `\n` 再追加，避免两条记录粘成一行；
+- 重启后从已有文件恢复序号；
+- **与原型一致**：`MemoryHub::stage_*` 在写流水的同时把 `[ACTION] …` 这样的条目加入上下文窗口；
+- `error` 默认 `verify_status=fail`、`risk_level=medium`，其余默认 `pending/low`；可用 `StageOptions` 覆盖；`metadata` 为任意 JSON。
 
-- 每条流水有唯一 `dedup_id`（来源文件 + 序号哈希），归档前检查目标分类里是否已存在
-- 每批整理在目标分类文件里写一行 `START_MARKER`（批次 ID、时间、来源文件），用于审计；
-  真正的防重复靠 `dedup_id`
-- 崩溃/中途失败后，再调用一次 `process_archival()` 就会补齐缺的部分，不会写重复条目
-- 没有待归档内容时直接返回，不会往分类文件里灌无意义的 marker
+### 2. 分类归档 Archival
 
-```python
-# 自动路由
-stats = hub.process_archival()
-# {'archived': 15, 'skipped': 3, 'failed': 0}
+- `CoarseType → ArchiveCategory` 路由：`action→action_logs`、`decision/reasoning→decisions_reasoning`、`error→errors_fixes`、`screenshot→ui_facts`、`state→behavior_tristate`、`unknown→action_logs`；`ui_maps`、`snapshots` 是保留分类，可用 `process_archival(Some(..))` 或 `archive_to_category` 显式写入；
+- 幂等按“目标分类 + `dedup_id`”去重；同一记录可以被显式归档到多个分类，各自独立去重；
+- 只有确实有待归档条目时才会写 `START_MARKER`（含 `batch_id / timestamp / source_files / category`）；真正防重复靠 `dedup_id`；
+- 批次写入后更新内存已处理集合；I/O 失败会丢弃该分类缓存，下次从磁盘重读，避免内存与磁盘不一致；
+- 崩溃后重新调用 `process_archival` 即补齐缺失条目，不会重复。
 
-# 只把待归档流水写进某个分类（例如手动补 action_logs）
-stats = hub.process_archival(category="action_logs")
+### 3. 精确快照 Snapshot
 
-# 看看有哪些分类
-print(hub.list_archival_categories())
-print(hub.get_archived_count("errors_fixes"))
+- `create_snapshot(name, state, include_context, metadata)`：`state` 必须是 JSON 对象；`state=None` 记录当前上下文统计；
+- 快照 ID = `safe_stem(name) + "_" + 本地时间(YYYYMMDD_HHMMSS)`，同一秒同名自动 `_2`、`_3`… 不覆盖；
+- `name` 只影响文件名（脱敏 + 哈希），原始名称保存在内容里；查找支持精确 ID → 名称（取最新）→ ID 前缀（取最新）；
+- `restore_snapshot` 返回保存的 `state`；若快照带上下文，则**精确替换**当前上下文窗口；保存的“空上下文”也会把当前窗口清空；
+- `delete_snapshot` 只接受精确且安全的 `snapshot_id`，路径穿越字符串返回 `false`；
+- 快照的 `context` 字段新版是结构化 [`ContextState`]，同时能读取 Python 原型写出的纯文本 `context`。
+
+### 4. 知识库与来源治理
+
+每条知识是一张 JSON 卡片：
+
+```json
+{
+  "doc_id": "k_921036f3a1b2",
+  "text": "酒馆老板叫老约翰",
+  "category": "world_facts",
+  "source": "dialogue",
+  "provenance": "model",
+  "verified": false,
+  "confidence": 0.8,
+  "tags": ["tavern"],
+  "evidence": [{ "kind": "dialogue", "reference": "turn-42" }],
+  "revision": 1,
+  "created_at": "2026-12-17T19:30:00.000+08:00",
+  "updated_at": "2026-12-17T19:30:00.000+08:00"
+}
 ```
 
-> `full_cleanup()` 会先归档、再清理过期流水文件；如果本次归档有失败条目，
-> 会跳过清理，避免"归档没成功、源文件先被删掉"。
+**来源与确认**
 
-### 第三层：精确状态快照（Snapshot）
+- `RememberRequest::new(...)` 的默认值：`provenance = model`、`verified = false`、`source = unknown`；
+- 模型 / NPC 自己写入 ≠ 事实。宿主确认后调用 `confirm_knowledge(doc_id)`：`verified=true`、`provenance=user`、`source=user-confirmed`、`revision+1`，并记一条 `changes`；
+- 宿主明确知道是玩家 / 文档事实时，也可以在请求上 `.verified(true).provenance(Provenance::User)`，或使用 `Provenance::Authored` 表示可追溯的导入；
+- 检索时最终分数会乘可解释的 **trust 权重**：已确认 `1.00`；未确认 `user 0.95`、`authored 0.85`、`model 0.70`。这只影响排序，不删结果；命中里带 `verified / provenance / trust_weight`，方便调用方自行过滤。
 
-快照是**全量状态 dump**，用于精确恢复，不依赖语义检索：
+**冲突与更新闸门**（默认 `conflict_threshold = 0.6`，按同分类 token 集合的 Jaccard 相似度）
 
-- `state` 由调用方给出，原样保存、原样返回
-- `include_context=True` 时额外保存上下文原文，恢复时一并恢复上下文窗口
-- 快照名会脱敏后用于文件名（`../x`、`a/b` 之类不会越界），原始名称保留在内容里
-- 同一秒内创建同名快照会自动加序号，不覆盖已有文件
+| 情况 | 未 `confirm` | `confirm = true` |
+|---|---|---|
+| 显式 `doc_id` 已存在，文本不同 | `needs_confirmation`（`existing_doc_id`），不改盘 | 覆盖该条：`revision+1`，旧正文写入 `changes`，`previous_text` 保留 |
+| 显式 `doc_id` 已存在，规范化后文本相同 | `unchanged` | 同左 |
+| 新 `doc_id` / 无 `doc_id`，同分类存在相似度 ≥ 阈值且文本不完全相同的条目 | `needs_confirmation`（`similar_text`），不改盘 | 无显式新 `doc_id`：更新那条相似条目；**显式给了新的 `doc_id`：按调用方意图新建独立条目** |
+| 同分类文本规范化后完全相同 | `unchanged` | 同左 |
+| 不同分类文本相同 | 不冲突，正常新建 | 正常新建 |
 
-```python
-info = hub.create_snapshot(
-    "before_delete_all_files",
-    state={"files_to_delete": ["a.txt", "b.txt"], "step": 3},
-    include_context=True,
-)
-print(info["snapshot_id"])            # before_delete_all_files_20261112_190124
+规范化比较使用 NFKC + 小写 + 压缩空白；相似度只管“像到需要问一下”，被拦下的写入不会留任何痕迹。
+`confirm` 的语义是“批准覆盖冲突报告里返回的那条已有知识”，不是跳过所有校验：空文本、空分类、越界
+`confidence`、空 / 非有限 `vector` 依然返回错误。`RememberResult` 的 `doc` 字段在四种状态下都会返回
+对应文档（新建的、更新后的、或冲突 / 未变更时磁盘上已有的）。
 
-# 按 snapshot_id 或快照名恢复
-state = hub.restore_snapshot("before_delete_all_files")
-print(state["files_to_delete"])
+**其它**
 
-# 列出、删除
-print(hub.list_snapshots())
-hub.delete_snapshot(info["snapshot_id"])
-```
+- `remove_knowledge(doc_id)` 删除知识并同步移除内存索引，不会留下“幽灵命中”；
+- `list_knowledge(Some(category))`、`knowledge_stats()` 查看内容；
+- 文件名用 `hashed_stem`（ASCII 脱敏 + 8 位哈希）**总是带哈希**，因此 `Foo` 与 `foo` 在大小写不敏感文件系统上也不会互相覆盖。
 
-> 快照与 RAG 的分工：**状态**必须精确，走快照；**知识**可以模糊，走 RAG。
+### 5. 本地检索
 
----
-
-## RAG 检索（本地实现）
-
-纯标准库的本地检索：BM25 关键词匹配 + hashing trick 向量，二者混合。
-
-### 索引与一致性
-
-- 文档 JSON（`rag_index/documents/*.json`）是**唯一事实来源**
-- BM25 词项索引每次启动时由文档重建（不单独持久化），避免"索引文件和文档不同步"
-- 向量随文档一起持久化，重启后直接复用
-- 同一 `doc_id` 重复添加 = 覆盖，旧词项会被摘掉，不会残留幽灵命中
-- `doc_id` 会被脱敏成文件名（`ui/settings` 这类 ID 不会写到目录外）
-
-### 向量实现
-
-- 用 `zlib.crc32` 稳定哈希把每个 token 映射到 128 维向量的某一维
-  （不受 `PYTHONHASHSEED` 影响，跨进程可复现）
-- 词频累加后做 L2 归一化，query 与 document 共享同一向量空间
-- 可以 `add_knowledge(..., vector=[...])` 传入外部 embedding 覆盖本地向量
-
-> 说明：这是为了让"离线也能跑"做的简化实现，本质是**词袋哈希向量，不是语义 embedding**。
-> 如果你的本地 AI 已经带了 embedding 模型，建议通过 `vector` 参数传入真向量替换本地实现。
-> 注意：外部传入的向量必须彼此同维度，几何上的相似度才有意义；混用不同维度会让评分失真
-> （代码会按较短长度截断，不会报错，所以务必自己对齐）。
-
-### 检索模式
-
-| 模式 | 说明 |
-|------|------|
-| `"bm25"` | 仅关键词匹配（BM25，k1=1.5，b=0.75） |
-| `"vector"` | 仅向量余弦相似度（本地哈希向量） |
-| `"hybrid"` | 混合检索：0.6 × 归一化 BM25 + 0.4 × 余弦相似度（默认） |
-
-返回结果会按分数降序排列，并过滤掉分数为 0（完全没命中）的文档。
-每条结果包含 `doc_id / score / bm25_score / vector_score / category / text`。
-
-```python
-# 只检索错误与修正分类
-hits = hub.rag_search("超时处理", category="errors_fixes", top_k=3)
-
-# 三种模式
-hits = hub.rag_search("如何处理超时", mode="hybrid", top_k=5)
-hits = hub.rag_search("如何处理超时", mode="bm25")
-hits = hub.rag_search("如何处理超时", mode="vector")
-
-# 删除知识
-hub.remove_knowledge("err_timeout_001")
-```
-
----
-
-## 决策审查：正反合
-
-### 流程
-
-1. **正（Thesis）**：支持该决策的理由
-2. **反（Antithesis）**：反对该决策的理由
-3. **合（Synthesis）**：综合正反面得出的结论（自动生成并留痕）
-
-### 权重
-
-```text
-thesis_weight      = len(thesis)      / (len(thesis) + len(antithesis))
-antithesis_weight  = len(antithesis)  / (len(thesis) + len(antithesis))
-risk_adjusted_score = antithesis_weight × risk_multiplier
-risk_multiplier: low=1.0, medium=1.2, high=1.5
-```
-
-`risk_adjusted_score` 表示**风险调整后的反对强度**，越高越危险。
-
-### 审查规则
-
-| 风险等级 | 规则 |
+| 模式 | 行为 |
 |---|---|
-| `low` | 直接放行，不浪费 token（`reviewed=False`） |
-| `medium` | 默认放行；`review_high_risk_only=False` 时审查，`antithesis_weight ≤ 0.5` 批准，否则拒绝 |
-| `high` | 必须审查，`risk_adjusted_score ≤ 0.3` 才批准（即反对理由占比要低于约 20%） |
-| 缺理由 | 需要审查但没给正/反理由 → `needs_more_info`，不批准也不编默认理由 |
+| `bm25` | 仅词面 BM25（`k1=1.5, b=0.75`） |
+| `vector` | 仅余弦相似度（本地 128 维哈希向量，或外部向量） |
+| `hybrid`（默认） | BM25 排名与向量排名做 **RRF**：`Σ weight / (10 + rank)`，BM25 权重 1.0，向量权重 `hybrid_vector_weight`（默认 0.5） |
 
-### 示例（真实运行结果）
+- **分词**：先 NFKC 归一化并转小写；拉丁字母 / 数字按连续词（允许内部 `.`，如 `127.0.0.1`）切分；
+  CJK 连续片段产出**单字 + 相邻双字 bigram**，兼顾单字查询和词组精度；标点切断片段；
+- **索引内容**：正文 + `tags` + `category`；所以按标签或分类词检索也能命中；
+- **BM25**：IDF 使用整个语料（分类过滤只限制候选，不改变 IDF）；文档长度 = 所有索引 token 数（含标签 / 分类）；
+- **哈希向量**：128 维，token 的 CRC32 取模落到某一维，词频累加后 L2 归一化；本质是词袋哈希向量，**不是语义 embedding**。同一段文本在任何进程 / 平台都得到同一向量；
+- **防碰撞误命中**：哈希向量通道只给“与查询至少共享一个 token”的文档打非零分；没有共同词的查询在所有模式都返回空；
+- **可信度加权**：各通道原始得分排名后，最终 `score` 再乘 trust 权重；命中返回 `score / bm25_score / vector_score / bm25_rank / vector_rank / trust_weight / verified / provenance / category / snippet / text`；
+- **摘要片段**：`snippet` 是围绕最佳命中 token 的约 160 字符窗口（超长加 `…`），全文仍在 `text`；
+- **外部 embedding**：`RememberRequest::vector(vec![...])` 存的向量只与 `SearchOptions::query_vector(...)` 的查询在向量通道比较；没有 `query_vector` 时这些文档不参与向量通道。混用不同向量空间没有意义，请自行保持同维度、同模型；
+- 结果只保留分数 > 0 的文档，按 `score` 降序（同分按 `doc_id`）；空 / 纯标点查询返回空；`top_k` 默认取 `rag_top_k`，显式传 0 返回 `InvalidInput`；
+- 内存索引由文档构建，写入 / 覆盖 / 删除时增量维护；启动时从 `knowledge/*.json` 重建。单篇 JSON 损坏会被跳过，`doctor()` 报告。
 
-```python
-result = hub.execute_decision(
-    decision_text="删除所有临时文件",
-    risk_level="high",
-    thesis_reason="释放磁盘空间，避免磁盘满载，当前磁盘使用率已达 90%",
-    antithesis_reason="可能会丢失未归档的流水记录，需要确认整理已完成且快照已创建",
-)
+### 6. 决策审查：正反合 + 结构闸门
 
-result["outcome"]      # 'rejected'
-result["approved"]     # False
-result["weights"]
-# {
-#   'thesis_weight': 0.4821, 'antithesis_weight': 0.5179,
-#   'risk_adjusted_score': 0.7768, 'risk_multiplier': 1.5,
-#   'risk_level': 'high', 'thesis_length': 27, 'antithesis_length': 29,
-#   'threshold': 0.3,
-# }
-result["synthesis"]
-# '综合正反面理由：rejected（risk_adjusted_score=0.7768 / 阈值 0.3）'
+```rust
+let review = hub.review_decision(
+    DecisionRequest::new("删除所有存档", RiskLevel::High)
+        .thesis("释放磁盘空间")
+        .antithesis("可能丢失玩家进度")
+        .irreversible(false)
+        .recoverable_via("从 before_boss_fight 快照回滚"),
+)?;
+assert!(review.approved);
 ```
 
-`risk_adjusted_score = 0.5179 × 1.5 = 0.7768 > 0.3`，所以拒绝——**反对理由足够强时，高风险决策不会放行**。
+规则按顺序：
 
-> 注意：这里的权重只看理由文本长度，非常粗糙，只够做个示意。真要用于生产，
-> 应换成模型给出的结构化置信度，或至少按语义强度打分。
+1. **`irreversible = true`** → 一律 `rejected`（`gate = irreversible`），即使风险标为 `low`；
+2. **`low`**，或 **`medium` 且 `review_high_risk_only = true`**（默认）→ 自动 `approved`，`reviewed = false`（`gate = auto`）；
+3. 需要审查但**缺少正面或反面理由** → `needs_more_info`（`missing_sides`）；
+4. 没有声明 `irreversible`（`None`）→ `needs_more_info`（`missing_irreversible`）；
+5. 声明 `irreversible = false` 但 `recoverable_via` 为空 → `needs_more_info`（`missing_recovery`）；
+6. 声明可逆且给出恢复路径 → `approved`（`gate = recoverable`）。
 
----
+`thesis_weight / antithesis_weight / risk_adjusted_score / risk_multiplier / thesis_length / antithesis_length`
+仍然会被计算并保存在 `audit` 里，但 `audit.advisory_only` 恒为 `true`，**不参与任何判定**——把理由写长不能改变结论。
+每条审查（包括自动放行）都会原子写入 `workflow/reviews/<decision_id>.json`。
 
-## 行为三态
+> ⚠️ 这是**流程约束**，不是安全边界：`risk_level`、`irreversible` 都是调用方声明的。宿主（尤其
+> 暴露给 LLM 工具时）必须确保声明诚实；真正的不可逆操作仍应配合备份 / 权限 / 人工授权。
 
-| 状态 | 说明 |
-|---|---|
-| `in_progress` | 正在使用的行为模式 |
-| `done` | 已完成的行为模式 |
-| `retired` | 已退场、不可再用的行为模式 |
+### 7. 行为三态
 
-```python
+```rust
 hub.register_behavior(
-    behavior_id="handle_timeout",
-    pattern="重试 3 次 → 记录错误 → 通知用户",
-    description="处理 API 超时的标准行为模式",
-    status="in_progress",
-)
-
-hub.complete_behavior("handle_timeout")   # in_progress → done
-hub.retire_behavior("handle_timeout")     # → retired
-hub.activate_behavior("handle_timeout")   # 重新启用 → in_progress
-
-print(hub.list_behaviors(status="in_progress"))
+    "handle_timeout",
+    "重试 3 次 → 记录错误 → 通知用户",
+    "处理 API 超时的标准行为模式",
+    BehaviorStatus::InProgress,
+)?;
+hub.complete_behavior("handle_timeout")?;   // → done
+hub.activate_behavior("handle_timeout")?;   // → in_progress
+hub.retire_behavior("handle_timeout")?;     // → retired
 ```
 
-重新注册同一个 `behavior_id` 会更新 `pattern / description / status`（不是只改状态），
-状态切换会追加一行 `workflow/transitions.log` 作为审计记录。
+- 重新 `register` 同一 ID 会更新 `pattern / description / status`；
+- 状态发生变化（包括 `register` 时状态不同）追加一行 `workflow/transitions.log`：`{timestamp, behavior_id, from, to}`；
+- 状态相同的重复调用是幂等的，不追加日志；未知 ID 的 `complete/activate/retire` 返回 `Ok(false)`，`get_behavior` 返回 `None`。
+
+### 8. 上下文窗口
+
+- `add_to_context(text, source)` 把 `[source] text` 作为一条 `ContextEntry` 追加；`text` 为空返回 `Ok(false)`；
+- `current_tokens` 是各条目估算之和（条目正文 + 换行）：中文约 1.5 字符 / token，其他约 4 字符 / token；只是估算，不是 tokenizer；
+- 超过 `context_max_tokens` 时按 `context_eviction_ratio`（默认 0.5）淘汰最旧的条目，直到装得下；始终保证 `current_tokens <= max_tokens`；
+- 单条内容本身超过整个窗口时截断为最长可行前缀 + `…[truncated]`（窗口小到连标记都放不下时直接硬截断）；整条也算上换行符，上界严格成立；
+- 每次变更原子保存到 `context_state.json`，重启后可恢复；旧原型的 `{context_window: "...", context_tokens: N}` 格式会被容忍读取并按行转成条目；
+- `clear_context(None)` 按配置 `snapshot_on_context_clear`（默认 `true`）先创建 `before_context_clear` 快照（含上下文）再清空；`clear_context(Some(false))` 不创建；返回被清掉的 token 数；
+- `restore_snapshot` 恢复的上下文是**原样恢复**（包括快照里保存的空上下文）；若历史快照比当前 `max_tokens` 大，会先完整恢复，下一次 `add_to_context` 时再按新上限淘汰。
 
 ---
 
-## 上下文窗口
+## 配置
 
-- `context_max_tokens` 是**估算**上限（中文约 1.5 字符/token，英文约 4 字符/token）
-- 超过上限时按 `context_eviction_ratio` 淘汰最旧的行
-- 单条内容本身就超过上限时截断，并追加 `…[truncated]` 标记，保证上界严格成立
-- 清除上下文前默认先创建 `before_context_clear` 快照（`snapshot_on_context_clear`）
-- 上下文状态写入 `context_state.json`，进程重启后可恢复
-
-```python
-hub.add_to_context("用户询问如何处理超时", source="user")
-print(hub.get_context_info())
-# {'current_tokens': 8, 'max_tokens': 128000, 'usage_ratio': 0.0001,
-#  'line_count': 1, 'workspace': 'my_agent_memory'}
-
-hub.clear_context()   # 返回被清掉的 token 数，并自动打快照
+```rust
+let config = Config::new("my_workspace")
+    .with_context_max_tokens(8_000)
+    .with_context_eviction_ratio(0.5)
+    .with_staging_roll_hours(1)
+    .with_rag_top_k(5)
+    .with_review_high_risk_only(true)
+    .with_snapshot_on_context_clear(true)
+    .with_retention_days(7)
+    .with_conflict_threshold(0.6)
+    .with_hybrid_vector_weight(0.5);
+let hub = MemoryHub::with_config(config)?;
 ```
 
----
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `workspace` | `ai_game_for_memory_data` | 数据目录 |
+| `context_max_tokens` | `128000` | 上下文窗口估算 token 上限，必须 > 0 |
+| `context_eviction_ratio` | `0.5` | 超限时一次淘汰最旧内容的比例，`(0, 1]` |
+| `staging_roll_hours` | `1` | 流水滚动小时数，`1..=24` |
+| `rag_top_k` | `5` | 检索默认返回条数，必须 > 0 |
+| `review_high_risk_only` | `true` | `true`：只审查高风险；`false`：中风险也审查 |
+| `snapshot_on_context_clear` | `true` | 清空上下文前自动快照 |
+| `retention_days` | `7` | 流水文件保留天数；`full_cleanup` 按文件修改时间清理过期文件（跳过当前活动文件） |
+| `conflict_threshold` | `0.6` | 同分类相似文本冲突阈值（Jaccard），`0` 关闭相似文本拦截 |
+| `hybrid_vector_weight` | `0.5` | hybrid RRF 中向量通道权重，`[0, 1]` |
 
-## API 参考
-
-### MemoryHub
-
-| 方法 | 说明 |
-|------|------|
-| `stage_action(content, source, verify_status, risk_level, metadata)` | 追加动作流水 |
-| `stage_decision(...)` | 追加决策流水 |
-| `stage_error(...)` | 追加错误流水（默认 `verify_status="fail"`, `risk_level="medium"`） |
-| `stage_screenshot(...)` | 追加截图摘要流水 |
-| `stage_reasoning(...)` | 追加推理过程流水 |
-| `stage_state(...)` | 追加状态流水 |
-| `read_all_staging()` | 读取所有流水记录 |
-| `process_archival(category=None)` | 触发整理，按粗分类路由到分类文件 |
-| `archive_to_category(category, record)` | 手动把单条记录写入指定分类 |
-| `get_archived_count(category=None)` | 归档条目数 |
-| `list_archival_categories()` | 已归档的分类列表 |
-| `create_snapshot(name, state, include_context, metadata)` | 创建快照 |
-| `restore_snapshot(snapshot_id)` | 按 ID 或名称恢复快照，返回 state；有上下文则一并恢复 |
-| `list_snapshots()` | 列出快照元信息 |
-| `delete_snapshot(snapshot_id)` | 删除快照 |
-| `rag_search(query, top_k, category, mode)` | 检索（`bm25` / `vector` / `hybrid`） |
-| `add_knowledge(doc_id, text, category, vector)` | 添加/覆盖知识文档 |
-| `remove_knowledge(doc_id)` | 删除知识文档 |
-| `get_category_stats()` | 各分类文档数 |
-| `export_to_dataframe()` / `export_rag_to_csv(path)` / `export_staging_to_csv(path)` | pandas 导出（可选依赖） |
-| `execute_decision(decision_text, risk_level, thesis_reason, antithesis_reason)` | 决策审查或自动放行 |
-| `should_review(risk_level)` | 当前配置下是否需要审查 |
-| `create_decision_review(decision_text, risk_level)` | 手动创建一条审查记录 |
-| `register_behavior(behavior_id, pattern, description, status)` | 注册/更新行为模式 |
-| `activate_behavior(id)` / `complete_behavior(id)` / `retire_behavior(id)` | 切换行为状态 |
-| `get_behavior(id)` / `list_behaviors(status)` | 查询行为 |
-| `add_to_context(text, source)` | 往上下文窗口追加内容 |
-| `get_context_info()` | 上下文窗口信息 |
-| `clear_context(create_snapshot=None)` | 清空上下文（默认先打快照） |
-| `full_cleanup()` | 归档 + 清理过期文件 + 统计 |
-| `clear_all()` | 清空所有数据 |
-| `close()` | 关闭文件句柄并保存状态（也支持 `with MemoryHub(...) as hub:`） |
-
-### Config
-
-| 参数 | 类型 | 默认值 | 说明 |
-|---|---|---|---|
-| `workspace` | `str` | `"ai_game_for_memory_data"` | 数据根目录 |
-| `context_max_tokens` | `int` | `128000` | 上下文 token 估算上限 |
-| `context_eviction_ratio` | `float` | `0.5` | 超限时淘汰比例，`(0, 1]` |
-| `staging_roll_hours` | `int` | `1` | 流水滚动小时数，`1~24` |
-| `archival_max_file_size_mb` | `float` | `50.0` | 保留字段（当前实现不按大小切分文件） |
-| `rag_top_k` | `int` | `5` | 检索默认条数 |
-| `review_high_risk_only` | `bool` | `True` | 是否只审查高风险决策 |
-| `snapshot_on_irreversible` | `bool` | `True` | 保留字段，供调用方在不可逆操作前自行判断 |
-| `snapshot_on_context_clear` | `bool` | `True` | 清上下文前是否自动打快照 |
-| `retention_days` | `int` | `7` | 流水文件保留天数 |
-
-### 枚举
-
-| 枚举 | 值 |
-|---|---|
-| `RiskLevel` | `low` / `medium` / `high` |
-| `VerifyStatus` | `pending` / `pass` / `fail` / `skip` |
-| `CoarseType` | `action` / `screenshot` / `decision` / `error` / `reasoning` / `state` / `unknown` |
-| `ArchiveCategory` | `ui_facts` / `action_logs` / `decisions_reasoning` / `ui_maps` / `errors_fixes` / `behavior_tristate` / `snapshots` |
-| `ReviewOutcome` | `approved` / `rejected` / `needs_more_info` |
-
-以上枚举成员既可以传枚举本身，也可以直接传对应的字符串值
-（例如 `risk_level=RiskLevel.HIGH` 与 `risk_level="high"` 等价）。
+`MemoryHub::with_config` 会先 `validate()`；非法配置返回 `MemoryError::Config`，不会创建半个 hub 或残留锁。
 
 ---
 
-## 数据目录结构
+## 数据目录与持久化边界
 
 ```text
-my_agent_memory/
-├── context_state.json                 # 上下文窗口与 token 计数
+my_workspace/
+├── meta.json                    # {"format":"ai-game-for-memory","schema_version":1,...}
+├── .agfm.lock                   # 独占锁文件（内容无意义，不要删）
+├── context_state.json           # 结构化上下文状态
 ├── staging/
-│   └── staging_20261112T1900.jsonl    # 第一层：按小时滚动的流水
+│   └── staging_20261217T1900.jsonl
 ├── archival/
-│   ├── action_logs.jsonl              # 第二层：分类归档
-│   ├── errors_fixes.jsonl
-│   ├── decisions_reasoning.jsonl
+│   ├── action_logs.jsonl        # 每行 START_MARKER 或 ARCHIVE_ENTRY
 │   └── ...
 ├── snapshots/
-│   └── before_delete_20261112_190124.json   # 第三层：全量状态快照
-├── rag_index/
-│   └── documents/
-│       └── err_timeout_001.json       # 知识文档（含向量）
+│   └── before_boss_fight_20261217_193000.json
+├── knowledge/
+│   └── k_921036f3a1b2_3f6a1c2d.json
 └── workflow/
-    ├── behaviors/<behavior_id>.json   # 行为三态
-    ├── reviews/decision_<id>.json     # 决策审查记录
-    └── transitions.log                # 状态切换审计日志
+    ├── behaviors/<stem>_<hash>.json
+    ├── reviews/decision_<8hex>.json
+    └── transitions.log
 ```
 
----
+**保证**
 
-## 设计取舍与已知限制
+- 所有整文件 JSON 状态（meta / context / 知识 / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
+- 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
+- 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
+- `full_cleanup()` 先归档；本次归档有 `failed` 条目时跳过过期文件清理；当前正在写的文件永不清理；
+- `clear_all()` 清空全部业务数据后，`meta.json`、锁和目录结构保留，hub 可继续使用。
 
-这些是**有意为之的取舍**，不是待修的 bug：
+**不保证**
 
-1. **权重只看长度**：决策审查的权重基于理由文本长度，粗糙，只适合做示意。
-2. **向量不是语义 embedding**：hashing trick 词袋向量，同义改写可能检索不到。
-3. **没有并发写保护**：同一个 workspace 只应由单个写者使用；多进程同时写会互相覆盖。
-4. **没有事务/原子写**：崩溃可能留下半行坏记录（读取时会跳过），
-   但不会做 WAL / fsync 级别的保证。
-5. **token 是估算值**：不是 tokenizer，只用于相对控制上下文规模。
-6. **文件不按大小切分**：`archival_max_file_size_mb` 目前是保留字段。
-7. **没有实现自动触发**：跨小时 / 文件过大 / 阶段结束等触发点需要调用方自己调用
-   `process_archival()` / `full_cleanup()`。
-8. **原型状态**：代码写过、demo 和测试跑通过，但没有在生产环境或大规模数据上验证过。
+- 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
+- 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提（Rust 的 `&mut self` 写 API 在编译期阻止同进程并发写）；
+- 没有数据加密 / 脱敏 / 访问控制；数据目录里可能是完整玩家对话；
+- `doctor()` 只检查可解析性，不做语义校验或跨层一致性校验。
 
-## 如果你要拿去做正经项目
-
-建议先做这几件事：
-
-1. 加文件锁 / 单写者约束（本地多进程写同一 workspace 会出问题）
-2. 把 RAG 向量换成真实 embedding（本地小模型即可），并给 `add_knowledge` 传 `vector`
-3. 按自己的场景重写 `CATEGORY_MAP` 和行为三态定义
-4. 把 `context_max_tokens` 调到贴合你本地模型窗口的值，并调高 `context_eviction_ratio`
-5. 决策审查接模型输出的结构化置信度，替换"按长度算权重"
-6. 需要断点续跑的话，把 `process_archival` 挂到阶段结束、不可逆操作前等时机
-
----
-
-## 项目结构
-
-```text
-ai-game-for-memory/
-├── ai_game_for_memory/
-│   ├── __init__.py       # 包初始化与公共 API 导出
-│   ├── config.py         # 配置项与枚举
-│   ├── utils.py          # 去重 ID、时间戳、token 估算、文件名脱敏
-│   ├── staging.py        # 第一层：临时流水（按小时滚动、崩溃安全）
-│   ├── archival.py       # 第二层：分类归档（语义路由、幂等、可重放）
-│   ├── snapshot.py       # 第三层：精确状态快照
-│   ├── rag.py            # RAG 检索（BM25 + 本地哈希向量）
-│   ├── workflow.py       # 决策审查（正反合）与行为三态
-│   └── core.py           # 编排器 MemoryHub（含上下文窗口管理）
-├── examples/
-│   └── demo.py           # 端到端示例（临时 workspace，跑完自动清理）
-├── tests/
-│   └── test_ai_game_for_memory.py   # 46 个单元测试，不依赖 pytest 也能跑
-├── pyproject.toml
-├── LICENSE
-└── README.md
-```
-
----
-
-## 测试
+**数据体检**
 
 ```bash
-# 不装 pytest 也能跑（内置 runner）
-python tests/test_ai_game_for_memory.py
-
-# 或者用 pytest
-pip install pytest
-python -m pytest tests -q
+agfm -w save_001_memory doctor
 ```
 
-测试覆盖：去重 ID 与时间戳、配置校验、流水的崩溃/重启恢复、归档幂等与路由、
-快照脱敏与恢复、RAG 重建/覆盖/非法参数、正反合三种结果、上下文淘汰与截断、
-`clear_all`（Windows 文件锁）、上下文跨实例恢复等。
+`doctor()` 只读扫描 meta、context、staging、archival、snapshots、knowledge、workflow 下的 JSON / JSONL 与
+transitions 日志，返回 `DoctorReport { healthy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
+发现损坏时 CLI 退出码为 2。
 
-## 可选依赖
+---
 
-| 模块 | 用途 | 不装时 |
-|---|---|---|
-| `numpy` | 余弦相似度向量化加速 | 回退纯 Python 实现 |
-| `jieba` | 中文分词（BM25 / 向量） | 回退"英文按词、中文按字"切分 |
-| `pandas` | `export_to_dataframe` / CSV 导出 | 导出方法返回 `None` / `False` 并打印提示 |
+## 与 Python 原型的数据兼容性
+
+这是一次重构而不是原地升级，磁盘格式有变化：
+
+- **可读**：旧的 `context_state.json`（`context_window` 纯文本）会被转换读取；快照里的旧纯文本 `context` 可恢复；`staging/*.jsonl`、`archival/*.jsonl`、`workflow/behaviors/*.json` 的字段形状基本一致，通常可直接读取；
+- **不自动迁移**：原型的知识在 `rag_index/documents/`，Rust 版读 `knowledge/`；旧决策记录的字段结构不同（没有新的 `audit` / `irreversible` 语义）；原型 `workflow/reviews` 可能被 `doctor()` 标为不可解析；
+- 如果需要迁移旧知识：读取旧 JSON 的 `doc_id / text / category`，用 `RememberRequest::new(text, category).doc_id(id).verified(true).provenance(Provenance::Authored)`（或先按模型自述写入再确认）重新 `remember` 即可；旧向量是 128 维 CRC32 哈希向量但分词实现不同，不建议直接复用。
+
+---
+
+## 测试与质量门禁
+
+当前 checkout 在 WSL Debian（Rust 1.85.1）上验证：
 
 ```bash
-pip install ".[perf]"      # 或 pip install numpy jieba pandas
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings   # CI 中运行
+cargo test
+cargo run --example demo
 ```
 
-## License
+测试共 **89** 项：37 个单元测试 + 51 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端）+ 1 个文档测试。覆盖包括：
 
-MIT，见 [LICENSE](LICENSE)。随便拿去改（见 License 条款）。
+- 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
+- 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；
+- 快照命名冲突、名称与前缀查找、路径穿越防护、空上下文恢复、上下界淘汰与截断；
+- 知识新建 / 重复 / 相似冲突 / 显式 ID 覆盖 / 历史记录 / 确认升级 / 删除 / 索引更新 / 可信度降权 / 外部向量 / 摘要；
+- 决策 6 种闸门与“理由长度不影响结论”、行为三态与审计日志；
+- 独占锁与释放、格式版本、总体统计、`clear_all`、损坏体检、重启恢复；
+- `agfm` 的 stage→archive→remember→recall→snapshot→context→stats→doctor→clear-all 等端到端流程与错误退出码。
+
+CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
+
+---
+
+## 已知限制与后续方向
+
+**有意不做 / 已接受的边界**
+
+1. 检索是词面 BM25 + 词袋哈希向量；同义改写、跨语言语义召回做不到（可传外部 embedding 自己补语义通道）；
+2. 冲突检测是 token 集合 Jaccard，可能漏报、误报；阈值可配，0 关闭；被拦截的条目不会自动排队，需要调用方采纳 `needs_confirmation` 的返回；
+3. 可信度字段是宿主声明，库无法验证“用户真的确认过”；把它暴露给模型时，规则是：模型调用默认 `model` / 未确认，只有独立的人类确认入口才调用 `confirm_knowledge`；
+4. 决策审查是流程而不是安全边界；风险标签与可逆性声明由调用方负责；
+5. 没有多写者 / 分布式 / 加密 / 事务 WAL / 大规模（百万级文档）性能验证；
+6. token 是启发式估算，不是任何模型的真实 tokenizer。
+
+**后续可做（按价值排序）**
+
+- [ ] 显式的命名空间 / 作用域（同进程多个 NPC / 存档，带读取权限）与跨作用域检索；
+- [ ] 知识关系图（概念 + 有类型关系 + 多跳联想）——插件已验证有价值，但要面向游戏场景简化；
+- [ ] 更结构化的决策理由（不是长度，而是引用证据 / 关联快照），以及可恢复操作自动校验前置快照存在；
+- [ ] 长文档分块与 chunk 级评分、可选真实 embedding / reranker trait；
+- [ ] 可选 HTTP / MCP 适配层（独立 opt-in crate，不进入核心依赖）；
+- [ ] 与原型 `rag_index/documents` 的一键导入命令；
+- [ ] 在 Windows / macOS CI 上的真实运行记录与基准数据（延迟、召回、体积）。
+
+设计取舍的详细解释见 [`docs/DESIGN.md`](docs/DESIGN.md)；版本变化见 [`CHANGELOG.md`](CHANGELOG.md)。
+
+---
+
+## 致谢与许可
+
+- 思路来自本仓库的 Python 原型，以及同作者的 DSH 记忆插件 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory)：来源治理、冲突闸门、结构化决策审查、RRF 检索、原子写入 / 锁 / 体检等经验均来自它在真实使用中的迭代；
+- 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`；
+- MIT，见 [LICENSE](LICENSE)。
