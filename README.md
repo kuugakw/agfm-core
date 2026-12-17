@@ -3,7 +3,7 @@
 [![tests](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.1.0-blue.svg)](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/badge/release-0.1.1-blue.svg)](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.1)
 [![crates.io](https://img.shields.io/crates/v/ai-game-for-memory.svg)](https://crates.io/crates/ai-game-for-memory)
 
 > 给**本地 / 离线 AI 应用与游戏**用的分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
@@ -13,7 +13,7 @@
 
 **仓库**：<https://github.com/kuugakw/ai-game-for-memory> · **crate**：`ai-game-for-memory` · **库导入名**：`ai_game_for_memory` · **命令行**：`agfm`
 
-> 当前版本 **0.1.0**（[GitHub Release](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.0) · [crates.io](https://crates.io/crates/ai-game-for-memory/0.1.0)）。`main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。
+> 当前版本 **0.1.1**（[GitHub Release](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.1) · [crates.io](https://crates.io/crates/ai-game-for-memory/0.1.1)）。`main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。
 
 ---
 
@@ -82,10 +82,10 @@ NAS / Git 同步、SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH �
 ```toml
 # Cargo.toml
 [dependencies]
-ai-game-for-memory = "0.1.0"
+ai-game-for-memory = "0.1.1"
 
 # 或直接依赖 GitHub tag / 本地仓库：
-# ai-game-for-memory = { git = "https://github.com/kuugakw/ai-game-for-memory", tag = "v0.1.0" }
+# ai-game-for-memory = { git = "https://github.com/kuugakw/ai-game-for-memory", tag = "v0.1.1" }
 # ai-game-for-memory = { path = "../ai-game-for-memory" }
 ```
 
@@ -170,8 +170,8 @@ cargo run --example demo
 ### 作为命令行工具使用
 
 ```bash
-# 从 crates.io 安装 v0.1.0（仓库根目录也可用 cargo install --path .）
-cargo install ai-game-for-memory --version 0.1.0 --locked
+# 从 crates.io 安装 v0.1.1（仓库根目录也可用 cargo install --path .）
+cargo install ai-game-for-memory --version 0.1.1 --locked
 
 agfm -w save_001_memory stage action "进入酒馆" --source game_loop
 agfm -w save_001_memory archive
@@ -533,7 +533,8 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 - [ ] 与原型 `rag_index/documents` 的一键导入命令；
 - [ ] 基准数据（延迟、召回、体积）与规模压测。
 
-设计取舍的详细解释见 [`docs/DESIGN.md`](docs/DESIGN.md)；版本变化见 [`CHANGELOG.md`](CHANGELOG.md)。
+设计取舍的详细解释见 [`docs/DESIGN.md`](docs/DESIGN.md)；版本变化见 [`CHANGELOG.md`](CHANGELOG.md)；
+本版修复摘要见 [`docs/release-notes-v0.1.1.md`](docs/release-notes-v0.1.1.md)。
 
 ---
 
