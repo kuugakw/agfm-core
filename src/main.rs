@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use ai_game_for_memory::{
-    ArchiveCategory, BehaviorStatus, CoarseType, DecisionRequest, MemoryError, MemoryHub,
-    Provenance, RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions,
+    ArchiveCategory, BehaviorStatus, CoarseType, DecisionRequest, KnowledgeUpdate, MemoryError,
+    MemoryHub, Provenance, RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions,
     StageOptions, VerifyStatus,
 };
 
@@ -205,6 +205,34 @@ enum KnowledgeCommand {
     Get { doc_id: String },
     /// 确认一条知识（verified=true，provenance=user）
     Confirm { doc_id: String },
+    /// 更新已有知识的元数据（不改正文；未传字段保持原值）
+    Update {
+        doc_id: String,
+        /// 新分类
+        #[arg(long)]
+        category: Option<String>,
+        /// 新来源标识
+        #[arg(long)]
+        source: Option<String>,
+        /// 新来源可信层级
+        #[arg(long)]
+        provenance: Option<Provenance>,
+        /// 新确认状态：true / false
+        #[arg(long, value_name = "true|false")]
+        verified: Option<bool>,
+        /// 新置信度 0~1
+        #[arg(long)]
+        confidence: Option<f64>,
+        /// 清空置信度
+        #[arg(long, conflicts_with = "confidence")]
+        clear_confidence: bool,
+        /// 新标签，可重复；传入时完整替换旧标签
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// 清空标签
+        #[arg(long, conflicts_with = "tags")]
+        clear_tags: bool,
+    },
     /// 删除一条知识
     Remove { doc_id: String },
 }
@@ -696,6 +724,51 @@ fn run(cli: Cli) -> CliResult {
                 println!(
                     "知识 {}：verified={}，provenance={}，source={}，revision={}",
                     doc.doc_id, doc.verified, doc.provenance, doc.source, doc.revision
+                );
+                Ok(0)
+            }
+            KnowledgeCommand::Update {
+                doc_id,
+                category,
+                source,
+                provenance,
+                verified,
+                confidence,
+                clear_confidence,
+                tags,
+                clear_tags,
+            } => {
+                let mut update = KnowledgeUpdate::new();
+                if let Some(category) = category {
+                    update = update.category(category);
+                }
+                if let Some(source) = source {
+                    update = update.source(source);
+                }
+                if let Some(provenance) = provenance {
+                    update = update.provenance(provenance);
+                }
+                if let Some(verified) = verified {
+                    update = update.verified(verified);
+                }
+                if let Some(confidence) = confidence {
+                    update = update.confidence(confidence);
+                }
+                if clear_confidence {
+                    update = update.clear_confidence();
+                }
+                if clear_tags {
+                    update = update.tags(Vec::<String>::new());
+                } else if !tags.is_empty() {
+                    update = update.tags(tags);
+                }
+                let doc = hub.update_knowledge_metadata(&doc_id, update)?;
+                if as_json {
+                    return emit_json(&doc);
+                }
+                println!(
+                    "已更新知识 {}：category={}，verified={}，provenance={}，revision={}",
+                    doc.doc_id, doc.category, doc.verified, doc.provenance, doc.revision
                 );
                 Ok(0)
             }

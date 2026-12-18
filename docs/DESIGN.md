@@ -103,6 +103,14 @@
 按日志中是否已有该 ID 来补写或清除，不重复、不静默丢失。`append_json_lines` 在写入 / flush 失败时
 截断回原长度。这是“本地优先、进程崩溃安全”的务实取舍，而不是数据库级保证。
 
+`MemoryHub::clear_all()` 是唯一跨 Store 的多文件事务，利用同盘 `rename` 的原子性实现：
+把 staging / archival / snapshots / knowledge / workflow 的业务数据与 `context_state.json`
+依次移入 workspace 根下的 `.agfm-clear-tx/<tx>/backup`，清单先写 `preparing`，全部移走后再写
+`committed`。提交前任一 rename 或清单写入失败都会把已移走的路径逆序移回；提交后清空内存视图、
+重建空目录并删除备份。进程中途退出时，打开 workspace 会读取清单：`preparing` 全部回滚，
+`committed` 则丢弃备份完成清理。`meta.json`、锁、事务目录外的文件不动。该事务只负责 `clear_all`；
+跨分类归档仍是上述按 `dedup_id` 幂等收敛的追加模型。
+
 ### 3.3 Staging → Archival：幂等靠 dedup_id，不靠 marker
 
 `dedup_id = sha256(相对 workspace 的来源文件路径 + "\n" + entry_index + "\n")[:40]`。
@@ -133,6 +141,11 @@
   trust 权重 `verified=1.0`，未确认时 `user=0.95 > authored=0.85 > model=0.70`，作为最终得分乘数；
 - 确认动作独立：`confirm_knowledge(doc_id)` 升为 `verified=true, provenance=user, source=user-confirmed`，
   `revision+1` 并写 `changes`。再次确认是幂等的；
+- `remember` 对相同正文返回 `unchanged` 时不改元数据；显式更新走 `update_metadata(doc_id, KnowledgeUpdate)`：
+  可设置分类、来源、provenance、verified、confidence、tags、evidence、外部向量，`None` 保持原值，
+  `clear_confidence / clear_vector / tags([]) / evidence(vec![])` 清空可选值；有变化才 `revision+1`、
+  记 `metadata_updated` 并重建分类 / 标签 / 向量索引，输入校验失败不改盘也不改内存。把条目移入已有规范化
+  同文条目的分类会被拒绝，维持“同分类 canonical 文本唯一”的不变量。CLI 为 `knowledge update`；
 - **冲突闸门**（同分类，token 集合 Jaccard ≥ `conflict_threshold`，默认 0.6）：
   - 显式 `doc_id` 已存在且文本不同 → 未 `confirm` 返回 `needs_confirmation`，不改盘；`confirm` 覆盖，
     旧正文进 `changes`，`revision+1`；
@@ -145,7 +158,7 @@
 
 完全相同判断位于阈值开关之外：`conflict_threshold = 0` 只关闭“相似但不相同”的拦截，不关闭重复写入的
 幂等去重。`unchanged` 只比较正文，不会应用本次请求里的 `verified / source / tags / evidence` 等元数据
-修改；升级确认状态使用 `confirm_knowledge`。
+修改；升级确认状态可用 `confirm_knowledge`，其它元数据用 `update_metadata` / `KnowledgeUpdate`。
 
 局限：Jaccard 是词面集合相似度，可能把“A 杀了 B”和“B 杀了 A”当成相似（bag-of-words 的经典盲点），
 也可能漏掉完全改写措辞的冲突。它的定位是提示人工确认，不是自动事实核验。`0` 可关闭相似文本拦截
@@ -216,9 +229,12 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - `meta.json` 必须匹配 `format` 且含合法整数 `schema_version`；大于当前支持值直接拒绝打开（不拿旧规则写新格式），
   缺失或类型错误按 `Corrupt` 拒绝；
 - `diagnose_workspace(path)` 是独立只读的体检入口：不构造 `MemoryHub`、不取独占锁、不创建目录或文件。
-  `MemoryHub::doctor()` 转调它。因此 `meta.json` / `context_state.json` 损坏时 CLI 仍能得到报告并以 2 退出；
-  目录或目录项读取失败也进入 issues，不会被当成空目录。
-  不取锁意味着与活跃写者并发时，正在追加的 JSONL 尾行可能被报告为损坏；需要稳定结果时应在写者空闲时运行。
+  它会对已存在的 `.agfm.lock` 取共享锁并持有到扫描结束，因此活跃写者不能同时追加；若独占锁已被写者持有，
+  返回 `DoctorReport { healthy:false, busy:true, checked_files:0, issues:[workspace/请稍后重试] }`，
+  不会把正在写入的尾行误报为损坏。没有锁文件（未初始化或旧 workspace）时无需锁，仍可扫描。
+  `MemoryHub::doctor()` 已持有独占锁，直接执行同一个扫描函数，不会与自己的锁冲突。
+  因此 `meta.json` / `context_state.json` 损坏时 CLI 仍能得到报告并以 2 退出；目录或目录项读取失败也进入
+  issues，不会被当成空目录。`busy=true` 不是数据损坏，写者关闭后重试即可。
 
 ## 4. 不变量
 
@@ -252,14 +268,15 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 
 ## 6. 测试策略
 
-- 单元测试贴着实现（37）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
-  `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
-  截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计。
-- 集成测试只走公共 API（73）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 单元测试贴着实现（39）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
+   `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
+  截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
+- 集成测试只走公共 API（78）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
-  还包括清空失败时自动快照回滚、同批重复 dedup 只归档一次、决策 ID 的 64 位格式检查。
+  还包括清空失败时自动快照回滚、同批重复 dedup 只归档一次、决策 ID 的 64 位格式检查、元数据更新 API 的
+  设置 / 清空 / 无变化 / 非法输入、CLI `knowledge update`、活跃写者下独立 doctor 的 busy 状态。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
 - 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README 里的较长代码块目前由人工检查，
   没有接进 `cargo test`。
@@ -272,4 +289,4 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 3. **生命周期**：模型写入的低价值知识永久保留？需要 TTL / 重要度 / 归档（参考插件但简化）。
 4. **更强的冲突判定**：按槽位 / 属性检测（“HP 上限 = 100 → 200”）而不仅靠 Jaccard；需要领域结构。
 5. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-6. **平台**：主要面向 Windows；已在 Windows（MSVC，Rust 1.85.1）与 WSL Linux 上验证 fmt / clippy / 111 项测试 / demo，CI 只跑 `windows-latest`；macOS 未验证。
+6. **平台**：主要面向 Windows；已在 Windows（MSVC，Rust 1.85.1）与 WSL Linux 上验证 fmt / clippy / 118 项测试 / demo，CI 只跑 `windows-latest`；macOS 未验证。

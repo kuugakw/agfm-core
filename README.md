@@ -3,7 +3,7 @@
 [![tests](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.1.1-blue.svg)](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.1)
+[![Release](https://img.shields.io/badge/release-0.1.2-blue.svg)](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.2)
 [![crates.io](https://img.shields.io/crates/v/ai-game-for-memory.svg)](https://crates.io/crates/ai-game-for-memory)
 
 > 给**本地 / 离线 AI 应用与游戏**用的分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
@@ -13,7 +13,7 @@
 
 **仓库**：<https://github.com/kuugakw/ai-game-for-memory> · **crate**：`ai-game-for-memory` · **库导入名**：`ai_game_for_memory` · **命令行**：`agfm`
 
-> 最新发布版本 **0.1.1**（[GitHub Release](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.1) · [crates.io](https://crates.io/crates/ai-game-for-memory/0.1.1)）；`main` 还包含少量待发布的二次加固改动（见 CHANGELOG 的 Unreleased）。`main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。
+> 最新发布版本 **0.1.2**（[GitHub Release](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.2) · [crates.io](https://crates.io/crates/ai-game-for-memory/0.1.2)）。`main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。
 
 ---
 
@@ -50,7 +50,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 
 | 原型 | Rust 版 | 来自哪里的经验 |
 |---|---|---|
-| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 111 个测试 + CI | 工程化 |
+| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 118 个测试 + CI | 工程化 |
 | 状态直接用 `open(..., "w")` 写 | 所有 JSON 状态 **原子写**（临时文件 + `sync_all` + rename） | 崩溃安全 |
 | 无并发保护 | 每个 workspace 打开时获取**操作系统级独占文件锁** | 单写者是硬约束 |
 | 错误打印一行然后吞掉 | 库返回 [`MemoryError`](src/error.rs)，读取坏行时跳过但 `doctor()` 可查 | 诚实报错 |
@@ -82,16 +82,17 @@ NAS / Git 同步、SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH �
 ```toml
 # Cargo.toml
 [dependencies]
-ai-game-for-memory = "0.1.1"
+ai-game-for-memory = "0.1.2"
 
 # 或直接依赖 GitHub tag / 本地仓库：
-# ai-game-for-memory = { git = "https://github.com/kuugakw/ai-game-for-memory", tag = "v0.1.1" }
+# ai-game-for-memory = { git = "https://github.com/kuugakw/ai-game-for-memory", tag = "v0.1.2" }
 # ai-game-for-memory = { path = "../ai-game-for-memory" }
 ```
 
 ```rust
 use ai_game_for_memory::{
-    Config, DecisionRequest, MemoryHub, RememberRequest, RiskLevel, SearchOptions, StageOptions,
+    Config, DecisionRequest, KnowledgeUpdate, MemoryHub, RememberRequest, RiskLevel, SearchOptions,
+    StageOptions,
 };
 
 fn main() -> Result<(), ai_game_for_memory::MemoryError> {
@@ -115,6 +116,15 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
             .tag("tavern"),
     )?;
     let doc = created.doc.expect("created 一定带 doc");
+
+    // 显式更新元数据（正文不变）：标签、置信度、来源、证据、分类或外部向量
+    let curated = hub.update_knowledge_metadata(
+        &doc.doc_id,
+        KnowledgeUpdate::new()
+            .confidence(0.95)
+            .tags(["tavern", "owner"]),
+    )?;
+    println!("metadata revision={}", curated.revision);
 
     // 用户 / 宿主确认之后才升级可信度（verified=true, provenance=user）
     hub.confirm_knowledge(&doc.doc_id)?;
@@ -170,8 +180,8 @@ cargo run --example demo
 ### 作为命令行工具使用
 
 ```bash
-# 从 crates.io 安装 v0.1.1（仓库根目录也可用 cargo install --path .）
-cargo install ai-game-for-memory --version 0.1.1 --locked
+# 从 crates.io 安装 v0.1.2（仓库根目录也可用 cargo install --path .）
+cargo install ai-game-for-memory --version 0.1.2 --locked
 
 agfm -w save_001_memory stage action "进入酒馆" --source game_loop
 agfm -w save_001_memory archive
@@ -205,16 +215,20 @@ agfm -w save_001_memory doctor
 | `archive [--category C]` | 归档（幂等）；不带分类时按粗分类自动路由 |
 | `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm` |
 | `recall <query> [--top-k N] [--category C] [--mode hybrid\|bm25\|vector]` | 检索知识 |
-| `knowledge list\|get\|confirm\|remove` | 管理知识；`confirm` 把条目升级为已验证事实 |
+| `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 把条目升级为已验证事实；`update` 显式更新元数据 |
 | `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |
 | `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
 | `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态 |
 | `context add\|info\|show\|clear` | 有上界的上下文窗口；`clear` 默认先快照 |
 | `cleanup` | 归档 + 清理过期流水 + 统计 |
-| `stats` / `doctor` | 总览统计 / 只读体检（有损坏时退出码 2） |
+| `stats` / `doctor` | 总览统计 / 只读体检（有损坏或 workspace 忙时退出码 2） |
 | `clear-all --yes` | 清空全部业务数据（不加 `--yes` 拒绝执行） |
 
 `--state`、`--metadata` 接受 JSON 字符串或 `@文件路径`。
+
+`knowledge update <doc_id>` 支持 `--category / --source / --provenance / --verified true|false / --confidence / --clear-confidence / --tag / --clear-tags`；
+未传字段保持原值，`--tag` 传入时完整替换标签。
+`evidence` 与外部 `vector` 的更新使用 Rust API 的 `KnowledgeUpdate::evidence / vector / clear_vector`。
 
 ---
 
@@ -286,6 +300,18 @@ agfm -w save_001_memory doctor
 - 宿主明确知道是玩家 / 文档事实时，也可以在请求上 `.verified(true).provenance(Provenance::User)`，或使用 `Provenance::Authored` 表示可追溯的导入；
 - 检索时最终分数会乘可解释的 **trust 权重**：已确认 `1.00`；未确认 `user 0.95`、`authored 0.85`、`model 0.70`。这只影响排序，不删结果；命中里带 `verified / provenance / trust_weight`，方便调用方自行过滤。
 
+**元数据更新**
+
+正文没变但元数据要改时，用独立入口 `hub.update_knowledge_metadata(doc_id, KnowledgeUpdate::new()...)`：
+
+- 可更新 `category / source / provenance / verified / confidence / tags / evidence / vector`；未设置的字段保持原值；
+- `clear_confidence()`、`tags([])`、`evidence(vec![])`、`clear_vector()` 用于显式清空可选值；
+- 没有实际变化时原样返回且不增加 `revision`；有变化时原子写回、`revision + 1`、追加一条
+  `changes.reason = "metadata_updated"`，并重建分类 / 标签 / 向量索引；
+- 校验全部在写盘前完成：空分类、越界置信度、空 / 非有限 / 错维外部向量、无此 `doc_id` 都返回错误且不改内存；
+  把条目移入已有规范化同文条目的分类也会被拒绝；
+- 正文、`doc_id`、`created_at` 不变；改正文仍走 `remember` 的冲突确认 / 覆盖路径。
+
 **冲突与更新闸门**（默认 `conflict_threshold = 0.6`，按同分类 token 集合的 Jaccard 相似度）
 
 | 情况 | 未 `confirm` | `confirm = true` |
@@ -298,8 +324,9 @@ agfm -w save_001_memory doctor
 
 规范化比较使用 NFKC + 小写 + 压缩空白；相似度只管“像到需要问一下”，被拦下的写入不会留任何痕迹。
 `conflict_threshold = 0` 只关闭“相似但不相同”的拦截，同分类规范化完全相同仍然去重。
-`Unchanged` 只按正文判断：它不会应用本次请求里的 `verified / provenance / source / tags / evidence` 等元数据修改；
-已有条目要升级确认状态请用 `confirm_knowledge`。
+`Unchanged` 只按正文判断：它不会应用本次请求里的 `verified / provenance / source / tags / evidence` 等元数据修改。
+已有条目要升级确认状态可用 `confirm_knowledge`（只改验证状态与确认来源），或通过上面的
+`update_knowledge_metadata` 显式更新任意受支持的元数据。
 `confirm` 的语义是“批准覆盖冲突报告里返回的那条已有知识”，不是跳过所有校验：空文本、空分类、越界
 `confidence`、空 / 非有限 `vector` 依然返回错误。`RememberResult` 的 `doc` 字段在四种状态下都会返回
 对应文档（新建的、更新后的、或冲突 / 未变更时磁盘上已有的）。
@@ -448,11 +475,11 @@ my_workspace/
 **保证**
 
 - 所有整文件 JSON 状态（meta / context / 知识 / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
-- 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge`、`clear_all` 删除失败时保持内存与磁盘一致；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
+- 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge` 删除失败时保持内存与磁盘一致；`clear_context` 清空失败时会回滚本次自动快照；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
 - 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
 - 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
 - `full_cleanup()` 先归档；本次归档有 `failed` 条目（包括无法解析的坏行）时跳过过期文件清理；当前正在写的文件永不清理；
-- `clear_all()` 清空全部业务数据后，`meta.json`、锁和目录结构保留，hub 可继续使用。
+- `clear_all()` 是跨全部 Store 的 rename 事务：先把 staging、archival、snapshots、knowledge、workflow 数据与 `context_state.json` 原子移入 workspace 下的 `.agfm-clear-tx/` 备份并写 `preparing` 清单，全部移走后才写 `committed`；移动或提交前失败会全部移回原处，内存状态不变。成功提交后重置各 Store、创建空目录并清理备份；进程中途退出时，下次打开会自动回滚未提交事务或完成已提交事务的清理。`meta.json`、锁与空目录结构保留，hub 可继续使用。
 
 **不保证**
 
@@ -469,10 +496,13 @@ agfm -w save_001_memory doctor
 
 `diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
 knowledge、workflow 下的 JSON / JSONL 与 transitions 日志，返回
-`DoctorReport { healthy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
-诊断不构造 `MemoryHub`、不获取独占锁、不创建目录或文件，因此在 `meta.json` 或 `context_state.json` 已损坏时
+`DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
+诊断不构造 `MemoryHub`、不创建目录或文件，也不会写文件内容，因此在 `meta.json` 或 `context_state.json` 已损坏时
 仍能给出报告；目录枚举失败也会成为 issue。发现损坏时 CLI 退出码为 2。
-因为没有取锁，写者缓存尚未 flush / 正在追加时并发运行诊断，可能把进行中的尾行报告为损坏；需要稳定结果时请在写者空闲时运行。
+独立 `diagnose_workspace` 会对已存在的 `.agfm.lock` 尝试取得共享锁并在扫描期间持有：若已有活跃写者，
+它返回 `healthy=false, busy=true, checked_files=0` 与一条 `layer="workspace"` 的“请稍后重试”提示，而不是把
+正在写入的尾行误报为损坏；写者关闭后再运行即可扫描。已经持有独占锁的 `MemoryHub::doctor()` 直接扫描自己的
+workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数据损坏。
 
 ---
 
@@ -497,16 +527,16 @@ cargo test
 cargo run --example demo
 ```
 
-测试共 **111** 项：37 个单元测试 + 73 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
+测试共 **118** 项：39 个单元测试 + 78 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
 
 - 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
 - 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；
 - 快照命名冲突、名称与前缀查找、路径穿越防护、空上下文恢复、上下界淘汰与截断；
-- 知识新建 / 重复 / 相似冲突 / 显式 ID 覆盖 / 历史记录 / 确认升级 / 删除 / 索引更新 / 可信度降权 / 外部向量 / 摘要；
+- 知识新建 / 重复 / 相似冲突 / 显式 ID 覆盖 / 历史记录 / 确认升级 / 元数据更新（设置、清空、无变化、非法输入、索引重建与持久化）/ 删除 / 可信度降权 / 外部向量 / 摘要；
 - 决策 6 种闸门与“理由长度不影响结论”、行为三态与审计日志；
-- 独占锁与释放、格式版本、总体统计、`clear_all`、损坏体检、重启恢复；
-- `agfm` 的 stage→archive→remember→recall→snapshot→context→stats→doctor→clear-all 等端到端流程与错误退出码。
-- 失败注入回归：只读/拒绝写入目录场景下的上下文回滚、`stage` 流水补偿、知识删除与行为日志一致性、pending 迁移在两种中断窗口后的恢复、非活动旧文件的坏行阻断过期清理、截断 UTF-8 尾部恢复、独立 doctor、外部向量维度校验、全角/组合字符摘要与快照排序。
+- 独占锁与释放、格式版本、总体统计、`clear_all` 事务及未提交回滚 / 已提交清理恢复、活跃写者时独立 doctor 的 `busy` 报告、损坏体检、重启恢复；
+- `agfm` 的 stage→archive→remember→recall→knowledge update→snapshot→context→stats→doctor→clear-all 等端到端流程与错误退出码。
+- 失败注入回归：只读/拒绝写入目录场景下的上下文回滚、清空失败自动快照回滚、`stage` 流水补偿、知识删除与行为日志一致性、pending 迁移在两种中断窗口后的恢复、非活动旧文件的坏行阻断过期清理、截断 UTF-8 尾部恢复、独立 doctor、外部向量维度校验、全角/组合字符摘要与快照排序。
 
 CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 
@@ -534,7 +564,7 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 - [ ] 基准数据（延迟、召回、体积）与规模压测。
 
 设计取舍的详细解释见 [`docs/DESIGN.md`](docs/DESIGN.md)；版本变化见 [`CHANGELOG.md`](CHANGELOG.md)；
-本版修复摘要见 [`docs/release-notes-v0.1.1.md`](docs/release-notes-v0.1.1.md)。
+本版修复摘要见 [`docs/release-notes-v0.1.2.md`](docs/release-notes-v0.1.2.md)。
 
 ---
 

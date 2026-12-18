@@ -261,3 +261,32 @@ fn reopen_restores_all_layers() {
     );
     assert!(hub.doctor().unwrap().healthy);
 }
+
+#[test]
+fn standalone_doctor_reports_busy_while_hub_active_and_scans_after_close() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.stage_action("写入中的流水", StageOptions::default())
+        .unwrap();
+
+    let busy = ai_game_for_memory::diagnose_workspace(dir.path());
+    assert!(!busy.healthy);
+    assert!(busy.busy);
+    assert_eq!(busy.checked_files, 0);
+    assert_eq!(busy.issues.len(), 1);
+    assert_eq!(busy.issues[0].layer, "workspace");
+    assert!(busy.issues[0].message.contains("活跃写者"));
+
+    // 已持有锁的 MemoryHub 自己诊断时不需要再抢共享锁，仍可完整扫描。
+    let internal = hub.doctor().unwrap();
+    assert!(internal.healthy);
+    assert!(!internal.busy);
+    assert!(internal.checked_files > 0);
+
+    hub.close().unwrap();
+    drop(hub);
+    let after = ai_game_for_memory::diagnose_workspace(dir.path());
+    assert!(after.healthy, "issues: {:?}", after.issues);
+    assert!(!after.busy);
+    assert!(after.checked_files > 0);
+}

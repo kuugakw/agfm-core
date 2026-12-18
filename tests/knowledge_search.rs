@@ -1,8 +1,8 @@
 mod common;
 
 use ai_game_for_memory::{
-    ConflictReason, MemoryError, Provenance, RememberRequest, RememberStatus, SearchMode,
-    SearchOptions,
+    ConflictReason, Evidence, KnowledgeUpdate, MemoryError, Provenance, RememberRequest,
+    RememberStatus, SearchMode, SearchOptions,
 };
 
 use common::{open_hub, temp_workspace};
@@ -480,4 +480,192 @@ fn knowledge_survives_reopen_and_update_reloads_index() {
     assert!(old_hits.is_empty(), "更新后旧词不应残留命中");
     let hits = hub.search("沙漠", &SearchOptions::default()).unwrap();
     assert_eq!(hits[0].doc_id, id);
+}
+
+#[test]
+fn metadata_update_reindexes_audits_and_persists() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let original = hub
+        .remember(
+            RememberRequest::new("王都位于河谷北岸", "old_category")
+                .source("old-source")
+                .tag("oldtag"),
+        )
+        .unwrap()
+        .doc
+        .unwrap();
+    let updated = hub
+        .update_knowledge_metadata(
+            &original.doc_id,
+            KnowledgeUpdate::new()
+                .category("world_facts")
+                .source("  royal_chronicle  ")
+                .provenance(Provenance::User)
+                .verified(true)
+                .confidence(0.92)
+                .tags(["newtag", " newtag ", " "])
+                .evidence(vec![Evidence::new("file", "notes.md")])
+                .vector(vec![1.0, 0.0]),
+        )
+        .unwrap();
+    assert_eq!(updated.doc_id, original.doc_id);
+    assert_eq!(updated.text, original.text);
+    assert_eq!(updated.created_at, original.created_at);
+    assert_eq!(updated.category, "world_facts");
+    assert_eq!(updated.source, "royal_chronicle");
+    assert_eq!(updated.provenance, Provenance::User);
+    assert!(updated.verified);
+    assert_eq!(updated.confidence, Some(0.92));
+    assert_eq!(updated.tags, vec!["newtag"]);
+    assert_eq!(updated.evidence, vec![Evidence::new("file", "notes.md")]);
+    assert_eq!(updated.vector, Some(vec![1.0, 0.0]));
+    assert_eq!(updated.revision, 2);
+    assert_eq!(updated.changes.last().unwrap().reason, "metadata_updated");
+
+    // 旧标签、旧分类索引应被替换，新标签、新分类可检索。
+    assert!(hub
+        .search("oldtag", &SearchOptions::default().mode(SearchMode::Bm25))
+        .unwrap()
+        .is_empty());
+    let by_tag = hub
+        .search("newtag", &SearchOptions::default().mode(SearchMode::Bm25))
+        .unwrap();
+    assert_eq!(by_tag[0].doc_id, original.doc_id);
+    let by_category = hub
+        .search(
+            "王都",
+            &SearchOptions::default()
+                .mode(SearchMode::Bm25)
+                .category("world_facts"),
+        )
+        .unwrap();
+    assert_eq!(by_category[0].doc_id, original.doc_id);
+    assert!(hub
+        .search(
+            "王都",
+            &SearchOptions::default()
+                .mode(SearchMode::Bm25)
+                .category("old_category"),
+        )
+        .unwrap()
+        .is_empty());
+    let by_vector = hub
+        .search(
+            "unrelated",
+            &SearchOptions::default()
+                .mode(SearchMode::Vector)
+                .query_vector(vec![1.0, 0.0]),
+        )
+        .unwrap();
+    assert_eq!(by_vector[0].doc_id, original.doc_id);
+    assert!((by_vector[0].vector_score - 1.0).abs() < 1e-6);
+
+    hub.close().unwrap();
+    drop(hub);
+    let reopened = open_hub(&dir);
+    assert_eq!(reopened.get_knowledge(&original.doc_id), Some(&updated));
+}
+
+#[test]
+fn metadata_update_can_clear_optional_fields_and_noop_keeps_revision() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let original = hub
+        .remember(
+            RememberRequest::new("A dormant checkpoint", "world_facts")
+                .confidence(0.5)
+                .tag("unique_old_tag")
+                .vector(vec![1.0, 0.0]),
+        )
+        .unwrap()
+        .doc
+        .unwrap();
+
+    let unchanged = hub
+        .update_knowledge_metadata(
+            &original.doc_id,
+            KnowledgeUpdate::new()
+                .category("world_facts")
+                .source("unknown")
+                .confidence(0.5)
+                .tags(["unique_old_tag"])
+                .vector(vec![1.0, 0.0]),
+        )
+        .unwrap();
+    assert_eq!(unchanged.revision, 1);
+    assert!(unchanged.changes.is_empty());
+
+    let cleared = hub
+        .update_knowledge_metadata(
+            &original.doc_id,
+            KnowledgeUpdate::new()
+                .clear_confidence()
+                .tags(Vec::<String>::new())
+                .clear_vector(),
+        )
+        .unwrap();
+    assert_eq!(cleared.revision, 2);
+    assert_eq!(cleared.confidence, None);
+    assert!(cleared.tags.is_empty());
+    assert_eq!(cleared.vector, None);
+    assert!(hub
+        .search(
+            "unique_old_tag",
+            &SearchOptions::default().mode(SearchMode::Bm25)
+        )
+        .unwrap()
+        .is_empty());
+    // 清空外部向量后回到本地哈希向量通道。
+    let hashed = hub
+        .search(
+            "dormant",
+            &SearchOptions::default().mode(SearchMode::Vector),
+        )
+        .unwrap();
+    assert_eq!(hashed[0].doc_id, original.doc_id);
+    assert!(!hashed[0].snippet.is_empty());
+}
+
+#[test]
+fn invalid_metadata_updates_leave_memory_unchanged() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let original = hub
+        .remember(
+            RememberRequest::new("The moon is silver", "sky")
+                .vector(vec![1.0, 0.0])
+                .source("original"),
+        )
+        .unwrap()
+        .doc
+        .unwrap();
+    hub.remember(RememberRequest::new("The sun is gold", "sky").vector(vec![0.0, 1.0]))
+        .unwrap();
+    let duplicate = hub
+        .remember(RememberRequest::new("The moon is silver", "other_category"))
+        .unwrap()
+        .doc
+        .unwrap();
+
+    for update in [
+        KnowledgeUpdate::new().category(" "),
+        KnowledgeUpdate::new().confidence(f64::NAN),
+        KnowledgeUpdate::new().confidence(1.1),
+        KnowledgeUpdate::new().vector(vec![]),
+        KnowledgeUpdate::new().vector(vec![1.0, f32::NAN]),
+        KnowledgeUpdate::new().vector(vec![1.0, 0.0, 0.0]),
+        KnowledgeUpdate::new().category("other_category"),
+    ] {
+        let err = hub
+            .update_knowledge_metadata(&original.doc_id, update)
+            .unwrap_err();
+        assert!(matches!(err, MemoryError::InvalidInput(_)), "{err:?}");
+        assert_eq!(hub.get_knowledge(&original.doc_id), Some(&original));
+    }
+    assert_eq!(hub.get_knowledge(&duplicate.doc_id), Some(&duplicate));
+    let err = hub
+        .update_knowledge_metadata("missing", KnowledgeUpdate::new().verified(true))
+        .unwrap_err();
+    assert!(matches!(err, MemoryError::NotFound(_)));
 }

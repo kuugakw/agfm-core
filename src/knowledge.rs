@@ -132,7 +132,8 @@ impl KnowledgeDoc {
 ///
 /// 注意：同分类已有规范化后完全相同的正文时，`remember` 返回 `Unchanged`，只保留已有文档，
 /// 不会应用本请求里的 `verified / provenance / source / tags / evidence` 等元数据修改。
-/// 已有条目的确认状态请用 `confirm_knowledge` 更新。
+/// 已有条目的元数据请用 [`KnowledgeStore::update_metadata`] / [`KnowledgeUpdate`] 更新；
+/// 只升级确认状态也可以用 `confirm_knowledge`。
 #[derive(Debug, Clone)]
 pub struct RememberRequest {
     /// 可选的显式 `doc_id`；不传则按正文生成 `k_<hash>`。
@@ -228,6 +229,106 @@ impl RememberRequest {
     /// 设置是否确认覆盖冲突中报告的已有条目。
     pub fn confirm(mut self, confirm: bool) -> Self {
         self.confirm = confirm;
+        self
+    }
+}
+
+/// 对已有知识条目的元数据更新；字段为 `None` 表示保持原值。
+///
+/// 这是 [`KnowledgeStore::remember`] 返回 `unchanged` 之后的显式更新通道：
+/// 正文、`doc_id`、`created_at` 和原 revision 不变；实际有变化时 `revision + 1`，
+/// 追加一条 `metadata_updated` 的 [`KnowledgeChange`]，并重建分类 / 标签 / 向量索引。
+///
+/// 可选值需要区分“保持不变”和“清空”：
+/// - `confidence: None` 保持原值；`Some(None)` 清空；使用 [`Self::clear_confidence`]。
+/// - `vector: None` 保持原值；`Some(None)` 清空；使用 [`Self::clear_vector`]。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KnowledgeUpdate {
+    /// 新分类；必须非空，且不能把同文条目移入已有同文条目的分类。
+    pub category: Option<String>,
+    /// 新来源标识；空字符串会归一为 `unknown`。
+    pub source: Option<String>,
+    /// 新来源可信层级。
+    pub provenance: Option<Provenance>,
+    /// 新确认状态。
+    pub verified: Option<bool>,
+    /// 置信度更新；`Some(None)` 清空已有置信度。
+    pub confidence: Option<Option<f64>>,
+    /// 完整替换标签列表；`Some(vec![])` 清空。
+    pub tags: Option<Vec<String>>,
+    /// 完整替换证据链；`Some(vec![])` 清空。
+    pub evidence: Option<Vec<Evidence>>,
+    /// 外部向量更新；`Some(None)` 清空已有向量。
+    pub vector: Option<Option<Vec<f32>>>,
+}
+
+impl KnowledgeUpdate {
+    /// 创建一个所有字段保持不变的更新。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 更新分类。
+    pub fn category(mut self, category: impl Into<String>) -> Self {
+        self.category = Some(category.into());
+        self
+    }
+
+    /// 更新来源标识。
+    pub fn source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
+        self
+    }
+
+    /// 更新来源可信层级。
+    pub fn provenance(mut self, provenance: Provenance) -> Self {
+        self.provenance = Some(provenance);
+        self
+    }
+
+    /// 更新确认状态。
+    pub fn verified(mut self, verified: bool) -> Self {
+        self.verified = Some(verified);
+        self
+    }
+
+    /// 设置置信度（必须在 `[0, 1]` 内且有限）。
+    pub fn confidence(mut self, confidence: f64) -> Self {
+        self.confidence = Some(Some(confidence));
+        self
+    }
+
+    /// 清空已有置信度。
+    pub fn clear_confidence(mut self) -> Self {
+        self.confidence = Some(None);
+        self
+    }
+
+    /// 完整替换标签；空集合会清空。
+    pub fn tags<I, S>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.tags = Some(tags.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// 完整替换证据链；空集合会清空。
+    pub fn evidence(mut self, evidence: Vec<Evidence>) -> Self {
+        self.evidence = Some(evidence);
+        self
+    }
+
+    /// 设置外部向量（必须非空、有限，且与知识库现有外部向量同维）。
+    pub fn vector(mut self, vector: Vec<f32>) -> Self {
+        self.vector = Some(Some(vector));
+        self
+    }
+
+    /// 清空已有外部向量，恢复本地哈希向量检索。
+    pub fn clear_vector(mut self) -> Self {
+        self.vector = Some(None);
         self
     }
 }
@@ -682,7 +783,18 @@ impl KnowledgeStore {
 
     /// 一个知识库只使用一个外部向量空间：新写入向量的维度必须与已有外部向量一致。
     fn validate_vector_dimension(&self, vector: &[f32]) -> Result<()> {
+        self.validate_vector_dimension_except(vector, None)
+    }
+
+    fn validate_vector_dimension_except(
+        &self,
+        vector: &[f32],
+        except_doc_id: Option<&str>,
+    ) -> Result<()> {
         for doc in self.docs.values() {
+            if except_doc_id == Some(doc.doc_id.as_str()) {
+                continue;
+            }
             if let Some(existing) = &doc.vector {
                 if existing.len() != vector.len() {
                     return Err(MemoryError::InvalidInput(format!(
@@ -717,6 +829,118 @@ impl KnowledgeStore {
         doc.changes.push(KnowledgeChange {
             at: now,
             reason: "verified".to_string(),
+            previous_text: None,
+        });
+        self.upsert_doc(doc.clone())?;
+        Ok(doc)
+    }
+
+    /// 更新一条已有知识的元数据，不改正文、`doc_id` 与创建时间。
+    ///
+    /// 这是 `remember` 返回 `unchanged` 时的显式更新入口。字段语义见 [`KnowledgeUpdate`]。
+    /// 没有实际变化时原样返回且不增加 revision；有变化时原子落盘、追加
+    /// `metadata_updated` 审计记录并重建索引。无效输入或磁盘写失败时内存状态不变。
+    pub fn update_metadata(
+        &mut self,
+        doc_id: &str,
+        update: KnowledgeUpdate,
+    ) -> Result<KnowledgeDoc> {
+        let existing = self
+            .docs
+            .get(doc_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
+        let mut doc = existing.clone();
+        let mut changed = false;
+
+        if let Some(category) = update.category {
+            let category = category.trim();
+            if category.is_empty() {
+                return Err(MemoryError::InvalidInput(
+                    "category 必须为非空字符串".into(),
+                ));
+            }
+            if category != existing.category {
+                let canonical = text::canonical_text(&existing.text);
+                if let Some(other) = self.docs.values().find(|other| {
+                    other.doc_id != existing.doc_id
+                        && other.category == category
+                        && text::canonical_text(&other.text) == canonical
+                }) {
+                    return Err(MemoryError::InvalidInput(format!(
+                        "分类 {category} 已有同文条目 {}，不能把 {} 移入该分类",
+                        other.doc_id, existing.doc_id
+                    )));
+                }
+                doc.category = category.to_string();
+                changed = true;
+            }
+        }
+        if let Some(source) = update.source {
+            let source = normalize_source(&source);
+            if source != doc.source {
+                doc.source = source;
+                changed = true;
+            }
+        }
+        if let Some(provenance) = update.provenance {
+            if provenance != doc.provenance {
+                doc.provenance = provenance;
+                changed = true;
+            }
+        }
+        if let Some(verified) = update.verified {
+            if verified != doc.verified {
+                doc.verified = verified;
+                changed = true;
+            }
+        }
+        if let Some(confidence) = update.confidence {
+            if let Some(value) = confidence {
+                if !(value.is_finite() && (0.0..=1.0).contains(&value)) {
+                    return Err(MemoryError::InvalidInput(
+                        "confidence 必须在 [0.0, 1.0] 范围内".into(),
+                    ));
+                }
+            }
+            if confidence != doc.confidence {
+                doc.confidence = confidence;
+                changed = true;
+            }
+        }
+        if let Some(tags) = update.tags {
+            let tags = clean_tags(tags);
+            if tags != doc.tags {
+                doc.tags = tags;
+                changed = true;
+            }
+        }
+        if let Some(evidence) = update.evidence {
+            if evidence != doc.evidence {
+                doc.evidence = evidence;
+                changed = true;
+            }
+        }
+        if let Some(vector) = update.vector {
+            if let Some(vector) = &vector {
+                validate_vector(vector, "vector")?;
+                self.validate_vector_dimension_except(vector, Some(doc_id))?;
+            }
+            if vector != doc.vector {
+                doc.vector = vector;
+                changed = true;
+            }
+        }
+
+        if !changed {
+            return Ok(existing);
+        }
+        let now = util::now_timestamp();
+        doc.revision = existing.revision.saturating_add(1);
+        doc.updated_at = now.clone();
+        doc.changes.push(KnowledgeChange {
+            at: now,
+            reason: "metadata_updated".to_string(),
             previous_text: None,
         });
         self.upsert_doc(doc.clone())?;
@@ -795,6 +1019,12 @@ impl KnowledgeStore {
         self.docs.clear();
         self.index.clear();
         Ok(removed)
+    }
+
+    /// 仅在磁盘数据已由外部事务移走后重置内存；不触碰文件。
+    pub(crate) fn reset_after_clear(&mut self) {
+        self.docs.clear();
+        self.index.clear();
     }
 
     /// 检索知识。

@@ -441,3 +441,95 @@ fn cli_json_errors_and_negative_outcomes_are_machine_readable() {
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(stdout_json(&out)["status"], "needs_confirmation");
 }
+
+#[test]
+fn cli_knowledge_update_sets_and_clears_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = dir.path().to_string_lossy().into_owned();
+    let out = agfm(&[
+        "-w",
+        &w,
+        "--json",
+        "remember",
+        "A permanent world fact",
+        "--category",
+        "old",
+        "--doc-id",
+        "fact-1",
+        "--confidence",
+        "0.4",
+        "--tag",
+        "oldtag",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert_eq!(stdout_json(&out)["doc"]["revision"], 1);
+
+    let out = agfm(&[
+        "-w",
+        &w,
+        "--json",
+        "knowledge",
+        "update",
+        "fact-1",
+        "--category",
+        "new",
+        "--source",
+        "manual",
+        "--provenance",
+        "user",
+        "--verified",
+        "true",
+        "--confidence",
+        "0.9",
+        "--tag",
+        "alpha",
+        "--tag",
+        "beta",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let doc = stdout_json(&out);
+    assert_eq!(doc["doc_id"], "fact-1");
+    assert_eq!(doc["text"], "A permanent world fact");
+    assert_eq!(doc["category"], "new");
+    assert_eq!(doc["source"], "manual");
+    assert_eq!(doc["provenance"], "user");
+    assert_eq!(doc["verified"], true);
+    assert_eq!(doc["confidence"], 0.9);
+    assert_eq!(doc["tags"], serde_json::json!(["alpha", "beta"]));
+    assert_eq!(doc["revision"], 2);
+
+    let out = agfm(&[
+        "-w",
+        &w,
+        "--json",
+        "knowledge",
+        "update",
+        "fact-1",
+        "--clear-confidence",
+        "--clear-tags",
+        "--verified",
+        "false",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let doc = stdout_json(&out);
+    assert!(doc.get("confidence").is_none());
+    assert!(doc.get("tags").is_none());
+    assert_eq!(doc["verified"], false);
+    assert_eq!(doc["revision"], 3);
+
+    // 互斥参数由 clap 拒绝，且不应写入任何半成品。
+    let out = agfm(&[
+        "-w",
+        &w,
+        "knowledge",
+        "update",
+        "fact-1",
+        "--confidence",
+        "0.2",
+        "--clear-confidence",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let out = agfm(&["-w", &w, "--json", "knowledge", "get", "fact-1"]);
+    assert!(out.status.success());
+    assert_eq!(stdout_json(&out)["revision"], 3);
+}

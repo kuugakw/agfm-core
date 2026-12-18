@@ -18,6 +18,33 @@ pub(crate) struct WorkspaceLock {
     path: PathBuf,
 }
 
+/// 只读诊断对 workspace 锁的探测结果。
+pub(crate) enum DiagnosticLock {
+    /// 已取得共享锁；存活期间新写者不能打开 workspace。
+    Acquired(File),
+    /// 锁文件不存在：尚无人初始化 / 打开过这个 workspace，也没有活跃写者。
+    NoLockFile,
+    /// 已有写者持有独占锁。
+    WriterActive,
+}
+
+/// 尝试为只读诊断取得共享锁；不创建锁文件，也不修改文件内容。
+pub(crate) fn try_shared_for_diagnostics(workspace: &Path) -> Result<DiagnosticLock> {
+    let path = workspace.join(".agfm.lock");
+    let file = match OpenOptions::new().read(true).write(true).open(&path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(DiagnosticLock::NoLockFile);
+        }
+        Err(err) => return Err(err.into()),
+    };
+    match FileExt::try_lock_shared(&file) {
+        Ok(true) => Ok(DiagnosticLock::Acquired(file)),
+        Ok(false) => Ok(DiagnosticLock::WriterActive),
+        Err(err) => Err(err.into()),
+    }
+}
+
 impl WorkspaceLock {
     /// 尝试获取 `<workspace>/.agfm.lock` 的独占锁。
     pub fn acquire(workspace: &Path) -> Result<Self> {

@@ -17,7 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::archival::{ArchivalStats, ArchivalStore};
@@ -28,7 +28,8 @@ use crate::decision::{DecisionRequest, DecisionReview, DecisionStore};
 use crate::doctor::DoctorReport;
 use crate::error::{MemoryError, Result};
 use crate::knowledge::{
-    KnowledgeDoc, KnowledgeStore, RememberRequest, RememberResult, SearchHit, SearchOptions,
+    KnowledgeDoc, KnowledgeStore, KnowledgeUpdate, RememberRequest, RememberResult, SearchHit,
+    SearchOptions,
 };
 use crate::lock::WorkspaceLock;
 use crate::model::{
@@ -42,6 +43,146 @@ use crate::util;
 pub const SCHEMA_VERSION: u64 = 1;
 /// 磁盘格式的标识名。
 pub const FORMAT_NAME: &str = "ai-game-for-memory";
+/// `clear_all` 的事务目录；位于 workspace 根下，不属于业务数据。
+const CLEAR_TX_DIR: &str = ".agfm-clear-tx";
+const CLEAR_TX_FORMAT: &str = "agfm-clear-transaction";
+const CLEAR_TX_VERSION: u32 = 1;
+/// clear_all 纳入同一事务的路径（相对 workspace）。meta.json 与文件锁不在其中。
+const CLEAR_TARGETS: [&str; 8] = [
+    "staging",
+    "archival",
+    "snapshots",
+    "knowledge",
+    "workflow/behaviors",
+    "workflow/reviews",
+    "workflow/transitions.log",
+    "context_state.json",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ClearTxState {
+    Preparing,
+    Committed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ClearTxManifest {
+    format: String,
+    version: u32,
+    state: ClearTxState,
+    entries: Vec<String>,
+    created_at: String,
+}
+
+fn count_files(path: &Path) -> Result<usize> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir() {
+        return Ok(1);
+    }
+    let mut count = 0;
+    for entry in fs::read_dir(path)? {
+        count += count_files(&entry?.path())?;
+    }
+    Ok(count)
+}
+
+/// 把已经移入事务备份的路径按相反顺序移回原位。
+fn rollback_clear_moves(
+    workspace: &Path,
+    tx_dir: &Path,
+    entries: &[String],
+) -> std::io::Result<()> {
+    let backup_dir = tx_dir.join("backup");
+    for (index, original) in entries.iter().enumerate().rev() {
+        let backup = backup_dir.join(format!("b{index}"));
+        if !backup.exists() {
+            continue;
+        }
+        let destination = workspace.join(original);
+        if destination.exists() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "回滚目标 {} 已存在，无法自动恢复事务备份",
+                    destination.display()
+                ),
+            ));
+        }
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(&backup, &destination)?;
+    }
+    Ok(())
+}
+
+fn load_clear_manifest(tx_dir: &Path) -> Result<ClearTxManifest> {
+    let path = tx_dir.join("manifest.json");
+    let bytes = fs::read(&path)
+        .map_err(|err| MemoryError::Corrupt(format!("读取 {} 失败: {err}", path.display())))?;
+    let manifest: ClearTxManifest = serde_json::from_slice(&bytes)
+        .map_err(|err| MemoryError::Corrupt(format!("解析 {} 失败: {err}", path.display())))?;
+    if manifest.format != CLEAR_TX_FORMAT || manifest.version != CLEAR_TX_VERSION {
+        return Err(MemoryError::Corrupt(format!(
+            "{} 不是受支持的 clear_all 事务清单",
+            path.display()
+        )));
+    }
+    if manifest
+        .entries
+        .iter()
+        .any(|entry| !CLEAR_TARGETS.contains(&entry.as_str()))
+    {
+        return Err(MemoryError::Corrupt(format!(
+            "{} 含有非 clear_all 目标的路径",
+            path.display()
+        )));
+    }
+    Ok(manifest)
+}
+
+/// 打开 workspace 时恢复中断的 clear_all 事务。
+///
+/// - `preparing`：尚未提交，把已移走的业务数据全部移回原位；
+/// - `committed`：清理已经提交，仅删除事务备份，业务目录保持为空。
+fn recover_clear_transactions(workspace: &Path) -> Result<()> {
+    let tx_root = workspace.join(CLEAR_TX_DIR);
+    let entries = match fs::read_dir(&tx_root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    let mut dirs = Vec::new();
+    for entry in entries {
+        dirs.push(entry?.path());
+    }
+    dirs.sort();
+    for tx_dir in dirs {
+        if !tx_dir.is_dir() {
+            continue;
+        }
+        let manifest_path = tx_dir.join("manifest.json");
+        if !manifest_path.exists() {
+            // 清单是原子写的；没有清单的目录还没来得及移动任何数据。
+            let _ = fs::remove_dir_all(&tx_dir);
+            continue;
+        }
+        let manifest = load_clear_manifest(&tx_dir)?;
+        if manifest.state == ClearTxState::Preparing {
+            rollback_clear_moves(workspace, &tx_dir, &manifest.entries).map_err(|err| {
+                MemoryError::Io(std::io::Error::other(format!(
+                    "恢复未提交的 clear_all 事务 {} 失败: {err}",
+                    tx_dir.display()
+                )))
+            })?;
+        }
+        // committed 的数据已经不可见；preparing 已完整回滚。备份现在都只是垃圾。
+        let _ = fs::remove_dir_all(&tx_dir);
+    }
+    let _ = fs::remove_dir(&tx_root);
+    Ok(())
+}
 
 /// `full_cleanup` 的结果报告。
 #[derive(Debug, Clone, Serialize)]
@@ -147,6 +288,9 @@ impl MemoryHub {
                 }),
             )?;
         }
+
+        // 必须在加载各 Store 之前完成中断的 clear_all：未提交的恢复旧数据，已提交的保持空。
+        recover_clear_transactions(&workspace)?;
 
         let staging = StagingLog::new(&workspace, config.staging_roll_hours)?;
         let archival = ArchivalStore::new(&workspace)?;
@@ -410,6 +554,15 @@ impl MemoryHub {
         self.knowledge.confirm(doc_id)
     }
 
+    /// 更新一条已有知识的元数据；正文不变。字段语义见 [`KnowledgeUpdate`]。
+    pub fn update_knowledge_metadata(
+        &mut self,
+        doc_id: &str,
+        update: KnowledgeUpdate,
+    ) -> Result<KnowledgeDoc> {
+        self.knowledge.update_metadata(doc_id, update)
+    }
+
     /// 删除一条知识；返回是否确实删除了。
     pub fn remove_knowledge(&mut self, doc_id: &str) -> Result<bool> {
         self.knowledge.remove(doc_id)
@@ -591,17 +744,110 @@ impl MemoryHub {
 
     /// 清空所有业务数据（流水、归档、快照、知识、决策、行为、上下文）。
     ///
-    /// 返回删除的文件总数；workspace 目录、文件锁和 `meta.json` 保留。
+    /// 所有数据路径先被原子 rename 到同一个事务备份目录，全部成功后才写入提交标记；
+    /// 任一步失败会移回原处，内存状态不变。提交成功后重置各 Store 并清理逻辑上已删除的备份。
+    /// 若进程在事务中途退出，下次打开 workspace 会自动回滚未提交事务或完成已提交事务的清理。
+    ///
+    /// 返回被清除的数据文件总数（包含 `context_state.json`；不含目录本身）；
+    /// workspace 目录、文件锁、`meta.json` 与空的数据目录 / 空上下文文件保留。
     pub fn clear_all(&mut self) -> Result<usize> {
-        self.context.clear()?;
-        let mut removed = 0;
-        removed += self.staging.clear_all()?;
-        removed += self.archival.clear_all()?;
-        removed += self.snapshots.clear_all()?;
-        removed += self.knowledge.clear_all()?;
-        removed += self.decisions.clear_all()?;
-        removed += self.behaviors.clear_all()?;
+        let tx_root = self.workspace.join(CLEAR_TX_DIR);
+        fs::create_dir_all(&tx_root)?;
+        let tx_dir = loop {
+            let candidate = tx_root.join(util::unique_hex(16));
+            if !candidate.exists() {
+                break candidate;
+            }
+        };
+        fs::create_dir_all(tx_dir.join("backup"))?;
+
+        let mut entries = Vec::new();
+        let mut removed = 0usize;
+        for target in CLEAR_TARGETS {
+            let path = self.workspace.join(target);
+            match fs::symlink_metadata(&path) {
+                Ok(_) => {
+                    removed += count_files(&path)?;
+                    entries.push(target.to_string());
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let mut manifest = ClearTxManifest {
+            format: CLEAR_TX_FORMAT.to_string(),
+            version: CLEAR_TX_VERSION,
+            state: ClearTxState::Preparing,
+            entries: entries.clone(),
+            created_at: util::now_timestamp(),
+        };
+        let manifest_path = tx_dir.join("manifest.json");
+        util::write_json_atomic(&manifest_path, &manifest)?;
+
+        // staging 可能持有当前文件句柄；Windows 上重命名目录前必须先关闭。
+        self.staging.close();
+        let backup_dir = tx_dir.join("backup");
+        for (index, original) in entries.iter().enumerate() {
+            let source = self.workspace.join(original);
+            let backup = backup_dir.join(format!("b{index}"));
+            if let Err(move_err) = fs::rename(&source, &backup) {
+                return match rollback_clear_moves(&self.workspace, &tx_dir, &entries) {
+                    Ok(()) => {
+                        let _ = fs::remove_dir_all(&tx_dir);
+                        let _ = fs::remove_dir(&tx_root);
+                        Err(move_err.into())
+                    }
+                    Err(rollback_err) => Err(MemoryError::Io(std::io::Error::other(format!(
+                        "clear_all 移动 {} 失败（{move_err}），回滚也失败（{rollback_err}）；事务保留在 {}，重新打开 workspace 会再次尝试恢复",
+                        source.display(),
+                        tx_dir.display()
+                    )))),
+                };
+            }
+        }
+
+        manifest.state = ClearTxState::Committed;
+        if let Err(commit_err) = util::write_json_atomic(&manifest_path, &manifest) {
+            return match rollback_clear_moves(&self.workspace, &tx_dir, &entries) {
+                Ok(()) => {
+                    let _ = fs::remove_dir_all(&tx_dir);
+                    let _ = fs::remove_dir(&tx_root);
+                    Err(commit_err)
+                }
+                Err(rollback_err) => Err(MemoryError::Io(std::io::Error::other(format!(
+                    "clear_all 写提交标记失败（{commit_err}），回滚备份失败（{rollback_err}）；事务保留在 {}，重新打开 workspace 会再次尝试回滚",
+                    tx_dir.display()
+                )))),
+            };
+        }
+
+        // 事务已提交：磁盘上的业务路径已全部移走。现在只重置内存并尽力重建空目录。
+        self.reset_after_clear_commit();
+        let _ = fs::remove_dir_all(&tx_dir);
+        let _ = fs::remove_dir(&tx_root);
         Ok(removed)
+    }
+
+    fn reset_after_clear_commit(&mut self) {
+        // 内存重置本身不可失败；即使随后重建空目录 / 空上下文文件遇到 I/O 错误，
+        // 旧数据也已经提交为“已清除”，不能让调用方误以为还能回滚。
+        self.staging.reset_after_clear();
+        self.archival.reset_after_clear();
+        self.knowledge.reset_after_clear();
+        self.behaviors.reset_after_clear();
+        self.context.reset_after_clear();
+        for dir in [
+            "staging",
+            "archival",
+            "snapshots",
+            "knowledge",
+            "workflow/behaviors",
+            "workflow/reviews",
+        ] {
+            let _ = fs::create_dir_all(self.workspace.join(dir));
+        }
+        // 保留一个空 context_state.json；失败时内存仍是空状态，下一次 open 也可从缺文件恢复为空。
+        let _ = self.context.clear();
     }
 
     /// 总体统计。
@@ -644,5 +890,72 @@ impl MemoryHub {
     pub fn close(&mut self) -> Result<()> {
         self.staging.close();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod clear_transaction_tests {
+    use super::*;
+
+    fn simulate_interrupted_clear(workspace: &Path, state: ClearTxState) {
+        let tx_root = workspace.join(CLEAR_TX_DIR);
+        let tx_dir = tx_root.join("interrupted");
+        let backup = tx_dir.join("backup");
+        fs::create_dir_all(&backup).unwrap();
+        let mut entries = Vec::new();
+        for target in CLEAR_TARGETS {
+            let source = workspace.join(target);
+            if source.exists() {
+                fs::rename(&source, backup.join(format!("b{}", entries.len()))).unwrap();
+                entries.push(target.to_string());
+            }
+        }
+        let manifest = ClearTxManifest {
+            format: CLEAR_TX_FORMAT.to_string(),
+            version: CLEAR_TX_VERSION,
+            state,
+            entries,
+            created_at: "test".to_string(),
+        };
+        util::write_json_atomic(&tx_dir.join("manifest.json"), &manifest).unwrap();
+    }
+
+    fn populated_workspace() -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut hub = MemoryHub::open(dir.path()).unwrap();
+        let doc = hub
+            .remember(RememberRequest::new("事务恢复知识", "lore"))
+            .unwrap()
+            .doc
+            .unwrap();
+        hub.stage_action("事务恢复动作", StageOptions::default())
+            .unwrap();
+        hub.add_to_context("事务恢复上下文", "user").unwrap();
+        hub.close().unwrap();
+        (dir, doc.doc_id)
+    }
+
+    #[test]
+    fn uncommitted_clear_transaction_is_rolled_back_on_open() {
+        let (dir, doc_id) = populated_workspace();
+        simulate_interrupted_clear(dir.path(), ClearTxState::Preparing);
+
+        let hub = MemoryHub::open(dir.path()).unwrap();
+        assert_eq!(hub.get_knowledge(&doc_id).unwrap().text, "事务恢复知识");
+        assert_eq!(hub.read_all_staging().unwrap().len(), 1);
+        assert_eq!(hub.context_info().entry_count, 2);
+        assert!(!dir.path().join(CLEAR_TX_DIR).exists());
+    }
+
+    #[test]
+    fn committed_clear_transaction_discards_backups_on_open() {
+        let (dir, doc_id) = populated_workspace();
+        simulate_interrupted_clear(dir.path(), ClearTxState::Committed);
+
+        let hub = MemoryHub::open(dir.path()).unwrap();
+        assert!(hub.get_knowledge(&doc_id).is_none());
+        assert!(hub.read_all_staging().unwrap().is_empty());
+        assert_eq!(hub.context_info().entry_count, 0);
+        assert!(!dir.path().join(CLEAR_TX_DIR).exists());
     }
 }

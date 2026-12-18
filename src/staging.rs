@@ -401,6 +401,12 @@ impl StagingLog {
         self.last_append = None;
     }
 
+    /// 仅在磁盘数据已由外部事务移走后重置内存；不触碰文件。
+    pub(crate) fn reset_after_clear(&mut self) {
+        self.close();
+        self.counted_lines.clear();
+    }
+
     /// 删除所有临时流水文件并重置内存状态；返回删除的文件数。
     pub fn clear_all(&mut self) -> Result<usize> {
         self.close();

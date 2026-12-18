@@ -242,6 +242,11 @@ impl ContextWindow {
         Ok(cleared)
     }
 
+    /// 仅在磁盘数据已由外部事务移走后重置内存；不触碰文件。
+    pub(crate) fn reset_after_clear(&mut self) {
+        self.state = ContextState::default();
+    }
+
     /// 精确恢复一个上下文状态。
     ///
     /// 恢复会原样替换现有条目（即使超过当前 `max_tokens`，也先完整恢复；

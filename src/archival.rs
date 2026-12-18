@@ -335,6 +335,11 @@ impl ArchivalStore {
         }
         Ok(removed)
     }
+
+    /// 仅在磁盘数据已由外部事务移走后重置内存；不触碰文件。
+    pub(crate) fn reset_after_clear(&mut self) {
+        self.processed.clear();
+    }
 }
 
 #[cfg(test)]

@@ -1,11 +1,24 @@
 # 更新记录
 
-## Unreleased — 二次加固
+## 0.1.2 — 2026-12-18 · 元数据更新、清理事务与诊断协调
+
+### 新增
+
+- **知识元数据更新 API**：新增 `KnowledgeUpdate`、`KnowledgeStore::update_metadata` 与 `MemoryHub::update_knowledge_metadata`。可显式设置 `category / source / provenance / verified / confidence / tags / evidence / vector`，支持清空可选字段；无变化不升 revision，有变化才原子写盘、`revision + 1`、追加 `metadata_updated` 并重建分类 / 标签 / 向量索引。非法输入与写盘失败不改内存；移入已有同文条目的分类会被拒绝。CLI 新增 `agfm knowledge update`（标量、标签及清空 flags；evidence / vector 通过 Rust API）。
+- **可恢复的 `clear_all` 事务**：所有业务数据路径先原子 rename 到 `.agfm-clear-tx` 备份，清单从 `preparing` 提交为 `committed` 后才清内存并删除备份。提交前移动 / 清单写入失败会全部移回原位、内存不变；提交点之后立即重置内存。进程中断后下次打开会自动回滚未提交事务或完成已提交清理。事务目录由打开 workspace 时自动恢复，不删除 `meta.json` / 锁。
+- **诊断与写者协调**：`DoctorReport` 新增 `busy: bool`。独立 `diagnose_workspace` 对已存在的 `.agfm.lock` 取共享锁；有活跃写者时返回 `healthy=false, busy=true, checked_files=0` 的未扫描报告，不再把写入中的 JSONL 尾行误报为损坏。已持锁的 `MemoryHub::doctor` 仍直接扫描。
+
+### 加固
 
 - `clear_context` 在上下文清空保存失败时删除本次自动创建的 `before_context_clear` 快照，避免失败后留下无用快照。
 - 归档扫描在写入前对 `(category, dedup_id)` 做同批去重：同一 staging 文件里重复的合法行只写一条 `ARCHIVE_ENTRY`，重复项计入 `skipped`。
 - 决策审查 ID 从 32 位 `decision_<8hex>` 加长到 64 位 `decision_<16hex>`，并在写盘前检查目标文件未占用，避免覆盖历史审查记录。
-- 新增 3 项回归测试；测试总数 111（37 单元 + 73 集成 + 1 文档）。
+
+### API / 行为变化
+
+- 新增公开导出 `KnowledgeUpdate`；`DoctorReport` 增加 `busy` 字段（JSON 输出同步增加）。
+- `MemoryHub::clear_all` 返回的删除文件数现在统计事务移动的全部数据文件（含 `context_state.json`），并保留空目录结构与空上下文文件。
+- 新增 7 项回归测试；测试总数 118（39 单元 + 78 集成 + 1 文档）。README / DESIGN 同步更新。
 
 ## 0.1.1 — 2026-12-17 · 数据安全与体检修复
 

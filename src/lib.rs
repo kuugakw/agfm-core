@@ -48,8 +48,8 @@ pub use doctor::{diagnose_workspace, DoctorReport, HealthIssue};
 pub use error::{MemoryError, Result};
 pub use hub::{CleanupReport, HubStats, MemoryHub, FORMAT_NAME, SCHEMA_VERSION};
 pub use knowledge::{
-    ConflictReason, Evidence, KnowledgeChange, KnowledgeDoc, KnowledgeStore, RememberRequest,
-    RememberResult, RememberStatus, SearchHit, SearchOptions,
+    ConflictReason, Evidence, KnowledgeChange, KnowledgeDoc, KnowledgeStore, KnowledgeUpdate,
+    RememberRequest, RememberResult, RememberStatus, SearchHit, SearchOptions,
 };
 pub use model::{
     ArchiveCategory, BehaviorStatus, CoarseType, Provenance, ReviewOutcome, RiskLevel, SearchMode,

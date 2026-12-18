@@ -2,6 +2,7 @@
 //!
 //! 诊断入口 [`diagnose_workspace`] 不构造 `MemoryHub`、不取独占锁、不创建目录或文件，
 //! 因而在 `meta.json` / `context_state.json` 已损坏时仍然能给出报告。
+//! 有活跃写者时只返回 `busy = true` 的“未扫描”报告，绝不会把写者正在追加的尾行误报为损坏。
 //! 引擎读取时会跳过坏行以保证可用性；这里的诊断则把这些“被跳过的东西”明确列出来。
 
 use std::fs;
@@ -17,6 +18,7 @@ use crate::decision::DecisionReview;
 use crate::error::Result;
 use crate::hub::{FORMAT_NAME, SCHEMA_VERSION};
 use crate::knowledge::KnowledgeDoc;
+use crate::lock::{try_shared_for_diagnostics, DiagnosticLock};
 use crate::snapshot::Snapshot;
 use crate::staging::StagingRecord;
 
@@ -38,6 +40,8 @@ pub struct HealthIssue {
 pub struct DoctorReport {
     /// 是否没有任何问题。
     pub healthy: bool,
+    /// workspace 正被活跃写者占用，本次没有扫描；不是数据损坏。
+    pub busy: bool,
     /// 实际读取检查的文件数。
     pub checked_files: usize,
     /// 发现的问题列表。
@@ -311,11 +315,50 @@ fn check_context_file(
     }
 }
 
+fn busy_report() -> DoctorReport {
+    DoctorReport {
+        healthy: false,
+        busy: true,
+        checked_files: 0,
+        issues: vec![HealthIssue {
+            layer: "workspace".to_string(),
+            path: ".".to_string(),
+            line: None,
+            message: "workspace 正被活跃写者占用，本次未扫描；请在写者关闭后重试".to_string(),
+        }],
+    }
+}
+
 /// 独立、只读地诊断一个 workspace。
 ///
-/// 不要求 workspace 已初始化，不获取独占锁，也不会创建或修改任何文件。
+/// 不要求 workspace 已初始化，不获取独占锁，不创建目录或文件，也不修改文件内容。
+/// 它会尝试取得已存在锁文件的共享锁，使扫描期间写者不能同时写入；若已有活跃写者，
+/// 返回 `busy = true`、`checked_files = 0` 的未扫描报告，而不是误报正在写入的尾行为损坏。
 /// 不存在、不是目录、元数据不合法、任一数据目录不可读都会作为 issue 报告。
 pub fn diagnose_workspace(workspace: impl AsRef<Path>) -> DoctorReport {
+    let root = workspace.as_ref();
+    let _guard = match try_shared_for_diagnostics(root) {
+        Ok(DiagnosticLock::WriterActive) => return busy_report(),
+        Ok(DiagnosticLock::Acquired(file)) => Some(file),
+        Ok(DiagnosticLock::NoLockFile) => None,
+        Err(err) => {
+            return DoctorReport {
+                healthy: false,
+                busy: false,
+                checked_files: 0,
+                issues: vec![HealthIssue {
+                    layer: "workspace".to_string(),
+                    path: ".".to_string(),
+                    line: None,
+                    message: format!("无法探测 workspace 锁，未执行扫描: {err}"),
+                }],
+            };
+        }
+    };
+    diagnose_workspace_unlocked(root)
+}
+
+fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
     let root = workspace.as_ref();
     let mut issues = Vec::new();
     let mut checked = 0usize;
@@ -333,6 +376,7 @@ pub fn diagnose_workspace(workspace: impl AsRef<Path>) -> DoctorReport {
             );
             return DoctorReport {
                 healthy: false,
+                busy: false,
                 checked_files: checked,
                 issues,
             };
@@ -348,6 +392,7 @@ pub fn diagnose_workspace(workspace: impl AsRef<Path>) -> DoctorReport {
             );
             return DoctorReport {
                 healthy: false,
+                busy: false,
                 checked_files: checked,
                 issues,
             };
@@ -455,6 +500,7 @@ pub fn diagnose_workspace(workspace: impl AsRef<Path>) -> DoctorReport {
 
     DoctorReport {
         healthy: issues.is_empty(),
+        busy: false,
         checked_files: checked,
         issues,
     }
@@ -462,5 +508,5 @@ pub fn diagnose_workspace(workspace: impl AsRef<Path>) -> DoctorReport {
 
 /// `MemoryHub::doctor()` 的实现；转调只读诊断入口。
 pub(crate) fn check(workspace: &Path) -> Result<DoctorReport> {
-    Ok(diagnose_workspace(workspace))
+    Ok(diagnose_workspace_unlocked(workspace))
 }
