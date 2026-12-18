@@ -13,7 +13,7 @@
 
 **仓库**：<https://github.com/kuugakw/ai-game-for-memory> · **crate**：`ai-game-for-memory` · **库导入名**：`ai_game_for_memory` · **命令行**：`agfm`
 
-> 当前版本 **0.1.1**（[GitHub Release](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.1) · [crates.io](https://crates.io/crates/ai-game-for-memory/0.1.1)）。`main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。
+> 最新发布版本 **0.1.1**（[GitHub Release](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.1) · [crates.io](https://crates.io/crates/ai-game-for-memory/0.1.1)）；`main` 还包含少量待发布的二次加固改动（见 CHANGELOG 的 Unreleased）。`main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。
 
 ---
 
@@ -50,7 +50,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 
 | 原型 | Rust 版 | 来自哪里的经验 |
 |---|---|---|
-| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 108 个测试 + CI | 工程化 |
+| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 111 个测试 + CI | 工程化 |
 | 状态直接用 `open(..., "w")` 写 | 所有 JSON 状态 **原子写**（临时文件 + `sync_all` + rename） | 崩溃安全 |
 | 无并发保护 | 每个 workspace 打开时获取**操作系统级独占文件锁** | 单写者是硬约束 |
 | 错误打印一行然后吞掉 | 库返回 [`MemoryError`](src/error.rs)，读取坏行时跳过但 `doctor()` 可查 | 诚实报错 |
@@ -355,7 +355,7 @@ assert!(review.approved);
 
 `thesis_weight / antithesis_weight / risk_adjusted_score / risk_multiplier / thesis_length / antithesis_length`
 仍然会被计算并保存在 `audit` 里，但 `audit.advisory_only` 恒为 `true`，**不参与任何判定**——把理由写长不能改变结论。
-每条审查（包括自动放行）都会原子写入 `workflow/reviews/<decision_id>.json`。
+每条审查（包括自动放行）都会原子写入 `workflow/reviews/<decision_id>.json`；ID 为 `decision_` + 16 位十六进制（64 位），写盘前还会检查文件名未占用，避免覆盖已有审查记录。
 
 > ⚠️ 这是**流程约束**，不是安全边界：`risk_level`、`irreversible` 都是调用方声明的。宿主（尤其
 > 暴露给 LLM 工具时）必须确保声明诚实；真正的不可逆操作仍应配合备份 / 权限 / 人工授权。
@@ -441,7 +441,7 @@ my_workspace/
 │   └── k_921036f3a1b2_3f6a1c2d.json
 └── workflow/
     ├── behaviors/<stem>_<hash>.json
-    ├── reviews/decision_<8hex>.json
+    ├── reviews/decision_<16hex>.json
     └── transitions.log
 ```
 
@@ -497,7 +497,7 @@ cargo test
 cargo run --example demo
 ```
 
-测试共 **108** 项：37 个单元测试 + 70 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
+测试共 **111** 项：37 个单元测试 + 73 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
 
 - 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
 - 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；

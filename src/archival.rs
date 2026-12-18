@@ -182,6 +182,7 @@ impl ArchivalStore {
             ..ArchivalStats::default()
         };
         let mut pending: Vec<(&StagingRecord, ArchiveCategory)> = Vec::new();
+        let mut queued: HashSet<(ArchiveCategory, String)> = HashSet::new();
         for record in &scan.records {
             if record.dedup_id.is_empty() {
                 stats.failed += 1;
@@ -189,6 +190,12 @@ impl ArchivalStore {
             }
             let target = category.unwrap_or_else(|| record.coarse_type.archive_category());
             if self.is_processed(target, &record.dedup_id)? {
+                stats.skipped += 1;
+                continue;
+            }
+            // 同一批 scan 里可能出现重复的 dedup_id（复制行 / 重放文件）；
+            // 先去重再分组，否则一次 append 会写入两条相同 ARCHIVE_ENTRY。
+            if !queued.insert((target, record.dedup_id.clone())) {
                 stats.skipped += 1;
                 continue;
             }

@@ -271,7 +271,16 @@ impl DecisionStore {
 
         let audit = audit_weights(&thesis, &antithesis, risk, gate);
         let timestamp = util::now_timestamp();
-        let decision_id = format!("decision_{}", util::unique_hex(8));
+        // 64 位标识降低碰撞，再在写盘前确认文件名未占用，避免覆盖历史审查记录。
+        let decision_id = loop {
+            let candidate = format!("decision_{}", util::unique_hex(16));
+            let candidate_path = self
+                .reviews_dir
+                .join(format!("{}.json", util::safe_stem(&candidate, "decision")));
+            if !candidate_path.exists() {
+                break candidate;
+            }
+        };
         let review = DecisionReview {
             decision_id: decision_id.clone(),
             decision_text,

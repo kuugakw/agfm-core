@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use ai_game_for_memory::{
-    diagnose_workspace, BehaviorStatus, MemoryError, RememberRequest, RememberStatus, SearchMode,
-    SearchOptions, StageOptions,
+    diagnose_workspace, BehaviorStatus, DecisionRequest, MemoryError, RememberRequest,
+    RememberStatus, RiskLevel, SearchMode, SearchOptions, StageOptions,
 };
 
 use common::{open_hub, open_hub_with, temp_workspace};
@@ -111,6 +111,69 @@ fn context_and_stage_rollback_when_context_cannot_be_saved() {
     fs::remove_dir(&context_path).unwrap();
     assert!(hub.clear_context(Some(false)).unwrap() > 0);
     assert_eq!(hub.context_info().entry_count, 0);
+}
+
+#[test]
+fn clear_context_rolls_back_auto_snapshot_when_clear_cannot_be_saved() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.add_to_context("保留这条上下文", "user").unwrap();
+    let context_path = dir.path().join("context_state.json");
+    fs::remove_file(&context_path).unwrap();
+    fs::create_dir(&context_path).unwrap();
+
+    assert!(hub.clear_context(Some(true)).is_err());
+    assert_eq!(hub.context_info().entry_count, 1);
+    assert!(
+        hub.list_snapshots().unwrap().is_empty(),
+        "清空失败时不应留下自动快照"
+    );
+
+    fs::remove_dir(&context_path).unwrap();
+    assert!(hub.clear_context(Some(true)).unwrap() > 0);
+    assert_eq!(hub.context_info().entry_count, 0);
+    assert_eq!(hub.list_snapshots().unwrap().len(), 1);
+}
+
+#[test]
+fn duplicate_staging_lines_in_same_scan_are_archived_once() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.stage_action("重复行测试", StageOptions::default())
+        .unwrap();
+    let path = PathBuf::from(hub.stats().unwrap().active_staging_file.unwrap());
+    let line = fs::read_to_string(&path).unwrap();
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(line.as_bytes()).unwrap();
+    drop(file);
+    assert_eq!(hub.scan_staging().unwrap().records.len(), 2);
+
+    let stats = hub.process_archival(None).unwrap();
+    assert_eq!(stats.archived, 1);
+    assert_eq!(stats.skipped, 1);
+    assert_eq!(hub.get_archived_count(None).unwrap(), 1);
+}
+
+#[test]
+fn decision_ids_use_64_bit_tokens_and_do_not_repeat() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let first = hub
+        .review_decision(DecisionRequest::new("低风险操作一", RiskLevel::Low))
+        .unwrap();
+    let second = hub
+        .review_decision(DecisionRequest::new("低风险操作二", RiskLevel::Low))
+        .unwrap();
+    assert_eq!(
+        first.decision_id.strip_prefix("decision_").unwrap().len(),
+        16
+    );
+    assert_ne!(first.decision_id, second.decision_id);
+    assert!(first
+        .decision_id
+        .chars()
+        .skip("decision_".len())
+        .all(|ch| ch.is_ascii_hexdigit()));
 }
 
 #[test]

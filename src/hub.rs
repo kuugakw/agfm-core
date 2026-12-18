@@ -495,16 +495,33 @@ impl MemoryHub {
     /// `create_snapshot = None` 时遵循配置 `snapshot_on_context_clear`。
     pub fn clear_context(&mut self, create_snapshot: Option<bool>) -> Result<usize> {
         let should_snapshot = create_snapshot.unwrap_or(self.config.snapshot_on_context_clear);
-        if should_snapshot {
+        let created = if should_snapshot {
             let state = json!({
                 "context_tokens": self.context.current_tokens(),
                 "context_entries": self.context.entry_count(),
             });
             let context = Some(SnapshotContext::State(self.context.state()));
-            self.snapshots
-                .create("before_context_clear", &state, context, None)?;
+            Some(
+                self.snapshots
+                    .create("before_context_clear", &state, context, None)?,
+            )
+        } else {
+            None
+        };
+        match self.context.clear() {
+            Ok(cleared) => Ok(cleared),
+            Err(err) => {
+                // 上下文没有真正清空时，不应留下一个只会让下一次清理重复堆积的自动快照。
+                if let Some(meta) = created {
+                    if let Err(rollback_err) = self.snapshots.delete(&meta.snapshot_id) {
+                        return Err(MemoryError::Io(std::io::Error::other(format!(
+                            "上下文清空失败（{err}），且回滚自动快照失败（{rollback_err}）"
+                        ))));
+                    }
+                }
+                Err(err)
+            }
         }
-        self.context.clear()
     }
 
     // ------------------------------------------------------------------
