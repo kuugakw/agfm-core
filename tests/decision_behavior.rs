@@ -2,7 +2,7 @@ mod common;
 
 use std::fs;
 
-use ai_game_for_memory::{
+use agfm_core::{
     BehaviorStatus, DecisionGate, DecisionRequest, MemoryError, ReviewOutcome, RiskLevel,
 };
 
@@ -13,7 +13,7 @@ fn low_risk_is_auto_approved_and_recorded() {
     let dir = temp_workspace();
     let mut hub = open_hub(&dir);
     let review = hub
-        .review_decision(DecisionRequest::new("整理背包", RiskLevel::Low))
+        .review_decision(DecisionRequest::new("整理项目文件", RiskLevel::Low))
         .unwrap();
     assert_eq!(review.outcome, ReviewOutcome::Approved);
     assert!(review.approved);
@@ -47,7 +47,7 @@ fn high_risk_requires_both_sides_then_a_reversibility_declaration() {
     let mut hub = open_hub(&dir);
 
     let missing_both = hub
-        .review_decision(DecisionRequest::new("删除存档", RiskLevel::High))
+        .review_decision(DecisionRequest::new("删除配置", RiskLevel::High))
         .unwrap();
     assert_eq!(missing_both.outcome, ReviewOutcome::NeedsMoreInfo);
     assert_eq!(missing_both.audit.gate, DecisionGate::MissingSides);
@@ -55,14 +55,14 @@ fn high_risk_requires_both_sides_then_a_reversibility_declaration() {
     assert!(!missing_both.approved);
 
     let missing_one = hub
-        .review_decision(DecisionRequest::new("删除存档", RiskLevel::High).thesis("释放空间"))
+        .review_decision(DecisionRequest::new("删除配置", RiskLevel::High).thesis("释放空间"))
         .unwrap();
     assert_eq!(missing_one.outcome, ReviewOutcome::NeedsMoreInfo);
     assert_eq!(missing_one.audit.gate, DecisionGate::MissingSides);
 
     let with_both = hub
         .review_decision(
-            DecisionRequest::new("删除存档", RiskLevel::High)
+            DecisionRequest::new("删除配置", RiskLevel::High)
                 .thesis("释放空间")
                 .antithesis("可能丢失进度"),
         )
@@ -78,7 +78,7 @@ fn irreversible_true_is_rejected_even_for_low_risk_and_verbose_thesis() {
     let mut hub = open_hub(&dir);
     let review = hub
         .review_decision(
-            DecisionRequest::new("删除所有存档", RiskLevel::Low)
+            DecisionRequest::new("删除全部配置", RiskLevel::Low)
                 .thesis("理由".repeat(1000))
                 .antithesis("小")
                 .irreversible(true),
@@ -101,14 +101,14 @@ fn reason_length_no_longer_changes_the_outcome() {
     // 同样缺失可逆性声明：一篇长正面理由和一篇短正面理由都得到 needs_more_info
     let verbose = hub
         .review_decision(
-            DecisionRequest::new("覆盖旧存档", RiskLevel::High)
+            DecisionRequest::new("覆盖旧配置", RiskLevel::High)
                 .thesis("支持".repeat(500))
                 .antithesis("风险"),
         )
         .unwrap();
     let terse = hub
         .review_decision(
-            DecisionRequest::new("覆盖旧存档", RiskLevel::High)
+            DecisionRequest::new("覆盖旧配置", RiskLevel::High)
                 .thesis("支持")
                 .antithesis("风险"),
         )
@@ -120,7 +120,7 @@ fn reason_length_no_longer_changes_the_outcome() {
     // 同样声明可逆并给出恢复路径：无论理由长短都批准
     let verbose_ok = hub
         .review_decision(
-            DecisionRequest::new("覆盖旧存档", RiskLevel::High)
+            DecisionRequest::new("覆盖旧配置", RiskLevel::High)
                 .thesis("支持".repeat(500))
                 .antithesis("风险")
                 .irreversible(false)
@@ -129,7 +129,7 @@ fn reason_length_no_longer_changes_the_outcome() {
         .unwrap();
     let terse_ok = hub
         .review_decision(
-            DecisionRequest::new("覆盖旧存档", RiskLevel::High)
+            DecisionRequest::new("覆盖旧配置", RiskLevel::High)
                 .thesis("支持")
                 .antithesis("风险")
                 .irreversible(false)
@@ -283,7 +283,7 @@ fn behaviors_persist_across_reopen() {
         hub.register_behavior(
             "greet_player",
             "挥手 → 询问来意",
-            "NPC 初见",
+            "Agent 初见",
             BehaviorStatus::InProgress,
         )
         .unwrap();
@@ -292,7 +292,7 @@ fn behaviors_persist_across_reopen() {
     let mut hub = open_hub(&dir);
     let behavior = hub.get_behavior("greet_player").unwrap();
     assert_eq!(behavior.status, BehaviorStatus::Retired);
-    assert_eq!(behavior.description, "NPC 初见");
+    assert_eq!(behavior.description, "Agent 初见");
     // 重新激活，日志追加在旧日志之后
     assert!(hub.activate_behavior("greet_player").unwrap());
     let log = fs::read_to_string(dir.path().join("workflow/transitions.log")).unwrap();

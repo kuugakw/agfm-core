@@ -2,7 +2,7 @@ mod common;
 
 use std::fs;
 
-use ai_game_for_memory::{
+use agfm_core::{
     BehaviorStatus, Config, DecisionRequest, MemoryError, RememberRequest, RiskLevel,
     SearchOptions, StageOptions,
 };
@@ -13,7 +13,7 @@ use common::{open_hub, temp_workspace};
 fn workspace_is_exclusively_locked_and_released_on_drop() {
     let dir = temp_workspace();
     let mut hub = open_hub(&dir);
-    match ai_game_for_memory::MemoryHub::open(dir.path()) {
+    match agfm_core::MemoryHub::open(dir.path()) {
         Err(MemoryError::Locked(_)) => {}
         Ok(_) => panic!("第二个实例不应能打开同一个 workspace"),
         Err(other) => panic!("expected Locked, got {other:?}"),
@@ -31,14 +31,14 @@ fn workspace_is_exclusively_locked_and_released_on_drop() {
 fn invalid_config_is_rejected_and_does_not_hold_lock() {
     let dir = temp_workspace();
     let config = Config::new(dir.path()).with_rag_top_k(0);
-    match ai_game_for_memory::MemoryHub::with_config(config) {
+    match agfm_core::MemoryHub::with_config(config) {
         Err(MemoryError::Config(_)) => {}
         Ok(_) => panic!("expected config error"),
         Err(other) => panic!("expected Config error, got {other:?}"),
     }
     let bad = Config::new(dir.path()).with_context_max_tokens(0);
     assert!(matches!(
-        ai_game_for_memory::MemoryHub::with_config(bad),
+        agfm_core::MemoryHub::with_config(bad),
         Err(MemoryError::Config(_))
     ));
     // 失败的打开不应留下锁
@@ -55,17 +55,43 @@ fn meta_file_is_created_and_newer_schema_is_rejected() {
     assert!(meta_path.exists());
     let meta: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&meta_path).unwrap()).unwrap();
-    assert_eq!(meta["format"], "ai-game-for-memory");
+    assert_eq!(meta["format"], agfm_core::FORMAT_NAME);
     assert_eq!(meta["schema_version"], 1);
 
     let mut newer = meta.clone();
     newer["schema_version"] = serde_json::json!(999);
     fs::write(&meta_path, serde_json::to_vec(&newer).unwrap()).unwrap();
-    match ai_game_for_memory::MemoryHub::open(dir.path()) {
+    match agfm_core::MemoryHub::open(dir.path()) {
         Err(MemoryError::UnsupportedFormat(_)) => {}
         Ok(_) => panic!("不应打开更高版本的格式"),
         Err(other) => panic!("expected UnsupportedFormat, got {other:?}"),
     }
+}
+
+#[test]
+fn legacy_workspace_format_remains_readable_and_healthy() {
+    let dir = temp_workspace();
+    {
+        let _hub = open_hub(&dir);
+    }
+    let meta_path = dir.path().join("meta.json");
+    let mut meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&meta_path).unwrap()).unwrap();
+    meta["format"] = serde_json::json!(agfm_core::LEGACY_FORMAT_NAME);
+    fs::write(&meta_path, serde_json::to_vec(&meta).unwrap()).unwrap();
+
+    let mut hub = open_hub(&dir);
+    hub.stage_action("旧 workspace 仍可写入", StageOptions::default())
+        .unwrap();
+    assert_eq!(hub.read_all_staging().unwrap().len(), 1);
+    drop(hub);
+    let report = agfm_core::diagnose_workspace(dir.path());
+    assert!(report.healthy, "{:?}", report.issues);
+
+    // 打开旧 workspace 不应擅自改写标识，旧二进制仍可回退读取同一份数据。
+    let after: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&meta_path).unwrap()).unwrap();
+    assert_eq!(after["format"], agfm_core::LEGACY_FORMAT_NAME);
 }
 
 #[test]
@@ -84,9 +110,9 @@ fn stats_aggregate_every_layer() {
     hub.stage_action("动作一", StageOptions::default()).unwrap();
     hub.stage_error("错误一", StageOptions::default()).unwrap();
     hub.process_archival(None).unwrap();
-    hub.remember(RememberRequest::new("世界事实一", "world_facts"))
+    hub.remember(RememberRequest::new("世界事实一", "project_facts"))
         .unwrap();
-    hub.remember(RememberRequest::new("NPC 事实一", "npc_facts"))
+    hub.remember(RememberRequest::new("Agent 事实一", "agent_facts"))
         .unwrap();
     hub.create_snapshot("s1", Some(serde_json::json!({"a": 1})), false, None)
         .unwrap();
@@ -99,8 +125,8 @@ fn stats_aggregate_every_layer() {
     assert_eq!(stats.archived_by_category.get("errors_fixes"), Some(&1));
     assert_eq!(stats.snapshots, 1);
     assert_eq!(stats.knowledge_docs, 2);
-    assert_eq!(stats.knowledge_by_category.get("world_facts"), Some(&1));
-    assert_eq!(stats.knowledge_by_category.get("npc_facts"), Some(&1));
+    assert_eq!(stats.knowledge_by_category.get("project_facts"), Some(&1));
+    assert_eq!(stats.knowledge_by_category.get("agent_facts"), Some(&1));
     assert_eq!(stats.behaviors, 1);
     assert_eq!(stats.context.entry_count, 2);
     assert!(stats.context.current_tokens > 0);
@@ -269,7 +295,7 @@ fn standalone_doctor_reports_busy_while_hub_active_and_scans_after_close() {
     hub.stage_action("写入中的流水", StageOptions::default())
         .unwrap();
 
-    let busy = ai_game_for_memory::diagnose_workspace(dir.path());
+    let busy = agfm_core::diagnose_workspace(dir.path());
     assert!(!busy.healthy);
     assert!(busy.busy);
     assert_eq!(busy.checked_files, 0);
@@ -285,7 +311,7 @@ fn standalone_doctor_reports_busy_while_hub_active_and_scans_after_close() {
 
     hub.close().unwrap();
     drop(hub);
-    let after = ai_game_for_memory::diagnose_workspace(dir.path());
+    let after = agfm_core::diagnose_workspace(dir.path());
     assert!(after.healthy, "issues: {:?}", after.issues);
     assert!(!after.busy);
     assert!(after.checked_files > 0);

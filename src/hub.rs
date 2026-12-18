@@ -41,8 +41,10 @@ use crate::util;
 
 /// 当前磁盘格式版本；出现在 `<workspace>/meta.json`。
 pub const SCHEMA_VERSION: u64 = 1;
-/// 磁盘格式的标识名。
-pub const FORMAT_NAME: &str = "ai-game-for-memory";
+/// 当前磁盘格式的标识名。
+pub const FORMAT_NAME: &str = "agfm-core";
+/// 更名前的磁盘格式标识。已有 workspace 继续可读，不需要手工改 `meta.json`。
+pub const LEGACY_FORMAT_NAME: &str = "ai-game-for-memory";
 /// `clear_all` 的事务目录；位于 workspace 根下，不属于业务数据。
 const CLEAR_TX_DIR: &str = ".agfm-clear-tx";
 const CLEAR_TX_FORMAT: &str = "agfm-clear-transaction";
@@ -58,6 +60,11 @@ const CLEAR_TARGETS: [&str; 8] = [
     "workflow/transitions.log",
     "context_state.json",
 ];
+
+/// 返回磁盘格式标识是否受支持。除当前名称外，也接受旧包名写入的 workspace。
+pub(crate) fn is_supported_format(name: &str) -> bool {
+    name == FORMAT_NAME || name == LEGACY_FORMAT_NAME
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -257,10 +264,11 @@ impl MemoryHub {
             let meta: Value = serde_json::from_slice(&bytes).map_err(|err| {
                 MemoryError::Corrupt(format!("解析 {} 失败: {err}", meta_path.display()))
             })?;
-            if meta.get("format").and_then(Value::as_str) != Some(FORMAT_NAME) {
+            let format = meta.get("format").and_then(Value::as_str);
+            if format.is_none_or(|name| !is_supported_format(name)) {
                 return Err(MemoryError::Corrupt(format!(
-                    "{} 的 format 不是 {FORMAT_NAME}",
-                    meta_path.display()
+                    "{} 的 format 不受支持（当前为 {FORMAT_NAME}，兼容 {LEGACY_FORMAT_NAME}）",
+                    meta_path.display(),
                 )));
             }
             let version = meta

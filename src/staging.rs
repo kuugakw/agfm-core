@@ -26,7 +26,7 @@ use crate::util;
 /// 其余为 `pending` / `low`）。
 #[derive(Debug, Clone, Default)]
 pub struct StageOptions {
-    /// 来源标识，如 `gui`、`dialogue`、`npc_ai`。
+    /// 来源标识，如 `gui`、`dialogue`、`agent`。
     pub source: String,
     /// 验证状态；`None` 使用该类型默认值。
     pub verify_status: Option<VerifyStatus>,

@@ -1,38 +1,38 @@
-# AI Game for Memory
+# AGFM Core
 
-[![tests](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/ai-game-for-memory/actions/workflows/tests.yml)
+[![tests](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.1.2-blue.svg)](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.2)
-[![crates.io](https://img.shields.io/crates/v/ai-game-for-memory.svg)](https://crates.io/crates/ai-game-for-memory)
+[![Release](https://img.shields.io/badge/release-0.1.0-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.1.0)
+[![crates.io](https://img.shields.io/crates/v/agfm-core.svg)](https://crates.io/crates/agfm-core)
 
-> 给**本地 / 离线 AI 应用与游戏**用的分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
+> 给**本地 / 离线 AI 应用与 Agent**用的通用分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
 >
 > 上下文有上界，记忆无上界；状态用快照精确恢复，知识用本地检索按需取出；模型自述默认未确认，
 > 冲突改写必须先确认；高风险决策按结构闸门审查——不是按谁的文笔更长。
 
-**仓库**：<https://github.com/kuugakw/ai-game-for-memory> · **crate**：`ai-game-for-memory` · **库导入名**：`ai_game_for_memory` · **命令行**：`agfm`
+**仓库**：<https://github.com/kuugakw/agfm-core> · **crate**：`agfm-core` · **库导入名**：`agfm_core` · **命令行**：`agfm`
 
-> 最新发布版本 **0.1.2**（[GitHub Release](https://github.com/kuugakw/ai-game-for-memory/releases/tag/v0.1.2) · [crates.io](https://crates.io/crates/ai-game-for-memory/0.1.2)）。`main` 分支是 Rust 实现；Python 原型保留在 `prototype` 分支，只作参考、不再更新。
+> 本版是 **AGFM Core 0.1.0**，从 `ai-game-for-memory 0.1.2` 的通用引擎派生，在本仓库独立演进。原仓库与原包继续保留，两条线并行开发。`main` 是 Rust 主线；冻结的 Python 原型保留在 `prototype` 分支，只作参考、不再更新。
 
 ---
 
 ## 这是什么
 
-`ai-game-for-memory` 是一个可以嵌进**单机游戏、游戏服务器、离线 Agent、桌面本地 AI** 的记忆层：
+`agfm-core` 是一个可以嵌进**离线 Agent、桌面本地 AI、本地服务与其它离线应用**的通用记忆层。它不绑定任何业务领域，只通过宿主传入的动作、事实、决策与状态工作：
 
 ```text
-游戏 / 本地 AI 宿主
+本地 AI 应用 / Agent 宿主
    │  写入动作、对话、事实、决策、状态
    ▼
 MemoryHub（Rust 库 / agfm CLI）
    ├── 临时流水 staging   每一刻发生了什么（追加写 JSONL，按小时滚动）
    ├── 分类归档 archival  按粗分类整理后的档案（幂等、可重放）
-   ├── 快照 snapshots     任意状态的精确存档 / 精确恢复
-   ├── 知识库 knowledge   世界事实、NPC 设定、错误修复……可检索、可审查、可更新
+   ├── 快照 snapshots     任意状态的精确快照 / 精确恢复
+   ├── 知识库 knowledge   领域事实、应用设定、错误修复……可检索、可审查、可更新
    ├── 决策审查 decisions 高风险动作的正反合 + 可逆性 / 恢复路径闸门
    ├── 行为三态 behaviors 可复用、可完成、可退场的做事方法
-   └── 上下文 context     有 token 上界的当前窗口，清空前自动存档
+   └── 上下文 context     有 token 上界的当前窗口，清空前自动快照
 ```
 
 它**不是**：
@@ -50,7 +50,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 
 | 原型 | Rust 版 | 来自哪里的经验 |
 |---|---|---|
-| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 118 个测试 + CI | 工程化 |
+| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 119 个测试 + CI | 工程化 |
 | 状态直接用 `open(..., "w")` 写 | 所有 JSON 状态 **原子写**（临时文件 + `sync_all` + rename） | 崩溃安全 |
 | 无并发保护 | 每个 workspace 打开时获取**操作系统级独占文件锁** | 单写者是硬约束 |
 | 错误打印一行然后吞掉 | 库返回 [`MemoryError`](src/error.rs)，读取坏行时跳过但 `doctor()` 可查 | 诚实报错 |
@@ -69,8 +69,8 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 NAS / Git 同步、SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH 会话日志修复、
 自动注入与上下文续接包。
 
-适用范围不同：插件管理**一个项目里多个对话**的长期协作记忆；本 crate 面向**一个游戏存档 / 一个 NPC /
-一个离线 Agent 实例**的可嵌入记忆。需要多实例 / 多角色时，由宿主为每个角色或存档开一个 workspace，
+适用范围不同：插件管理**一个项目里多个对话**的长期协作记忆；本 crate 面向**一个项目 / 一个用户 /
+一个离线 Agent 实例**的可嵌入记忆。需要多实例 / 多租户时，由宿主为每个项目、用户或实例开一个 workspace，
 在宿主层做范围与权限控制。后续是否增加显式的命名空间 / 作用域，见 [`docs/DESIGN.md`](docs/DESIGN.md)。
 
 ---
@@ -82,28 +82,28 @@ NAS / Git 同步、SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH �
 ```toml
 # Cargo.toml
 [dependencies]
-ai-game-for-memory = "0.1.2"
+agfm-core = "0.1.0"
 
 # 或直接依赖 GitHub tag / 本地仓库：
-# ai-game-for-memory = { git = "https://github.com/kuugakw/ai-game-for-memory", tag = "v0.1.2" }
-# ai-game-for-memory = { path = "../ai-game-for-memory" }
+# agfm-core = { git = "https://github.com/kuugakw/agfm-core", tag = "agfm-core-v0.1.0" }
+# agfm-core = { path = "../agfm-core" }
 ```
 
 ```rust
-use ai_game_for_memory::{
+use agfm_core::{
     Config, DecisionRequest, KnowledgeUpdate, MemoryHub, RememberRequest, RiskLevel, SearchOptions,
     StageOptions,
 };
 
-fn main() -> Result<(), ai_game_for_memory::MemoryError> {
-    // 每个存档 / NPC 一个 workspace；同目录只允许一个实例打开
-    let mut hub = MemoryHub::open("save_001_memory")?;
-    // 或者：MemoryHub::with_config(Config::new("save_001_memory")
+fn main() -> Result<(), agfm_core::MemoryError> {
+    // 每个项目 / 用户一个 workspace；同目录只允许一个实例打开
+    let mut hub = MemoryHub::open("project_001_memory")?;
+    // 或者：MemoryHub::with_config(Config::new("project_001_memory")
     //     .with_context_max_tokens(8_000).with_rag_top_k(3))?
 
     // ① 临时流水：动作、错误、推理……写下来，同时进入上下文窗口
-    hub.stage_action("进入酒馆", StageOptions::default().source("game_loop"))?;
-    hub.stage_error("存档写入超时", StageOptions::default().source("save_api"))?;
+    hub.stage_action("打开设置页", StageOptions::default().source("app_loop"))?;
+    hub.stage_error("保存配置超时", StageOptions::default().source("config_api"))?;
 
     // ② 归档：按粗分类幂等路由；重复调用不会写重复条目
     let stats = hub.process_archival(None)?;
@@ -111,9 +111,9 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
 
     // ③ 知识：默认是“模型自述、未确认”，检索时会降权
     let created = hub.remember(
-        RememberRequest::new("酒馆老板叫老约翰", "world_facts")
+        RememberRequest::new("项目默认端口是 8080", "project_facts")
             .source("dialogue")
-            .tag("tavern"),
+            .tag("network"),
     )?;
     let doc = created.doc.expect("created 一定带 doc");
 
@@ -122,33 +122,33 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
         &doc.doc_id,
         KnowledgeUpdate::new()
             .confidence(0.95)
-            .tags(["tavern", "owner"]),
+            .tags(["network", "port"]),
     )?;
     println!("metadata revision={}", curated.revision);
 
     // 用户 / 宿主确认之后才升级可信度（verified=true, provenance=user）
     hub.confirm_knowledge(&doc.doc_id)?;
 
-    // 冲突闸门：改口说“叫小约翰”不会直接覆盖——先返回 needs_confirmation
-    let blocked = hub.remember(RememberRequest::new("酒馆老板叫小约翰", "world_facts"))?;
+    // 冲突闸门：后续说法“端口是 9090”不会直接覆盖——先返回 needs_confirmation
+    let blocked = hub.remember(RememberRequest::new("项目默认端口是 9090", "project_facts"))?;
     println!("{:?}", blocked.status); // NeedsConfirmation
     // 确认后才更新同一条，revision + 1，旧正文进 changes
     let updated = hub.remember(
-        RememberRequest::new("酒馆老板叫小约翰", "world_facts").confirm(true),
+        RememberRequest::new("项目默认端口是 9090", "project_facts").confirm(true),
     )?;
     println!("{:?}", updated.status); // Updated
 
     // ④ 本地检索：BM25 + 128 维哈希向量 RRF 融合；也可以指定 category / mode
-    let hits = hub.search("酒馆老板", &SearchOptions::default().top_k(3))?;
+    let hits = hub.search("默认端口", &SearchOptions::default().top_k(3))?;
     for hit in &hits {
         println!("{:.4} {} {} {}", hit.score, hit.doc_id, hit.category, hit.snippet);
     }
 
     // ⑤ 快照：不可逆操作前保存任意 JSON 状态，需要时精确恢复
-    hub.add_to_context("玩家接受了酒馆老板的委托", "dialogue")?;
+    hub.add_to_context("用户要求所有环境统一使用 8080 端口", "dialogue")?;
     let snap = hub.create_snapshot(
-        "before_boss_fight",
-        Some(serde_json::json!({"hp": 87, "gold": 120, "quest": "find_key"})),
+        "before_config_change",
+        Some(serde_json::json!({"theme": "dark", "font_size": 14, "open_panels": ["settings"]})),
         true, // 连当前上下文窗口一起存
         None,
     )?;
@@ -156,11 +156,11 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
 
     // ⑥ 决策审查：结构闸门，不是文笔比赛
     let review = hub.review_decision(
-        DecisionRequest::new("删除所有存档", RiskLevel::High)
+        DecisionRequest::new("删除全部项目数据", RiskLevel::High)
             .thesis("释放磁盘空间")
-            .antithesis("可能丢失玩家进度")
+            .antithesis("可能丢失未备份的用户内容")
             .irreversible(false)
-            .recoverable_via("从 before_boss_fight 快照回滚"),
+            .recoverable_via("从 before_config_change 快照回滚"),
     )?;
     println!("{:?} gateway={:?}", review.outcome, review.audit.gate);
 
@@ -180,26 +180,27 @@ cargo run --example demo
 ### 作为命令行工具使用
 
 ```bash
-# 从 crates.io 安装 v0.1.2（仓库根目录也可用 cargo install --path .）
-cargo install ai-game-for-memory --version 0.1.2 --locked
+# 从 crates.io 安装 v0.1.0（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.1.0 --locked
 
-agfm -w save_001_memory stage action "进入酒馆" --source game_loop
-agfm -w save_001_memory archive
-agfm -w save_001_memory remember "酒馆老板叫老约翰" --category world_facts --source dialogue
-agfm -w save_001_memory recall "酒馆老板" --top-k 3
-agfm -w save_001_memory decide "删除所有存档" --risk high \
-  --thesis "释放空间" --antithesis "可能丢失进度" --irreversible false --recoverable-via "从快照回滚"
-agfm -w save_001_memory snapshot create checkpoint --state '{"hp":42}' --include-context
-agfm -w save_001_memory snapshot list
-agfm -w save_001_memory stats
-agfm -w save_001_memory doctor
+agfm -w project_001_memory stage action "打开设置页" --source app_loop
+agfm -w project_001_memory archive
+agfm -w project_001_memory remember "项目默认端口是 8080" --category project_facts --source dialogue
+agfm -w project_001_memory recall "默认端口" --top-k 3
+agfm -w project_001_memory decide "删除全部项目数据" --risk high \
+  --thesis "释放空间" --antithesis "可能丢失未备份的用户内容" --irreversible false --recoverable-via "从快照回滚"
+agfm -w project_001_memory snapshot create checkpoint --state '{"theme":"dark"}' --include-context
+agfm -w project_001_memory snapshot list
+agfm -w project_001_memory stats
+agfm -w project_001_memory doctor
 ```
 
 所有子命令都支持 `--json` 输出（stdout 为机器可读 JSON）；默认输出中文摘要。`--json` 下的运行期错误和
 `clear-all` 拒执行也会在 stdout 输出 JSON（分别为 `{"ok":false,"error":...}` 和
 `{"refused":true,...}`）；clap 的参数解析错误仍由 clap 自行输出。
 `-w / --workspace` 可放在子命令前后，也可用环境变量 `AGFM_WORKSPACE` 指定。
-默认 workspace 是当前目录下的 `ai_game_for_memory_data/`。
+默认 workspace 是当前目录下的 `agfm_core_data/`。从 `ai-game-for-memory` 接入已有 workspace 时，原默认目录是 `ai_game_for_memory_data/`；
+继续用旧目录只需显式传 `-w ai_game_for_memory_data`，或把目录改名为 `agfm_core_data`。
 
 退出码：`0` 成功；`1` 运行期 / 技术错误；`2` 数据不健康或需用户补标志（`doctor` 不健康、`archive` / `cleanup`
 有 `failed`、`clear-all` 缺 `--yes`）；clap 的参数 / 用法错误同样退出 `2`，但输出在 stderr 且不是 JSON；
@@ -279,13 +280,13 @@ agfm -w save_001_memory doctor
 ```json
 {
   "doc_id": "k_921036f3a1b2",
-  "text": "酒馆老板叫老约翰",
-  "category": "world_facts",
+  "text": "项目默认端口是 8080",
+  "category": "project_facts",
   "source": "dialogue",
   "provenance": "model",
   "verified": false,
   "confidence": 0.8,
-  "tags": ["tavern"],
+  "tags": ["network"],
   "evidence": [{ "kind": "dialogue", "reference": "turn-42" }],
   "revision": 1,
   "created_at": "2026-12-17T19:30:00.000+08:00",
@@ -296,8 +297,8 @@ agfm -w save_001_memory doctor
 **来源与确认**
 
 - `RememberRequest::new(...)` 的默认值：`provenance = model`、`verified = false`、`source = unknown`；
-- 模型 / NPC 自己写入 ≠ 事实。宿主确认后调用 `confirm_knowledge(doc_id)`：`verified=true`、`provenance=user`、`source=user-confirmed`、`revision+1`，并记一条 `changes`；
-- 宿主明确知道是玩家 / 文档事实时，也可以在请求上 `.verified(true).provenance(Provenance::User)`，或使用 `Provenance::Authored` 表示可追溯的导入；
+- 模型 / Agent 自己写入 ≠ 事实。宿主确认后调用 `confirm_knowledge(doc_id)`：`verified=true`、`provenance=user`、`source=user-confirmed`、`revision+1`，并记一条 `changes`；
+- 宿主明确知道是用户 / 文档事实时，也可以在请求上 `.verified(true).provenance(Provenance::User)`，或使用 `Provenance::Authored` 表示可追溯的导入；
 - 检索时最终分数会乘可解释的 **trust 权重**：已确认 `1.00`；未确认 `user 0.95`、`authored 0.85`、`model 0.70`。这只影响排序，不删结果；命中里带 `verified / provenance / trust_weight`，方便调用方自行过滤。
 
 **元数据更新**
@@ -362,11 +363,11 @@ agfm -w save_001_memory doctor
 
 ```rust
 let review = hub.review_decision(
-    DecisionRequest::new("删除所有存档", RiskLevel::High)
+    DecisionRequest::new("删除全部项目数据", RiskLevel::High)
         .thesis("释放磁盘空间")
-        .antithesis("可能丢失玩家进度")
+        .antithesis("可能丢失未备份的用户内容")
         .irreversible(false)
-        .recoverable_via("从 before_boss_fight 快照回滚"),
+        .recoverable_via("从 before_config_change 快照回滚"),
 )?;
 assert!(review.approved);
 ```
@@ -435,7 +436,7 @@ let hub = MemoryHub::with_config(config)?;
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `workspace` | `ai_game_for_memory_data` | 数据目录 |
+| `workspace` | `agfm_core_data` | 数据目录 |
 | `context_max_tokens` | `128000` | 上下文窗口估算 token 上限，必须 > 0 |
 | `context_eviction_ratio` | `0.5` | 超限时一次淘汰最旧内容的比例，`(0, 1]` |
 | `staging_roll_hours` | `1` | 流水滚动小时数，`1..=24` |
@@ -454,7 +455,7 @@ let hub = MemoryHub::with_config(config)?;
 
 ```text
 my_workspace/
-├── meta.json                    # {"format":"ai-game-for-memory","schema_version":1,...}
+├── meta.json                    # {"format":"agfm-core","schema_version":1,...}
 ├── .agfm.lock                   # 独占锁文件（内容无意义，不要删）
 ├── context_state.json           # 结构化上下文状态
 ├── staging/
@@ -463,7 +464,7 @@ my_workspace/
 │   ├── action_logs.jsonl        # 每行 START_MARKER 或 ARCHIVE_ENTRY
 │   └── ...
 ├── snapshots/
-│   └── before_boss_fight_20261217_193000.json
+│   └── before_config_change_20261217_193000.json
 ├── knowledge/
 │   └── k_921036f3a1b2_3f6a1c2d.json
 └── workflow/
@@ -485,13 +486,13 @@ my_workspace/
 
 - 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
 - 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提：上层 Store 的构造器仅 crate 内部可见，外部统一通过 `MemoryHub` 使用，且其写 API 要求 `&mut self`（`&self` 方法只读）；
-- 没有数据加密 / 脱敏 / 访问控制；数据目录里可能是完整玩家对话；
+- 没有数据加密 / 脱敏 / 访问控制；数据目录里可能是完整用户对话；
 - `doctor` 只检查元数据、类型与可解析性，不做跨层一致性校验，例如不会验证归档 dedup 是否覆盖 staging 全部记录。
 
 **数据体检**
 
 ```bash
-agfm -w save_001_memory doctor
+agfm -w project_001_memory doctor
 ```
 
 `diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
@@ -503,6 +504,25 @@ knowledge、workflow 下的 JSON / JSONL 与 transitions 日志，返回
 它返回 `healthy=false, busy=true, checked_files=0` 与一条 `layer="workspace"` 的“请稍后重试”提示，而不是把
 正在写入的尾行误报为损坏；写者关闭后再运行即可扫描。已经持有独占锁的 `MemoryHub::doctor()` 直接扫描自己的
 workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数据损坏。
+
+---
+
+## 与 `ai-game-for-memory` 并行及数据兼容
+
+`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线使用同一来源的 schema v1 布局，本目录没有仅因品牌变化而重写业务数据：
+
+- **Rust 依赖**：把依赖名改为 `agfm-core = "0.1.0"`，代码里的 `use ai_game_for_memory::...` 改为
+  `use agfm_core::...`；`MemoryHub` 等公开 API 不变。
+- **命令行**：二进制仍叫 `agfm`，环境变量仍是 `AGFM_WORKSPACE`，子命令与 JSON 输出不变。
+- **默认数据目录**：从 `ai_game_for_memory_data/` 改为 `agfm_core_data/`。旧目录不会被自动移动；用
+  `-w ai_game_for_memory_data` 指向它，或先备份再把目录改名。
+- **workspace 标识**：新 workspace 的 `meta.json` 写 `"format": "agfm-core"`。打开已有 workspace 时，
+  当前版本同时接受旧标识 `"ai-game-for-memory"`，且不会擅自改写它，所以原来的 `agfm` 0.1.x 仍可读取；
+  `doctor` 也把两种标识都视为健康。旧二进制不能打开由 `agfm-core` 新建的 workspace。
+- **其它磁盘内容**：staging、archival、snapshots、knowledge、workflow 与 `context_state.json` 的格式未变。
+  仍建议升级前备份整个 workspace；升级和回退都应先关闭所有 `MemoryHub` 实例。
+
+原包 `ai-game-for-memory` 继续独立开发；其 0.1.0–0.1.2 发布记录作为 `agfm-core` 的共同历史来源保留。
 
 ---
 
@@ -518,7 +538,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 ## 测试与质量门禁
 
-主要面向 **Windows**（`x86_64-pc-windows-msvc`）。已在 Windows + Rust 1.85.1 上验证过以下命令；同一套测试也在 WSL Debian 的 Rust 1.85.1 上跑通过，CI 只跑 `windows-latest`：
+主要面向 **Windows**（`x86_64-pc-windows-msvc`），CI 跑 `windows-latest`。当前版本的本地门禁在 WSL Debian + Rust 1.85.1 上执行：
 
 ```bash
 cargo fmt --all --check
@@ -527,14 +547,14 @@ cargo test
 cargo run --example demo
 ```
 
-测试共 **118** 项：39 个单元测试 + 78 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
+测试共 **119** 项：39 个单元测试 + 79 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
 
 - 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
 - 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；
 - 快照命名冲突、名称与前缀查找、路径穿越防护、空上下文恢复、上下界淘汰与截断；
 - 知识新建 / 重复 / 相似冲突 / 显式 ID 覆盖 / 历史记录 / 确认升级 / 元数据更新（设置、清空、无变化、非法输入、索引重建与持久化）/ 删除 / 可信度降权 / 外部向量 / 摘要；
 - 决策 6 种闸门与“理由长度不影响结论”、行为三态与审计日志；
-- 独占锁与释放、格式版本、总体统计、`clear_all` 事务及未提交回滚 / 已提交清理恢复、活跃写者时独立 doctor 的 `busy` 报告、损坏体检、重启恢复；
+- 独占锁与释放、格式版本、旧 workspace 标识兼容、总体统计、`clear_all` 事务及未提交回滚 / 已提交清理恢复、活跃写者时独立 doctor 的 `busy` 报告、损坏体检、重启恢复；
 - `agfm` 的 stage→archive→remember→recall→knowledge update→snapshot→context→stats→doctor→clear-all 等端到端流程与错误退出码。
 - 失败注入回归：只读/拒绝写入目录场景下的上下文回滚、清空失败自动快照回滚、`stage` 流水补偿、知识删除与行为日志一致性、pending 迁移在两种中断窗口后的恢复、非活动旧文件的坏行阻断过期清理、截断 UTF-8 尾部恢复、独立 doctor、外部向量维度校验、全角/组合字符摘要与快照排序。
 
@@ -555,8 +575,8 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 
 **后续可做（按价值排序）**
 
-- [ ] 显式的命名空间 / 作用域（同进程多个 NPC / 存档，带读取权限）与跨作用域检索；
-- [ ] 知识关系图（概念 + 有类型关系 + 多跳联想）——插件已验证有价值，但要面向游戏场景简化；
+- [ ] 显式的命名空间 / 作用域（同进程多个项目 / 用户，带读取权限）与跨作用域检索；
+- [ ] 知识关系图（概念 + 有类型关系 + 多跳联想）——插件已验证有价值，但要面向通用场景简化；
 - [ ] 更结构化的决策理由（不是长度，而是引用证据 / 关联快照），以及可恢复操作自动校验前置快照存在；
 - [ ] 长文档分块与 chunk 级评分、可选真实 embedding / reranker trait；
 - [ ] 可选 HTTP / MCP 适配层（独立 opt-in crate，不进入核心依赖）；
@@ -564,7 +584,7 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 - [ ] 基准数据（延迟、召回、体积）与规模压测。
 
 设计取舍的详细解释见 [`docs/DESIGN.md`](docs/DESIGN.md)；版本变化见 [`CHANGELOG.md`](CHANGELOG.md)；
-本版修复摘要见 [`docs/release-notes-v0.1.2.md`](docs/release-notes-v0.1.2.md)。
+本版发布说明见 [`docs/release-notes-agfm-core-v0.1.0.md`](docs/release-notes-agfm-core-v0.1.0.md)。
 
 ---
 

@@ -1,6 +1,6 @@
 mod common;
 
-use ai_game_for_memory::{
+use agfm_core::{
     ConflictReason, Evidence, KnowledgeUpdate, MemoryError, Provenance, RememberRequest,
     RememberStatus, SearchMode, SearchOptions,
 };
@@ -12,9 +12,9 @@ fn remember_creates_document_and_identical_text_is_unchanged() {
     let dir = temp_workspace();
     let mut hub = open_hub(&dir);
 
-    let request = RememberRequest::new("玩家的 HP 上限是 100", "world_facts")
+    let request = RememberRequest::new("用户的存储上限是 100", "project_facts")
         .source("dialogue")
-        .tag("player");
+        .tag("user");
     let result = hub.remember(request).unwrap();
     assert_eq!(result.status, RememberStatus::Created);
     assert!(result.is_written());
@@ -24,16 +24,16 @@ fn remember_creates_document_and_identical_text_is_unchanged() {
     assert_eq!(doc.provenance, Provenance::Model);
     assert!(!doc.verified);
     assert_eq!(doc.source, "dialogue");
-    assert_eq!(doc.tags, vec!["player".to_string()]);
-    assert_eq!(doc.text, "玩家的 HP 上限是 100");
+    assert_eq!(doc.tags, vec!["user".to_string()]);
+    assert_eq!(doc.text, "用户的存储上限是 100");
     assert!(doc.changes.is_empty());
     assert_eq!(doc.trust_weight(), 0.7);
 
     // 文本规范化后相同（NFKC / 大小写 / 空白 / 全角）→ Unchanged，不新增条目
     let again = hub
         .remember(RememberRequest::new(
-            "玩家的  HP 上限是 １００",
-            "world_facts",
+            "用户的存储上限是 １００",
+            "project_facts",
         ))
         .unwrap();
     assert_eq!(again.status, RememberStatus::Unchanged);
@@ -48,17 +48,17 @@ fn remember_creates_document_and_identical_text_is_unchanged() {
 fn similar_text_requires_confirmation_and_confirm_updates_with_history() {
     let dir = temp_workspace();
     let mut hub = open_hub(&dir);
-    let original = "酒馆老板的名字叫老约翰";
-    let updated = "酒馆老板的名字叫小约翰";
+    let original = "项目负责人的名字叫老约翰";
+    let updated = "项目负责人的名字叫小约翰";
     let first = hub
-        .remember(RememberRequest::new(original, "world_facts"))
+        .remember(RememberRequest::new(original, "project_facts"))
         .unwrap();
     assert_eq!(first.status, RememberStatus::Created);
     let id = first.doc.unwrap().doc_id;
 
     // 不带 confirm：拦截
     let blocked = hub
-        .remember(RememberRequest::new(updated, "world_facts"))
+        .remember(RememberRequest::new(updated, "project_facts"))
         .unwrap();
     assert_eq!(blocked.status, RememberStatus::NeedsConfirmation);
     assert_eq!(blocked.conflict_reason, Some(ConflictReason::SimilarText));
@@ -69,7 +69,7 @@ fn similar_text_requires_confirmation_and_confirm_updates_with_history() {
 
     // 带 confirm：更新同一条，记录旧正文与 revision
     let confirmed = hub
-        .remember(RememberRequest::new(updated, "world_facts").confirm(true))
+        .remember(RememberRequest::new(updated, "project_facts").confirm(true))
         .unwrap();
     assert_eq!(confirmed.status, RememberStatus::Updated);
     assert_eq!(confirmed.conflict_reason, Some(ConflictReason::SimilarText));
@@ -88,37 +88,37 @@ fn explicit_doc_id_overwrite_requires_confirmation() {
     let dir = temp_workspace();
     let mut hub = open_hub(&dir);
     let created = hub
-        .remember(RememberRequest::new("勇者等级 3", "general").doc_id("hero"))
+        .remember(RememberRequest::new("服务等级 3", "general").doc_id("primary"))
         .unwrap();
     assert_eq!(created.status, RememberStatus::Created);
-    assert_eq!(created.doc.unwrap().doc_id, "hero");
+    assert_eq!(created.doc.unwrap().doc_id, "primary");
 
     let blocked = hub
-        .remember(RememberRequest::new("勇者等级 4", "general").doc_id("hero"))
+        .remember(RememberRequest::new("服务等级 4", "general").doc_id("primary"))
         .unwrap();
     assert_eq!(blocked.status, RememberStatus::NeedsConfirmation);
     assert_eq!(blocked.conflict_reason, Some(ConflictReason::ExistingDocId));
-    assert_eq!(hub.get_knowledge("hero").unwrap().text, "勇者等级 3");
+    assert_eq!(hub.get_knowledge("primary").unwrap().text, "服务等级 3");
 
     // 即使请求声明为 verified，也必须先通过覆盖确认
     let confirmed = hub
         .remember(
-            RememberRequest::new("勇者等级 4", "general")
-                .doc_id("hero")
+            RememberRequest::new("服务等级 4", "general")
+                .doc_id("primary")
                 .verified(true)
                 .provenance(Provenance::User)
-                .source("player")
+                .source("user")
                 .confirm(true),
         )
         .unwrap();
     assert_eq!(confirmed.status, RememberStatus::Updated);
     let doc = confirmed.doc.unwrap();
-    assert_eq!(doc.doc_id, "hero");
-    assert_eq!(doc.text, "勇者等级 4");
+    assert_eq!(doc.doc_id, "primary");
+    assert_eq!(doc.text, "服务等级 4");
     assert_eq!(doc.revision, 2);
     assert!(doc.verified);
     assert_eq!(doc.changes.len(), 1);
-    assert_eq!(doc.changes[0].previous_text.as_deref(), Some("勇者等级 3"));
+    assert_eq!(doc.changes[0].previous_text.as_deref(), Some("服务等级 3"));
     assert_eq!(hub.list_knowledge(None).len(), 1);
 }
 
@@ -127,13 +127,13 @@ fn explicit_new_doc_id_with_confirm_creates_separate_document() {
     let dir = temp_workspace();
     let mut hub = open_hub(&dir);
     let existing = hub
-        .remember(RememberRequest::new("玩家喜欢在早晨喝咖啡", "player_prefs"))
+        .remember(RememberRequest::new("用户喜欢在早晨喝咖啡", "user_prefs"))
         .unwrap()
         .doc
         .unwrap();
     // 显式给出一个新的 doc_id，不带 confirm → 仍然被相似文本闸门拦住
     let blocked = hub
-        .remember(RememberRequest::new("玩家喜欢在早晨喝茶", "player_prefs").doc_id("fact_tea"))
+        .remember(RememberRequest::new("用户喜欢在早晨喝茶", "user_prefs").doc_id("fact_tea"))
         .unwrap();
     assert_eq!(blocked.status, RememberStatus::NeedsConfirmation);
     assert_eq!(blocked.conflict_reason, Some(ConflictReason::SimilarText));
@@ -142,7 +142,7 @@ fn explicit_new_doc_id_with_confirm_creates_separate_document() {
     // 显式新 doc_id + confirm → 新建独立条目，不覆盖旧条目
     let created = hub
         .remember(
-            RememberRequest::new("玩家喜欢在早晨喝茶", "player_prefs")
+            RememberRequest::new("用户喜欢在早晨喝茶", "user_prefs")
                 .doc_id("fact_tea")
                 .confirm(true),
         )
@@ -151,7 +151,7 @@ fn explicit_new_doc_id_with_confirm_creates_separate_document() {
     assert_eq!(created.doc.unwrap().doc_id, "fact_tea");
     assert_eq!(
         hub.get_knowledge(&existing.doc_id).unwrap().text,
-        "玩家喜欢在早晨喝咖啡"
+        "用户喜欢在早晨喝咖啡"
     );
     assert_eq!(hub.list_knowledge(None).len(), 2);
 }
@@ -177,7 +177,7 @@ fn confirm_knowledge_upgrades_trust_and_persists() {
     let doc_id = {
         let mut hub = open_hub(&dir);
         let doc = hub
-            .remember(RememberRequest::new("铁匠铺在广场西侧", "world_facts").source("npc_ai"))
+            .remember(RememberRequest::new("备份目录位于园区西侧", "project_facts").source("agent"))
             .unwrap()
             .doc
             .unwrap();
@@ -223,12 +223,12 @@ fn search_finds_chinese_ascii_tags_categories_and_respects_filters() {
         .doc
         .unwrap();
     let shop = hub
-        .remember(RememberRequest::new("商人的商店在广场东侧", "world_facts").tag("shop"))
+        .remember(RememberRequest::new("发布服务器位于园区东侧", "project_facts").tag("shop"))
         .unwrap()
         .doc
         .unwrap();
     let gate = hub
-        .remember(RememberRequest::new("The gate opens at dawn", "world_facts").tag("gate"))
+        .remember(RememberRequest::new("The gate opens at dawn", "project_facts").tag("gate"))
         .unwrap()
         .doc
         .unwrap();
@@ -262,30 +262,30 @@ fn search_finds_chinese_ascii_tags_categories_and_respects_filters() {
     // 分类过滤
     let filtered = hub
         .search(
-            "广场",
+            "园区",
             &SearchOptions::default()
                 .mode(SearchMode::Hybrid)
-                .category("world_facts"),
+                .category("project_facts"),
         )
         .unwrap();
-    assert!(filtered.iter().all(|hit| hit.category == "world_facts"));
+    assert!(filtered.iter().all(|hit| hit.category == "project_facts"));
     assert_eq!(filtered[0].doc_id, shop.doc_id);
     let none = hub
-        .search("广场", &SearchOptions::default().category("errors_fixes"))
+        .search("园区", &SearchOptions::default().category("errors_fixes"))
         .unwrap();
     assert!(none.is_empty());
 
     // 无共同词的查询不应返回任何结果
     for mode in [SearchMode::Hybrid, SearchMode::Bm25, SearchMode::Vector] {
         let hits = hub
-            .search("火焰法术", &SearchOptions::default().mode(mode))
+            .search("quantum zebra", &SearchOptions::default().mode(mode))
             .unwrap();
         assert!(hits.is_empty(), "mode={mode} 不应命中无关文档: {hits:?}");
     }
 
     // top_k 限制
     let hits = hub
-        .search("广场 商店 超时", &SearchOptions::default().top_k(1))
+        .search("园区 服务器 超时", &SearchOptions::default().top_k(1))
         .unwrap();
     assert_eq!(hits.len(), 1);
 }
@@ -456,13 +456,13 @@ fn knowledge_survives_reopen_and_update_reloads_index() {
     let id = {
         let mut hub = open_hub(&dir);
         let doc = hub
-            .remember(RememberRequest::new("魔法塔在北方雪原", "world_facts"))
+            .remember(RememberRequest::new("数据保留在本地磁盘", "project_facts"))
             .unwrap()
             .doc
             .unwrap();
         let id = doc.doc_id.clone();
         hub.remember(
-            RememberRequest::new("魔法塔在南方沙漠", "world_facts")
+            RememberRequest::new("数据保留在远端对象存储", "project_facts")
                 .doc_id(&id)
                 .confirm(true)
                 .verified(true)
@@ -473,12 +473,12 @@ fn knowledge_survives_reopen_and_update_reloads_index() {
     };
     let hub = open_hub(&dir);
     let doc = hub.get_knowledge(&id).unwrap();
-    assert_eq!(doc.text, "魔法塔在南方沙漠");
+    assert_eq!(doc.text, "数据保留在远端对象存储");
     assert_eq!(doc.revision, 2);
     assert!(doc.verified);
-    let old_hits = hub.search("雪原", &SearchOptions::default()).unwrap();
+    let old_hits = hub.search("磁盘", &SearchOptions::default()).unwrap();
     assert!(old_hits.is_empty(), "更新后旧词不应残留命中");
-    let hits = hub.search("沙漠", &SearchOptions::default()).unwrap();
+    let hits = hub.search("对象存储", &SearchOptions::default()).unwrap();
     assert_eq!(hits[0].doc_id, id);
 }
 
@@ -488,7 +488,7 @@ fn metadata_update_reindexes_audits_and_persists() {
     let mut hub = open_hub(&dir);
     let original = hub
         .remember(
-            RememberRequest::new("王都位于河谷北岸", "old_category")
+            RememberRequest::new("总部位于园区北侧", "old_category")
                 .source("old-source")
                 .tag("oldtag"),
         )
@@ -499,8 +499,8 @@ fn metadata_update_reindexes_audits_and_persists() {
         .update_knowledge_metadata(
             &original.doc_id,
             KnowledgeUpdate::new()
-                .category("world_facts")
-                .source("  royal_chronicle  ")
+                .category("project_facts")
+                .source("  project_docs  ")
                 .provenance(Provenance::User)
                 .verified(true)
                 .confidence(0.92)
@@ -512,8 +512,8 @@ fn metadata_update_reindexes_audits_and_persists() {
     assert_eq!(updated.doc_id, original.doc_id);
     assert_eq!(updated.text, original.text);
     assert_eq!(updated.created_at, original.created_at);
-    assert_eq!(updated.category, "world_facts");
-    assert_eq!(updated.source, "royal_chronicle");
+    assert_eq!(updated.category, "project_facts");
+    assert_eq!(updated.source, "project_docs");
     assert_eq!(updated.provenance, Provenance::User);
     assert!(updated.verified);
     assert_eq!(updated.confidence, Some(0.92));
@@ -534,16 +534,16 @@ fn metadata_update_reindexes_audits_and_persists() {
     assert_eq!(by_tag[0].doc_id, original.doc_id);
     let by_category = hub
         .search(
-            "王都",
+            "总部",
             &SearchOptions::default()
                 .mode(SearchMode::Bm25)
-                .category("world_facts"),
+                .category("project_facts"),
         )
         .unwrap();
     assert_eq!(by_category[0].doc_id, original.doc_id);
     assert!(hub
         .search(
-            "王都",
+            "总部",
             &SearchOptions::default()
                 .mode(SearchMode::Bm25)
                 .category("old_category"),
@@ -573,7 +573,7 @@ fn metadata_update_can_clear_optional_fields_and_noop_keeps_revision() {
     let mut hub = open_hub(&dir);
     let original = hub
         .remember(
-            RememberRequest::new("A dormant checkpoint", "world_facts")
+            RememberRequest::new("A dormant checkpoint", "project_facts")
                 .confidence(0.5)
                 .tag("unique_old_tag")
                 .vector(vec![1.0, 0.0]),
@@ -586,7 +586,7 @@ fn metadata_update_can_clear_optional_fields_and_noop_keeps_revision() {
         .update_knowledge_metadata(
             &original.doc_id,
             KnowledgeUpdate::new()
-                .category("world_facts")
+                .category("project_facts")
                 .source("unknown")
                 .confidence(0.5)
                 .tags(["unique_old_tag"])

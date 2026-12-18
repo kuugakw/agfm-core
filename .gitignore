@@ -4,6 +4,8 @@
 *.pdb
 
 # 运行时数据（MemoryHub 默认 workspace 或本地实验目录）
+agfm_core_data/
+# 更名前的默认目录；保留忽略规则，避免迁移测试时误提交用户数据
 ai_game_for_memory_data/
 my_agent_memory/
 *.sqlite3

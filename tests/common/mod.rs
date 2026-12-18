@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use ai_game_for_memory::{Config, MemoryHub};
+use agfm_core::{Config, MemoryHub};
 use tempfile::TempDir;
 
 /// 每个测试一个独立的临时 workspace。

@@ -1,6 +1,6 @@
 //! 行为三态：`in_progress` / `done` / `retired`，以及状态切换审计日志。
 //!
-//! 行为模式是“可复用的做事方法”：例如 NPC 的某个应对策略、Agent 的某个处理流程。
+//! 行为模式是“可复用的做事方法”：例如应用的某个应对策略、Agent 的某个处理流程。
 //! 每个行为一个 JSON 文件；每次状态变化追加一行到 `workflow/transitions.log`。
 
 use std::collections::{BTreeMap, HashSet};

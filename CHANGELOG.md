@@ -1,5 +1,32 @@
 # 更新记录
 
+## agfm-core 0.1.0 — 2026-12-18 · 通用内核初版
+
+首个以 `agfm-core` 发布的版本，从 `ai-game-for-memory 0.1.2` 的通用引擎派生。
+原仓库与原包继续保留，两条线并行开发，不是替代或下线关系；本包名重新从 `0.1.0` 编号，不代表能力或磁盘格式回退。
+
+### 品牌与定位
+
+- 包名改为 `agfm-core`，Rust 库导入名改为 `agfm_core`；CLI 仍为 `agfm`，沿用 `AGFM_WORKSPACE`
+  与既有子命令 / JSON 输出。仓库、文档、crate 徽章与发布说明统一指向 `agfm-core`。
+- crate 描述、关键词和分类去掉游戏定位，改为本地优先的分层记忆引擎；README 的宿主、流程图和能力说明
+  改为通用 AI 应用 / Agent 叙事，游戏不再作为默认场景。
+- crate 文档、`--help`、默认数据目录名、示例与设计文档中的游戏专属措辞改为中性示例；公开 API 与算法未改。
+  行为三态、证据来源、知识分类等 API 本就不要求游戏专属值，仍由宿主自由填写。
+
+### 兼容性
+
+- 新 workspace 的 `meta.json` 写 `"format": "agfm-core"`；读取时继续接受旧标识
+  `"ai-game-for-memory"`，打开旧 workspace 不会改写它，旧二进制仍可回退读取。
+  `doctor` 同样接受两种标识；其他业务文件布局与 schema v1 不变。
+- 默认 workspace 目录由 `ai_game_for_memory_data` 改为 `agfm_core_data`。旧目录不自动搬移；
+  从原包接入已有 workspace 时可显式 `-w ai_game_for_memory_data` 或先备份再改名。README 新增兼容说明。
+- 新增“旧 workspace 标识可读、可写且体检健康”的回归测试；测试总数 119（39 单元 + 79 集成 + 1 文档）。
+
+---
+
+以下条目为共同历史中 `ai-game-for-memory` 0.1.0–0.1.2 的发布记录，保留当时的技术内容与包名。
+
 ## 0.1.2 — 2026-12-18 · 元数据更新、清理事务与诊断协调
 
 ### 新增

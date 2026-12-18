@@ -1,4 +1,4 @@
-//! `agfm` — AI Game for Memory 的命令行入口。
+//! `agfm` — AGFM Core 的命令行入口。
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use ai_game_for_memory::{
+use agfm_core::{
     ArchiveCategory, BehaviorStatus, CoarseType, DecisionRequest, KnowledgeUpdate, MemoryError,
     MemoryHub, Provenance, RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions,
     StageOptions, VerifyStatus,
@@ -17,8 +17,8 @@ use ai_game_for_memory::{
 #[command(
     name = "agfm",
     version,
-    about = "AI Game for Memory — 本地优先、可审查的分层记忆引擎 CLI",
-    long_about = "把游戏 / 本地 AI 的记忆存成可读的 JSON 与 JSONL。\n数据目录默认是 ./ai_game_for_memory_data，可用 -w / --workspace 或环境变量 AGFM_WORKSPACE 指定。"
+    about = "AGFM Core — 本地优先、可审查的分层记忆引擎 CLI",
+    long_about = "把本地 AI 应用与 Agent 的记忆存成可读的 JSON 与 JSONL。\n数据目录默认是 ./agfm_core_data，可用 -w / --workspace 或环境变量 AGFM_WORKSPACE 指定。"
 )]
 struct Cli {
     /// workspace 数据目录
@@ -27,7 +27,7 @@ struct Cli {
         long,
         global = true,
         env = "AGFM_WORKSPACE",
-        default_value = "ai_game_for_memory_data"
+        default_value = "agfm_core_data"
     )]
     workspace: PathBuf,
 
@@ -47,7 +47,7 @@ enum Command {
         kind: CoarseType,
         /// 流水内容
         content: String,
-        /// 来源标识，如 gui / dialogue / npc_ai
+        /// 来源标识，如 gui / dialogue / agent
         #[arg(long, default_value = "")]
         source: String,
         /// 风险等级
@@ -345,11 +345,11 @@ fn trust_label(verified: bool, provenance: Provenance) -> String {
     }
 }
 
-fn outcome_label(outcome: ai_game_for_memory::ReviewOutcome) -> &'static str {
+fn outcome_label(outcome: agfm_core::ReviewOutcome) -> &'static str {
     match outcome {
-        ai_game_for_memory::ReviewOutcome::Approved => "已批准",
-        ai_game_for_memory::ReviewOutcome::Rejected => "已拒绝",
-        ai_game_for_memory::ReviewOutcome::NeedsMoreInfo => "需要更多信息",
+        agfm_core::ReviewOutcome::Approved => "已批准",
+        agfm_core::ReviewOutcome::Rejected => "已拒绝",
+        agfm_core::ReviewOutcome::NeedsMoreInfo => "需要更多信息",
     }
 }
 
@@ -386,7 +386,7 @@ fn run(cli: Cli) -> CliResult {
     // doctor 必须在构造 MemoryHub 之前分派：否则不存在的 workspace 会被创建，
     // 而损坏的 meta/context 会让 open 直接失败，诊断报告反而无法产生。
     if matches!(&command, Command::Doctor) {
-        let report = ai_game_for_memory::diagnose_workspace(&workspace);
+        let report = agfm_core::diagnose_workspace(&workspace);
         if as_json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else if report.healthy {
@@ -600,7 +600,7 @@ fn run(cli: Cli) -> CliResult {
             }
             let doc = result.doc.as_ref();
             match result.status {
-                ai_game_for_memory::RememberStatus::Created => {
+                agfm_core::RememberStatus::Created => {
                     let doc = doc.expect("created 一定带 doc");
                     println!(
                         "已写入知识 {} [{}] revision={} {}",
@@ -610,7 +610,7 @@ fn run(cli: Cli) -> CliResult {
                         trust_label(doc.verified, doc.provenance)
                     );
                 }
-                ai_game_for_memory::RememberStatus::Updated => {
+                agfm_core::RememberStatus::Updated => {
                     let doc = doc.expect("updated 一定带 doc");
                     println!(
                         "已更新知识 {} [{}] revision={} {}",
@@ -620,19 +620,15 @@ fn run(cli: Cli) -> CliResult {
                         trust_label(doc.verified, doc.provenance)
                     );
                 }
-                ai_game_for_memory::RememberStatus::Unchanged => {
+                agfm_core::RememberStatus::Unchanged => {
                     let doc = doc.expect("unchanged 一定带 doc");
                     println!("内容已存在，未改动：{}", doc.doc_id);
                 }
-                ai_game_for_memory::RememberStatus::NeedsConfirmation => {
+                agfm_core::RememberStatus::NeedsConfirmation => {
                     let doc = doc.expect("needs_confirmation 一定带已有 doc");
                     let reason = match result.conflict_reason {
-                        Some(ai_game_for_memory::ConflictReason::ExistingDocId) => {
-                            "doc_id 已存在且内容不同"
-                        }
-                        Some(ai_game_for_memory::ConflictReason::SimilarText) => {
-                            "同分类存在高度相似的条目"
-                        }
+                        Some(agfm_core::ConflictReason::ExistingDocId) => "doc_id 已存在且内容不同",
+                        Some(agfm_core::ConflictReason::SimilarText) => "同分类存在高度相似的条目",
                         None => "冲突",
                     };
                     println!("需要确认：{}", reason);
@@ -811,9 +807,9 @@ fn run(cli: Cli) -> CliResult {
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&review)?);
                 return Ok(match review.outcome {
-                    ai_game_for_memory::ReviewOutcome::Approved => 0,
-                    ai_game_for_memory::ReviewOutcome::NeedsMoreInfo => EXIT_NEEDS_ACTION,
-                    ai_game_for_memory::ReviewOutcome::Rejected => EXIT_REJECTED,
+                    agfm_core::ReviewOutcome::Approved => 0,
+                    agfm_core::ReviewOutcome::NeedsMoreInfo => EXIT_NEEDS_ACTION,
+                    agfm_core::ReviewOutcome::Rejected => EXIT_REJECTED,
                 });
             }
             println!(
@@ -833,9 +829,9 @@ fn run(cli: Cli) -> CliResult {
                 review.audit.risk_adjusted_score
             );
             Ok(match review.outcome {
-                ai_game_for_memory::ReviewOutcome::Approved => 0,
-                ai_game_for_memory::ReviewOutcome::NeedsMoreInfo => EXIT_NEEDS_ACTION,
-                ai_game_for_memory::ReviewOutcome::Rejected => EXIT_REJECTED,
+                agfm_core::ReviewOutcome::Approved => 0,
+                agfm_core::ReviewOutcome::NeedsMoreInfo => EXIT_NEEDS_ACTION,
+                agfm_core::ReviewOutcome::Rejected => EXIT_REJECTED,
             })
         }
         Command::Behavior { command } => match command {

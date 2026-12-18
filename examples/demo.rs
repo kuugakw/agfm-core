@@ -2,22 +2,22 @@
 //!
 //! 运行：`cargo run --example demo`
 
-use ai_game_for_memory::{
+use agfm_core::{
     BehaviorStatus, DecisionRequest, MemoryHub, Provenance, RememberRequest, RiskLevel,
     SearchOptions, StageOptions,
 };
 use serde_json::json;
 
-fn main() -> Result<(), ai_game_for_memory::MemoryError> {
+fn main() -> Result<(), agfm_core::MemoryError> {
     let dir = tempfile::tempdir()?;
     let mut hub = MemoryHub::open(dir.path())?;
-    println!("=== AI Game for Memory · Rust 示例 ===");
+    println!("=== AGFM Core · Rust 示例 ===");
     println!("临时工作区: {}\n", dir.path().display());
 
     // ① 临时流水
-    hub.stage_action("进入酒馆", StageOptions::default().source("game_loop"))?;
-    hub.stage_error("存档写入超时", StageOptions::default().source("save_api"))?;
-    hub.stage_screenshot("酒馆里有老板、柜台和一张悬赏告示", StageOptions::default())?;
+    hub.stage_action("打开设置页", StageOptions::default().source("app_loop"))?;
+    hub.stage_error("保存配置超时", StageOptions::default().source("config_api"))?;
+    hub.stage_screenshot("设置页有主题、语言和通知三个分区", StageOptions::default())?;
     let records = hub.read_all_staging()?;
     println!("[1] 临时流水: {} 条", records.len());
     for record in &records {
@@ -43,10 +43,10 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
 
     // ③ 知识：默认模型自述未确认；确认后升级；冲突需要 confirm
     let first = hub.remember(
-        RememberRequest::new("酒馆老板叫老约翰", "world_facts")
+        RememberRequest::new("项目默认端口是 8080", "project_facts")
             .source("dialogue")
-            .tag("tavern")
-            .evidence(ai_game_for_memory::Evidence::new("dialogue", "turn-1")),
+            .tag("network")
+            .evidence(agfm_core::Evidence::new("dialogue", "turn-1")),
     )?;
     let doc = first.doc.as_ref().expect("created 带 doc");
     println!(
@@ -54,7 +54,7 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
         doc.doc_id, doc.text, doc.provenance, doc.verified
     );
 
-    let blocked = hub.remember(RememberRequest::new("酒馆老板叫小约翰", "world_facts"))?;
+    let blocked = hub.remember(RememberRequest::new("项目默认端口是 9090", "project_facts"))?;
     println!(
         "    改口未确认 → status={:?}, similarity={:.2}，已有正文仍为：{}",
         blocked.status,
@@ -62,7 +62,7 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
         blocked.doc.as_ref().unwrap().text
     );
     let updated =
-        hub.remember(RememberRequest::new("酒馆老板叫小约翰", "world_facts").confirm(true))?;
+        hub.remember(RememberRequest::new("项目默认端口是 9090", "project_facts").confirm(true))?;
     let doc = updated.doc.as_ref().expect("updated 带 doc");
     println!(
         "    确认覆盖 → status={:?}, revision={}, 旧正文记录在 changes[0]",
@@ -76,20 +76,20 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
 
     // 宿主明确知道的设定事实可以直接标记为已确认
     hub.remember(
-        RememberRequest::new("商人的商店在广场东侧", "world_facts")
+        RememberRequest::new("备份目录位于项目根目录的 backups/ 下", "project_facts")
             .verified(true)
             .provenance(Provenance::User)
             .source("design_doc"),
     )?;
     hub.remember(RememberRequest::new(
-        "存档写入超时时先重试 3 次，仍失败则提示玩家稍后再试",
+        "保存配置超时时先重试 3 次，仍失败则提示用户稍后再试",
         "errors_fixes",
     ))?;
 
     // ④ 本地检索
-    println!("\n[4] 检索 “酒馆老板”（hybrid）:");
+    println!("\n[4] 检索 “默认端口”（hybrid）:");
     for (index, hit) in hub
-        .search("酒馆老板", &SearchOptions::default().top_k(3))?
+        .search("默认端口", &SearchOptions::default().top_k(3))?
         .iter()
         .enumerate()
     {
@@ -103,12 +103,12 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
             hit.snippet
         );
     }
-    println!("    检索 “存档超时” (category=errors_fixes):");
+    println!("    检索 “保存配置超时” (category=errors_fixes):");
     let error_hits = hub.rag_search(
-        "存档超时",
+        "保存配置超时",
         Some(3),
         Some("errors_fixes"),
-        ai_game_for_memory::SearchMode::Bm25,
+        agfm_core::SearchMode::Bm25,
     )?;
     for hit in &error_hits {
         println!(
@@ -118,11 +118,11 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
     }
 
     // ⑤ 快照 + 上下文
-    hub.add_to_context("玩家接受了酒馆老板的委托：找到地窖钥匙", "dialogue")?;
+    hub.add_to_context("用户将主题改为深色，并要求下次启动后仍保留", "dialogue")?;
     let before = hub.context_info();
     let snapshot = hub.create_snapshot(
-        "before_boss",
-        Some(json!({"hp": 87, "gold": 120, "quest": "find_key"})),
+        "before_config_change",
+        Some(json!({"theme": "dark", "font_size": 14, "open_panels": ["settings"]})),
         true,
         Some(json!({"reason": "demo"})),
     )?;
@@ -149,11 +149,11 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
 
     // ⑥ 决策审查
     let approved = hub.review_decision(
-        DecisionRequest::new("删除所有存档", RiskLevel::High)
+        DecisionRequest::new("删除全部项目数据", RiskLevel::High)
             .thesis("释放磁盘空间")
-            .antithesis("可能丢失玩家进度")
+            .antithesis("可能丢失未备份的用户内容")
             .irreversible(false)
-            .recoverable_via("从 before_boss 快照回滚"),
+            .recoverable_via("从 before_config_change 快照回滚"),
     )?;
     println!(
         "\n[6] 决策审查：outcome={:?}, reviewed={}, approved={}, gate={:?}",
@@ -161,8 +161,8 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
     );
     println!("    reason: {}", approved.reason);
     let rejected = hub.review_decision(
-        DecisionRequest::new("直接删除所有存档", RiskLevel::Low)
-            .thesis("想要一个干净的开局")
+        DecisionRequest::new("直接删除全部项目数据", RiskLevel::Low)
+            .thesis("想要一个干净的状态")
             .antithesis("不可恢复")
             .irreversible(true),
     )?;
@@ -171,7 +171,7 @@ fn main() -> Result<(), ai_game_for_memory::MemoryError> {
         rejected.outcome, rejected.audit.gate
     );
     let needs =
-        hub.review_decision(DecisionRequest::new("改写存档", RiskLevel::High).thesis("想改"))?;
+        hub.review_decision(DecisionRequest::new("改写项目配置", RiskLevel::High).thesis("想改"))?;
     println!(
         "    缺少反面理由：outcome={:?}, gate={:?}",
         needs.outcome, needs.audit.gate

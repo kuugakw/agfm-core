@@ -34,7 +34,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            workspace: PathBuf::from("ai_game_for_memory_data"),
+            workspace: PathBuf::from("agfm_core_data"),
             context_max_tokens: 128_000,
             context_eviction_ratio: 0.5,
             staging_roll_hours: 1,

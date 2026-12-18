@@ -34,14 +34,14 @@ fn cli_end_to_end_flow() {
     let w = w.as_str();
 
     // stage
-    let out = agfm(&["-w", w, "stage", "action", "进入酒馆", "--source", "game"]);
+    let out = agfm(&["-w", w, "stage", "action", "打开设置页", "--source", "game"]);
     assert!(out.status.success(), "stderr={}", stderr_text(&out));
     assert!(stdout_text(&out).contains("已写入流水"));
 
     // log (没有 --json)
     let out = agfm(&["-w", w, "log"]);
     assert!(out.status.success());
-    assert!(stdout_text(&out).contains("进入酒馆"));
+    assert!(stdout_text(&out).contains("打开设置页"));
 
     // archive
     let out = agfm(&["-w", w, "archive"]);
@@ -54,13 +54,13 @@ fn cli_end_to_end_flow() {
         w,
         "--json",
         "remember",
-        "酒馆老板叫老约翰",
+        "项目负责人叫老约翰",
         "--category",
-        "world_facts",
+        "project_facts",
         "--source",
         "dialogue",
         "--tag",
-        "npc",
+        "agent",
         "--doc-id",
         "owner",
     ]);
@@ -71,16 +71,16 @@ fn cli_end_to_end_flow() {
     assert_eq!(created["doc"]["provenance"], "model");
     assert_eq!(created["doc"]["verified"], false);
     assert_eq!(created["doc"]["source"], "dialogue");
-    assert_eq!(created["doc"]["tags"][0], "npc");
+    assert_eq!(created["doc"]["tags"][0], "agent");
 
     // recall
-    let out = agfm(&["-w", w, "--json", "recall", "酒馆老板", "--top-k", "3"]);
+    let out = agfm(&["-w", w, "--json", "recall", "项目负责人", "--top-k", "3"]);
     assert!(out.status.success(), "stderr={}", stderr_text(&out));
     let hits = stdout_json(&out);
     assert!(!hits.as_array().unwrap().is_empty());
     assert_eq!(hits[0]["doc_id"], "owner");
     assert!(hits[0]["score"].as_f64().unwrap() > 0.0);
-    assert!(hits[0]["snippet"].as_str().unwrap().contains("酒馆老板"));
+    assert!(hits[0]["snippet"].as_str().unwrap().contains("项目负责人"));
 
     // same doc_id with new text needs confirmation
     let out = agfm(&[
@@ -88,9 +88,9 @@ fn cli_end_to_end_flow() {
         w,
         "--json",
         "remember",
-        "酒馆老板叫小约翰",
+        "项目负责人叫小约翰",
         "--category",
-        "world_facts",
+        "project_facts",
         "--doc-id",
         "owner",
     ]);
@@ -98,7 +98,7 @@ fn cli_end_to_end_flow() {
     let blocked = stdout_json(&out);
     assert_eq!(blocked["status"], "needs_confirmation");
     assert_eq!(blocked["conflict_reason"], "existing_doc_id");
-    assert_eq!(blocked["doc"]["text"], "酒馆老板叫老约翰");
+    assert_eq!(blocked["doc"]["text"], "项目负责人叫老约翰");
 
     // confirm overwrite
     let out = agfm(&[
@@ -106,9 +106,9 @@ fn cli_end_to_end_flow() {
         w,
         "--json",
         "remember",
-        "酒馆老板叫小约翰",
+        "项目负责人叫小约翰",
         "--category",
-        "world_facts",
+        "project_facts",
         "--doc-id",
         "owner",
         "--confirm",
@@ -116,7 +116,7 @@ fn cli_end_to_end_flow() {
     assert!(out.status.success(), "stderr={}", stderr_text(&out));
     let updated = stdout_json(&out);
     assert_eq!(updated["status"], "updated");
-    assert_eq!(updated["doc"]["text"], "酒馆老板叫小约翰");
+    assert_eq!(updated["doc"]["text"], "项目负责人叫小约翰");
     assert_eq!(updated["doc"]["revision"], 2);
 
     // confirm knowledge
@@ -141,7 +141,7 @@ fn cli_end_to_end_flow() {
         "create",
         "checkpoint",
         "--state",
-        "{\"hp\":42}",
+        "{\"theme\":\"dark\"}",
         "--include-context",
     ]);
     assert!(out.status.success(), "stderr={}", stderr_text(&out));
@@ -154,7 +154,7 @@ fn cli_end_to_end_flow() {
 
     let out = agfm(&["-w", w, "--json", "snapshot", "restore", &snapshot_id]);
     assert!(out.status.success(), "stderr={}", stderr_text(&out));
-    assert_eq!(stdout_json(&out), serde_json::json!({"hp": 42}));
+    assert_eq!(stdout_json(&out), serde_json::json!({"theme":"dark"}));
 
     // context add / clear
     let out = agfm(&[
@@ -224,7 +224,7 @@ fn cli_decide_behavior_and_context() {
         w,
         "--json",
         "decide",
-        "删除所有存档",
+        "删除全部配置",
         "--risk",
         "high",
     ]);
@@ -238,7 +238,7 @@ fn cli_decide_behavior_and_context() {
         w,
         "--json",
         "decide",
-        "删除所有存档",
+        "删除全部配置",
         "--risk",
         "high",
         "--thesis",
@@ -259,7 +259,7 @@ fn cli_decide_behavior_and_context() {
         w,
         "--json",
         "decide",
-        "删除所有存档",
+        "删除全部配置",
         "--risk",
         "high",
         "--thesis",
@@ -294,7 +294,7 @@ fn cli_decide_behavior_and_context() {
         "--pattern",
         "挥手 → 询问来意",
         "--description",
-        "NPC 初见",
+        "Agent 初见",
     ]);
     assert!(out.status.success(), "stderr={}", stderr_text(&out));
     assert_eq!(stdout_json(&out)["status"], "in_progress");

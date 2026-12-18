@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn tokenizes_ascii_words_lowercase_and_numbers() {
-        let tokens = tokenize("Player HP is 100. Retry.Timeout");
+        let tokens = tokenize("Player port is 100. Retry.Timeout");
         assert!(tokens.contains(&"player".to_string()));
         assert!(tokens.contains(&"100".to_string()));
         assert!(tokens.contains(&"retry.timeout".to_string()));
@@ -253,9 +253,9 @@ mod tests {
         assert!(!separated.contains(&"时怎".to_string()));
         assert!(separated.contains(&"超时".to_string()));
         assert!(separated.contains(&"怎么".to_string()));
-        let mixed = tokenize("玩家HP上限100");
-        assert!(mixed.contains(&"玩家".to_string()));
-        assert!(mixed.contains(&"hp".to_string()));
+        let mixed = tokenize("项目端口上限100");
+        assert!(mixed.contains(&"项目".to_string()));
+        assert!(mixed.contains(&"端口".to_string()));
         assert!(mixed.contains(&"100".to_string()));
     }
 
@@ -296,8 +296,8 @@ mod tests {
 
     #[test]
     fn similar_sentences_score_higher_than_unrelated() {
-        let base = token_set("玩家的 HP 上限是 100");
-        let similar = token_set("玩家的 HP 上限是 200");
+        let base = token_set("用户的存储上限是 100");
+        let similar = token_set("用户的存储上限是 200");
         let unrelated = token_set("今天天气很好");
         assert!(jaccard(&base, &similar) > jaccard(&base, &unrelated));
     }

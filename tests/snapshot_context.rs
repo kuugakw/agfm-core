@@ -2,8 +2,8 @@ mod common;
 
 use std::fs;
 
-use ai_game_for_memory::context::TRUNCATION_MARKER;
-use ai_game_for_memory::{Config, MemoryError};
+use agfm_core::context::TRUNCATION_MARKER;
+use agfm_core::{Config, MemoryError};
 use serde_json::json;
 
 use common::{open_hub, open_hub_with, temp_workspace};
@@ -12,19 +12,20 @@ use common::{open_hub, open_hub_with, temp_workspace};
 fn snapshot_roundtrip_with_state_metadata_list_restore_delete() {
     let dir = temp_workspace();
     let mut hub = open_hub(&dir);
-    let state = json!({"hp": 42, "location": "inn", "inventory": ["key", "bread"]});
+    let state =
+        json!({"theme": "dark", "page": "settings", "tabs": ["appearance", "notifications"]});
     let meta = hub
         .create_snapshot(
-            "before_boss",
+            "before_config_change",
             Some(state.clone()),
             false,
             Some(json!({"by": "test"})),
         )
         .unwrap();
-    assert_eq!(meta.name, "before_boss");
+    assert_eq!(meta.name, "before_config_change");
     assert_eq!(meta.state_size, 3);
     assert!(!meta.has_context);
-    assert!(meta.snapshot_id.starts_with("before_boss_"));
+    assert!(meta.snapshot_id.starts_with("before_config_change_"));
     assert!(meta.file_path.exists());
     assert!(meta.file_path.starts_with(dir.path().join("snapshots")));
 
@@ -133,7 +134,7 @@ fn context_clear_creates_snapshot_by_default_and_can_be_disabled() {
 fn snapshot_with_context_restores_window_exactly() {
     let dir = temp_workspace();
     let mut hub = open_hub(&dir);
-    hub.add_to_context("我是玩家，我的猫叫团子", "user")
+    hub.add_to_context("我是用户，我的猫叫团子", "user")
         .unwrap();
     hub.add_to_context("记住了，团子", "assistant").unwrap();
     let info_before = hub.context_info();
@@ -211,7 +212,7 @@ fn context_evicts_oldest_entries_when_exceeding_limit() {
 fn oversized_single_entry_is_truncated_with_marker() {
     let dir = temp_workspace();
     let mut hub = open_hub_with(&dir, |config| config.with_context_max_tokens(12));
-    hub.add_to_context(&"长".repeat(500), "npc").unwrap();
+    hub.add_to_context(&"长".repeat(500), "agent").unwrap();
     let info = hub.context_info();
     assert_eq!(info.entry_count, 1);
     assert!(info.current_tokens <= 12);
@@ -296,7 +297,7 @@ fn context_limit_config_shapes_window() {
 
 fn open_with_ratio_error(dir: &tempfile::TempDir, ratio: f64) -> MemoryError {
     let config = Config::new(dir.path()).with_context_eviction_ratio(ratio);
-    match ai_game_for_memory::MemoryHub::with_config(config) {
+    match agfm_core::MemoryHub::with_config(config) {
         Ok(_) => panic!("expected config error"),
         Err(err) => err,
     }

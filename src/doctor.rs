@@ -16,7 +16,7 @@ use crate::behavior::Behavior;
 use crate::context;
 use crate::decision::DecisionReview;
 use crate::error::Result;
-use crate::hub::{FORMAT_NAME, SCHEMA_VERSION};
+use crate::hub::{is_supported_format, FORMAT_NAME, LEGACY_FORMAT_NAME, SCHEMA_VERSION};
 use crate::knowledge::KnowledgeDoc;
 use crate::lock::{try_shared_for_diagnostics, DiagnosticLock};
 use crate::snapshot::Snapshot;
@@ -263,14 +263,18 @@ fn check_meta_file(root: &Path, path: &Path, checked: &mut usize, issues: &mut V
         );
         return;
     }
-    if value.get("format").and_then(Value::as_str) != Some(FORMAT_NAME) {
+    if value
+        .get("format")
+        .and_then(Value::as_str)
+        .is_none_or(|name| !is_supported_format(name))
+    {
         push_issue(
             issues,
             root,
             "meta",
             path,
             None,
-            format!("meta.json 的 format 不是 {FORMAT_NAME}"),
+            format!("meta.json 的 format 不是 {FORMAT_NAME} 或兼容标识 {LEGACY_FORMAT_NAME}"),
         );
     }
     match value.get("schema_version").and_then(Value::as_u64) {

@@ -3,9 +3,7 @@ mod common;
 use std::fs;
 use std::time::{Duration, SystemTime};
 
-use ai_game_for_memory::{
-    ArchiveCategory, CoarseType, MemoryError, RiskLevel, StageOptions, VerifyStatus,
-};
+use agfm_core::{ArchiveCategory, CoarseType, MemoryError, RiskLevel, StageOptions, VerifyStatus};
 use serde_json::json;
 
 use common::{open_hub, temp_workspace};

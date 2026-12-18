@@ -1,18 +1,18 @@
 [package]
-name = "ai-game-for-memory"
-version = "0.1.2"
+name = "agfm-core"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "Local-first, layered memory engine for offline AI applications and games. Pure Rust, plain JSON/JSONL on disk."
+description = "Local-first, layered memory engine for offline AI applications and agents. Pure Rust, plain JSON/JSONL on disk."
 license = "MIT"
-repository = "https://github.com/kuugakw/ai-game-for-memory"
-homepage = "https://github.com/kuugakw/ai-game-for-memory"
+repository = "https://github.com/kuugakw/agfm-core"
+homepage = "https://github.com/kuugakw/agfm-core"
 readme = "README.md"
-keywords = ["memory", "agent", "game", "offline", "rag"]
-categories = ["game-development", "artificial-intelligence"]
+keywords = ["memory", "agent", "offline", "rag", "local-first"]
+categories = ["artificial-intelligence", "command-line-utilities"]
 
 [lib]
-name = "ai_game_for_memory"
+name = "agfm_core"
 path = "src/lib.rs"
 
 [[bin]]

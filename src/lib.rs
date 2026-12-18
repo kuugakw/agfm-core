@@ -1,4 +1,4 @@
-//! AI Game for Memory — 面向本地 / 离线 AI 应用与游戏的分层记忆引擎。
+//! AGFM Core — 面向本地 / 离线 AI 应用与 Agent 的分层记忆引擎。
 #![forbid(unsafe_code)]
 //!
 //! - 纯 Rust、纯文件（JSON / JSONL）、无网络、无向量数据库依赖；
@@ -6,18 +6,18 @@
 //! - 完整文档见仓库 README 与 `docs/DESIGN.md`。
 //!
 //! ```
-//! use ai_game_for_memory::{MemoryHub, RememberRequest, SearchOptions};
+//! use agfm_core::{MemoryHub, RememberRequest, SearchOptions};
 //!
-//! # fn main() -> Result<(), ai_game_for_memory::MemoryError> {
+//! # fn main() -> Result<(), agfm_core::MemoryError> {
 //! let dir = tempfile::tempdir()?;
 //! let mut hub = MemoryHub::open(dir.path())?;
-//! hub.stage_action("进入酒馆", Default::default())?;
+//! hub.stage_action("打开设置页", Default::default())?;
 //! let stats = hub.process_archival(None)?;
 //! assert_eq!(stats.archived, 1);
 //!
-//! let result = hub.remember(RememberRequest::new("酒馆老板叫老约翰", "world_facts"))?;
+//! let result = hub.remember(RememberRequest::new("服务默认端口是 8080", "system_facts"))?;
 //! assert!(result.is_written());
-//! let hits = hub.search("酒馆老板", &SearchOptions::default())?;
+//! let hits = hub.search("默认端口", &SearchOptions::default())?;
 //! assert!(!hits.is_empty());
 //! # Ok(())
 //! # }
@@ -46,7 +46,9 @@ pub use context::{ContextEntry, ContextInfo, ContextState, ContextWindow};
 pub use decision::{DecisionAudit, DecisionGate, DecisionRequest, DecisionReview, DecisionStore};
 pub use doctor::{diagnose_workspace, DoctorReport, HealthIssue};
 pub use error::{MemoryError, Result};
-pub use hub::{CleanupReport, HubStats, MemoryHub, FORMAT_NAME, SCHEMA_VERSION};
+pub use hub::{
+    CleanupReport, HubStats, MemoryHub, FORMAT_NAME, LEGACY_FORMAT_NAME, SCHEMA_VERSION,
+};
 pub use knowledge::{
     ConflictReason, Evidence, KnowledgeChange, KnowledgeDoc, KnowledgeStore, KnowledgeUpdate,
     RememberRequest, RememberResult, RememberStatus, SearchHit, SearchOptions,

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-/// `ai_game_for_memory` 的统一错误类型。
+/// `agfm_core` 的统一错误类型。
 #[derive(Debug, thiserror::Error)]
 pub enum MemoryError {
     /// 底层 I/O 失败。

@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use ai_game_for_memory::{
+use agfm_core::{
     diagnose_workspace, BehaviorStatus, DecisionRequest, MemoryError, RememberRequest,
     RememberStatus, RiskLevel, SearchMode, SearchOptions, StageOptions,
 };
@@ -328,20 +328,29 @@ fn conflict_threshold_zero_keeps_exact_dedup_but_disables_similar_block() {
     let dir = temp_workspace();
     let mut hub = open_hub_with(&dir, |config| config.with_conflict_threshold(0.0));
     let first = hub
-        .remember(RememberRequest::new("玩家的 HP 上限是 100", "world_facts"))
+        .remember(RememberRequest::new(
+            "用户的存储上限是 100",
+            "project_facts",
+        ))
         .unwrap();
     assert_eq!(first.status, RememberStatus::Created);
     let id = first.doc.unwrap().doc_id;
 
     let again = hub
-        .remember(RememberRequest::new("玩家的 HP 上限是 100", "world_facts"))
+        .remember(RememberRequest::new(
+            "用户的存储上限是 100",
+            "project_facts",
+        ))
         .unwrap();
     assert_eq!(again.status, RememberStatus::Unchanged);
     assert_eq!(again.doc.unwrap().doc_id, id);
     assert_eq!(hub.list_knowledge(None).len(), 1);
 
     let similar = hub
-        .remember(RememberRequest::new("玩家的 HP 上限是 200", "world_facts"))
+        .remember(RememberRequest::new(
+            "用户的存储上限是 200",
+            "project_facts",
+        ))
         .unwrap();
     assert_eq!(similar.status, RememberStatus::Created);
     assert_eq!(hub.list_knowledge(None).len(), 2);
@@ -498,7 +507,7 @@ fn corrupt_snapshot_with_matching_prefix_does_not_block_exact_name() {
         .unwrap();
     let other = hub
         .create_snapshot(
-            "cp boss",
+            "cp config",
             Some(serde_json::json!({"ok": false})),
             false,
             None,
@@ -510,7 +519,7 @@ fn corrupt_snapshot_with_matching_prefix_does_not_block_exact_name() {
         Some(serde_json::json!({"ok": true}))
     );
     assert!(matches!(
-        hub.restore_snapshot("cp boss"),
+        hub.restore_snapshot("cp config"),
         Err(MemoryError::Corrupt(_))
     ));
     assert_eq!(
@@ -522,13 +531,13 @@ fn corrupt_snapshot_with_matching_prefix_does_not_block_exact_name() {
 #[test]
 fn snippet_locates_fullwidth_and_combining_matches_using_full_normalization() {
     let fullwidth = format!("{}ＡＢＣ{}", "前".repeat(200), "后".repeat(200));
-    let tokens = ai_game_for_memory::text::tokenize("abc");
-    let snippet = ai_game_for_memory::text::snippet(&fullwidth, &tokens, 160);
+    let tokens = agfm_core::text::tokenize("abc");
+    let snippet = agfm_core::text::snippet(&fullwidth, &tokens, 160);
     assert!(snippet.contains("ＡＢＣ"));
 
     let combining = format!("{}e\u{0301}{}", "前".repeat(200), "后".repeat(200));
-    let tokens = ai_game_for_memory::text::tokenize("é");
-    let snippet = ai_game_for_memory::text::snippet(&combining, &tokens, 160);
+    let tokens = agfm_core::text::tokenize("é");
+    let snippet = agfm_core::text::snippet(&combining, &tokens, 160);
     assert!(snippet.contains("e\u{0301}"));
 }
 
@@ -553,7 +562,7 @@ fn diagnose_workspace_is_read_only_and_reports_root_and_directory_failures() {
         .iter()
         .any(|issue| { issue.layer == "context" && issue.path == "context_state.json" }));
     assert!(matches!(
-        ai_game_for_memory::MemoryHub::open(dir.path()),
+        agfm_core::MemoryHub::open(dir.path()),
         Err(MemoryError::Corrupt(_))
     ));
 
@@ -577,7 +586,7 @@ fn malformed_meta_version_is_rejected() {
     meta["schema_version"] = serde_json::json!("2");
     fs::write(&meta_path, serde_json::to_vec(&meta).unwrap()).unwrap();
     assert!(matches!(
-        ai_game_for_memory::MemoryHub::open(dir.path()),
+        agfm_core::MemoryHub::open(dir.path()),
         Err(MemoryError::Corrupt(_))
     ));
 }
