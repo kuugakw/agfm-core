@@ -8,12 +8,13 @@
 //! - **hybrid 用 RRF 排名融合**，不再把 BM25 与余弦分数做无意义的线性混合；
 //! - **已确认知识优先**：最终分数乘以可解释的 trust 权重。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::access::{validate_namespace_name, DEFAULT_NAMESPACE};
 use crate::error::{MemoryError, Result};
 use crate::model::{Provenance, SearchMode};
 use crate::text;
@@ -66,6 +67,9 @@ pub struct KnowledgeChange {
 pub struct KnowledgeDoc {
     /// 唯一标识。
     pub doc_id: String,
+    /// 所属命名空间；0.1.0 的旧文档缺省归入 [`DEFAULT_NAMESPACE`]。
+    #[serde(default = "default_namespace")]
+    pub namespace: String,
     /// 正文。
     pub text: String,
     /// 分类（宿主自定义，如 `world_facts`、`dialogue`、`errors_fixes`）。
@@ -107,6 +111,10 @@ fn default_source() -> String {
     "unknown".to_string()
 }
 
+fn default_namespace() -> String {
+    DEFAULT_NAMESPACE.to_string()
+}
+
 impl KnowledgeDoc {
     /// 检索时使用的可信度权重（1.0 为最高）。
     ///
@@ -142,6 +150,8 @@ pub struct RememberRequest {
     pub text: String,
     /// 分类（不能为空）。
     pub category: String,
+    /// 目标命名空间；缺省是 [`DEFAULT_NAMESPACE`]。
+    pub namespace: String,
     /// 来源标识；空字符串会被归一为 `unknown`。
     pub source: String,
     /// 来源可信层级。
@@ -167,6 +177,7 @@ impl RememberRequest {
             doc_id: None,
             text: text.into(),
             category: category.into(),
+            namespace: DEFAULT_NAMESPACE.to_string(),
             source: "unknown".to_string(),
             provenance: Provenance::Model,
             verified: false,
@@ -181,6 +192,12 @@ impl RememberRequest {
     /// 指定显式 `doc_id`。
     pub fn doc_id(mut self, doc_id: impl Into<String>) -> Self {
         self.doc_id = Some(doc_id.into());
+        self
+    }
+
+    /// 设置目标命名空间（必须已通过 `MemoryHub::create_namespace` 创建；`default` 总是存在）。
+    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespace = namespace.into();
         self
     }
 
@@ -408,6 +425,8 @@ pub struct SearchOptions {
     pub top_k: Option<usize>,
     /// 只在某个分类内检索。
     pub category: Option<String>,
+    /// 只在某个命名空间内检索；`None` 表示全部可读命名空间。
+    pub namespace: Option<String>,
     /// 检索模式，默认 `hybrid`。
     pub mode: SearchMode,
     /// 外部查询向量；只有带外部向量的文档会参与向量通道。
@@ -419,6 +438,7 @@ impl Default for SearchOptions {
         Self {
             top_k: None,
             category: None,
+            namespace: None,
             mode: SearchMode::Hybrid,
             query_vector: None,
         }
@@ -435,6 +455,12 @@ impl SearchOptions {
     /// 设置分类过滤。
     pub fn category(mut self, category: impl Into<String>) -> Self {
         self.category = Some(category.into());
+        self
+    }
+
+    /// 设置命名空间过滤。
+    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespace = Some(namespace.into());
         self
     }
 
@@ -456,6 +482,8 @@ impl SearchOptions {
 pub struct SearchHit {
     /// 文档 ID。
     pub doc_id: String,
+    /// 所属命名空间。
+    pub namespace: String,
     /// 最终得分（已乘 trust 权重；同一查询内可比，跨查询不可比）。
     pub score: f64,
     /// BM25 原始得分。
@@ -480,6 +508,18 @@ pub struct SearchHit {
     pub provenance: Provenance,
     /// 应用到最终得分上的 trust 权重。
     pub trust_weight: f64,
+}
+
+/// 受限检索的结果：命中 + 被权限排除的命中数量。
+///
+/// `hidden` 是按同一检索模式本应命中的文档里，因令牌无权读取其命名空间而被排除的数量。
+/// 它只给出数量、不泄露正文；对宿主全权检索恒为 `0`。
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchOutcome {
+    /// 可读范围内的命中（按分数排序，已截断到 `top_k`）。
+    pub hits: Vec<SearchHit>,
+    /// 因权限被排除的命中数量（截断前统计）。
+    pub hidden: usize,
 }
 
 struct DocIndex {
@@ -590,6 +630,7 @@ impl KnowledgeStore {
                 "category 必须为非空字符串".into(),
             ));
         }
+        validate_namespace_name(&req.namespace)?;
         if let Some(id) = &req.doc_id {
             if id.trim().is_empty() {
                 return Err(MemoryError::InvalidInput("doc_id 必须为非空字符串".into()));
@@ -632,6 +673,12 @@ impl KnowledgeStore {
         // 1) 显式 doc_id 已存在
         if let Some(id) = req.doc_id.as_deref() {
             if let Some(existing) = self.docs.get(id).cloned() {
+                if existing.namespace != req.namespace {
+                    // doc_id 在整个 workspace 内唯一；不向调用方泄露另一命名空间的条目内容。
+                    return Err(MemoryError::InvalidInput(format!(
+                        "doc_id {id} 已被其它命名空间占用，不能跨命名空间复用"
+                    )));
+                }
                 if text::canonical_text(&existing.text) == text::canonical_text(&text) {
                     return Ok(RememberResult {
                         status: RememberStatus::Unchanged,
@@ -672,11 +719,11 @@ impl KnowledgeStore {
         // 同分类的规范化完全相同条目与阈值无关：即使 conflict_threshold=0
         // 关闭了“相似文本”拦截，重复写入同一句事实仍应幂等。
         let canonical = text::canonical_text(&text);
-        if let Some(existing) = self
-            .docs
-            .values()
-            .find(|doc| doc.category == category && text::canonical_text(&doc.text) == canonical)
-        {
+        if let Some(existing) = self.docs.values().find(|doc| {
+            doc.namespace == req.namespace
+                && doc.category == category
+                && text::canonical_text(&doc.text) == canonical
+        }) {
             return Ok(RememberResult {
                 status: RememberStatus::Unchanged,
                 doc: Some(existing.clone()),
@@ -690,7 +737,7 @@ impl KnowledgeStore {
             let new_set = text::token_set(&text);
             let mut best: Option<(String, f64)> = None;
             for doc in self.docs.values() {
-                if doc.category != category {
+                if doc.namespace != req.namespace || doc.category != category {
                     continue;
                 }
                 let similarity = text::jaccard(&new_set, &text::token_set(&doc.text));
@@ -741,10 +788,11 @@ impl KnowledgeStore {
         // 3) 新建
         let doc_id = match &req.doc_id {
             Some(id) => id.clone(),
-            None => self.generate_doc_id(&category, &text),
+            None => self.generate_doc_id(&req.namespace, &category, &text),
         };
         let doc = KnowledgeDoc {
             doc_id,
+            namespace: req.namespace.clone(),
             text,
             category,
             source,
@@ -768,8 +816,15 @@ impl KnowledgeStore {
         })
     }
 
-    fn generate_doc_id(&self, category: &str, text: &str) -> String {
-        let seed = format!("{category}\n{}", text::canonical_text(text));
+    fn generate_doc_id(&self, namespace: &str, category: &str, text: &str) -> String {
+        // 默认命名空间沿用 0.1.0 的派生方式，旧条目的自动 ID 不变；
+        // 其它命名空间把命名空间混入种子，避免同一句话在不同地址空间里撞 ID。
+        let canonical = text::canonical_text(text);
+        let seed = if namespace == DEFAULT_NAMESPACE {
+            format!("{category}\n{canonical}")
+        } else {
+            format!("{namespace}\n{category}\n{canonical}")
+        };
         let digest = util::sha256_hex(seed);
         let base = format!("k_{}", &digest[..12]);
         let mut candidate = base.clone();
@@ -1027,10 +1082,31 @@ impl KnowledgeStore {
         self.index.clear();
     }
 
-    /// 检索知识。
+    /// 检索知识（宿主全权视角）。
     pub fn search(&self, query: &str, options: &SearchOptions) -> Result<Vec<SearchHit>> {
+        Ok(self.search_scoped(query, options, None)?.hits)
+    }
+
+    /// 检索知识，可带一个可读命名空间集合。
+    ///
+    /// `readable = None` 表示宿主全权：不隐藏任何命名空间，`hidden` 恒为 0。
+    /// `Some(set)` 时只对集合内的命名空间排序并返回命中；集合外本应命中的文档只计入
+    /// [`SearchOutcome::hidden`]，不泄露正文。通道内排名只在可见候选中计算。
+    pub fn search_scoped(
+        &self,
+        query: &str,
+        options: &SearchOptions,
+        readable: Option<&BTreeSet<String>>,
+    ) -> Result<SearchOutcome> {
+        let empty = |hidden: usize| SearchOutcome {
+            hits: Vec::new(),
+            hidden,
+        };
+        if let Some(namespace) = &options.namespace {
+            validate_namespace_name(namespace)?;
+        }
         if query.trim().is_empty() {
-            return Ok(Vec::new());
+            return Ok(empty(0));
         }
         let top_k = options.top_k.unwrap_or(self.top_k);
         if top_k == 0 {
@@ -1041,10 +1117,10 @@ impl KnowledgeStore {
         }
         let query_tokens = text::tokenize(query);
         if query_tokens.is_empty() {
-            return Ok(Vec::new());
+            return Ok(empty(0));
         }
         if options.mode == SearchMode::Bm25 && self.docs.is_empty() {
-            return Ok(Vec::new());
+            return Ok(empty(0));
         }
         let candidates: Vec<&String> = self
             .docs
@@ -1054,11 +1130,15 @@ impl KnowledgeStore {
                     .category
                     .as_deref()
                     .is_none_or(|wanted| doc.category == wanted)
+                    && options
+                        .namespace
+                        .as_deref()
+                        .is_none_or(|wanted| doc.namespace == wanted)
             })
             .map(|(id, _)| id)
             .collect();
         if candidates.is_empty() {
-            return Ok(Vec::new());
+            return Ok(empty(0));
         }
 
         // 语料级统计；分类过滤只限制候选，不改变 IDF（稳定排序）
@@ -1144,9 +1224,31 @@ impl KnowledgeStore {
             rows.push(Row { doc, bm25, vector });
         }
 
+        let visible =
+            |row: &Row<'_>| readable.is_none_or(|allowed| allowed.contains(&row.doc.namespace));
+        // 隐藏计数：按本次检索模式实际启用的通道，统计位于不可读命名空间、本应命中的文档。
+        let hidden = match readable {
+            None => 0,
+            Some(_) => rows
+                .iter()
+                .filter(|row| {
+                    !visible(row)
+                        && row_would_match(
+                            row.bm25,
+                            row.vector,
+                            options.mode,
+                            self.hybrid_vector_weight,
+                        )
+                })
+                .count(),
+        };
+
         match options.mode {
             SearchMode::Bm25 => {
-                let mut ranked: Vec<&Row<'_>> = rows.iter().filter(|row| row.bm25 > 0.0).collect();
+                let mut ranked: Vec<&Row<'_>> = rows
+                    .iter()
+                    .filter(|row| visible(row) && row.bm25 > 0.0)
+                    .collect();
                 ranked.sort_by(|a, b| {
                     b.bm25
                         .total_cmp(&a.bm25)
@@ -1170,11 +1272,13 @@ impl KnowledgeStore {
                         .then_with(|| a.doc_id.cmp(&b.doc_id))
                 });
                 hits.truncate(top_k);
-                Ok(hits)
+                Ok(SearchOutcome { hits, hidden })
             }
             SearchMode::Vector => {
-                let mut ranked: Vec<&Row<'_>> =
-                    rows.iter().filter(|row| row.vector > 0.0).collect();
+                let mut ranked: Vec<&Row<'_>> = rows
+                    .iter()
+                    .filter(|row| visible(row) && row.vector > 0.0)
+                    .collect();
                 ranked.sort_by(|a, b| {
                     b.vector
                         .total_cmp(&a.vector)
@@ -1198,11 +1302,13 @@ impl KnowledgeStore {
                         .then_with(|| a.doc_id.cmp(&b.doc_id))
                 });
                 hits.truncate(top_k);
-                Ok(hits)
+                Ok(SearchOutcome { hits, hidden })
             }
             SearchMode::Hybrid => {
-                let mut bm25_ranked: Vec<&Row<'_>> =
-                    rows.iter().filter(|row| row.bm25 > 0.0).collect();
+                let mut bm25_ranked: Vec<&Row<'_>> = rows
+                    .iter()
+                    .filter(|row| visible(row) && row.bm25 > 0.0)
+                    .collect();
                 bm25_ranked.sort_by(|a, b| {
                     b.bm25
                         .total_cmp(&a.bm25)
@@ -1210,7 +1316,9 @@ impl KnowledgeStore {
                 });
                 // 权重为 0 表示 hybrid 不启用向量通道；否则纯向量命中会以 score=0 泄漏出来。
                 let mut vector_ranked: Vec<&Row<'_>> = if self.hybrid_vector_weight > 0.0 {
-                    rows.iter().filter(|row| row.vector > 0.0).collect()
+                    rows.iter()
+                        .filter(|row| visible(row) && row.vector > 0.0)
+                        .collect()
                 } else {
                     Vec::new()
                 };
@@ -1228,7 +1336,7 @@ impl KnowledgeStore {
                     vector_ranks.insert(row.doc.doc_id.as_str(), index + 1);
                 }
                 let mut hits = Vec::new();
-                for row in &rows {
+                for row in rows.iter().filter(|row| visible(row)) {
                     let bm25_rank = bm25_ranks.get(row.doc.doc_id.as_str()).copied();
                     let vector_rank = vector_ranks.get(row.doc.doc_id.as_str()).copied();
                     if bm25_rank.is_none() && vector_rank.is_none() {
@@ -1257,7 +1365,7 @@ impl KnowledgeStore {
                         .then_with(|| a.doc_id.cmp(&b.doc_id))
                 });
                 hits.truncate(top_k);
-                Ok(hits)
+                Ok(SearchOutcome { hits, hidden })
             }
         }
     }
@@ -1275,6 +1383,7 @@ impl KnowledgeStore {
     ) -> SearchHit {
         SearchHit {
             doc_id: doc.doc_id.clone(),
+            namespace: doc.namespace.clone(),
             score,
             bm25_score,
             vector_score,
@@ -1296,6 +1405,15 @@ fn normalize_source(source: &str) -> String {
         "unknown".to_string()
     } else {
         trimmed.to_string()
+    }
+}
+
+/// 按本次检索模式启用的通道，判断一条已打分的候选是否“本应命中”。
+fn row_would_match(bm25: f64, vector: f64, mode: SearchMode, hybrid_vector_weight: f64) -> bool {
+    match mode {
+        SearchMode::Bm25 => bm25 > 0.0,
+        SearchMode::Vector => vector > 0.0,
+        SearchMode::Hybrid => bm25 > 0.0 || (hybrid_vector_weight > 0.0 && vector > 0.0),
     }
 }
 
@@ -1338,6 +1456,7 @@ fn updated_doc(
     reason: &str,
 ) -> KnowledgeDoc {
     let mut doc = existing.clone();
+    doc.namespace = req.namespace.clone();
     doc.text = text.to_string();
     doc.category = category.to_string();
     doc.source = source.to_string();
@@ -1384,6 +1503,7 @@ mod tests {
     fn doc(id: &str, text: &str, verified: bool, provenance: Provenance) -> KnowledgeDoc {
         KnowledgeDoc {
             doc_id: id.to_string(),
+            namespace: DEFAULT_NAMESPACE.to_string(),
             text: text.to_string(),
             category: "c".to_string(),
             source: "unknown".to_string(),

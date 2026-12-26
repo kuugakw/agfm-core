@@ -8,6 +8,7 @@
 //! - [`DecisionStore`] 决策审查
 //! - [`BehaviorStore`] 行为三态
 //! - [`ContextWindow`] 有上界的上下文窗口
+//! - `AccessStore`（`crate::access`）保护域：命名空间、能力令牌、访问审计（0.2.0）
 //!
 //! 打开 workspace 时会获取操作系统级独占文件锁；同一个 workspace 只允许一个
 //! `MemoryHub` 实例（同进程 / 跨进程都会得到 [`MemoryError::Locked`]）。
@@ -20,6 +21,10 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::access::{
+    AccessAuditEvent, AccessStore, CapabilityInfo, GrantRequest, GrantedCapability, MemorySession,
+    NamespaceInfo,
+};
 use crate::archival::{ArchivalStats, ArchivalStore};
 use crate::behavior::{Behavior, BehaviorStore};
 use crate::config::Config;
@@ -40,7 +45,9 @@ use crate::staging::{StageOptions, StagingLog, StagingRecord, StagingScan};
 use crate::util;
 
 /// 当前磁盘格式版本；出现在 `<workspace>/meta.json`。
-pub const SCHEMA_VERSION: u64 = 1;
+///
+/// v2 起知识文档带 `namespace`、workspace 多出 `access/` 保护域状态。
+pub const SCHEMA_VERSION: u64 = 2;
 /// 当前磁盘格式的标识名。
 pub const FORMAT_NAME: &str = "agfm-core";
 /// 更名前的磁盘格式标识。已有 workspace 继续可读，不需要手工改 `meta.json`。
@@ -229,6 +236,10 @@ pub struct HubStats {
     pub context: ContextInfo,
     /// 当前正在写的临时流水文件（未写入过则为 `None`）。
     pub active_staging_file: Option<String>,
+    /// 已注册的命名空间数量（含 `default`）。
+    pub namespaces: usize,
+    /// 当前仍有效（未撤销且未过期）的能力令牌数量。
+    pub active_capabilities: usize,
 }
 
 /// 分层记忆引擎的统一入口。
@@ -239,10 +250,11 @@ pub struct MemoryHub {
     staging: StagingLog,
     archival: ArchivalStore,
     snapshots: SnapshotStore,
-    knowledge: KnowledgeStore,
+    pub(crate) knowledge: KnowledgeStore,
     decisions: DecisionStore,
     behaviors: BehaviorStore,
     context: ContextWindow,
+    pub(crate) access: AccessStore,
 }
 
 impl MemoryHub {
@@ -261,7 +273,7 @@ impl MemoryHub {
         let meta_path = workspace.join("meta.json");
         if meta_path.exists() {
             let bytes = fs::read(&meta_path)?;
-            let meta: Value = serde_json::from_slice(&bytes).map_err(|err| {
+            let mut meta: Value = serde_json::from_slice(&bytes).map_err(|err| {
                 MemoryError::Corrupt(format!("解析 {} 失败: {err}", meta_path.display()))
             })?;
             let format = meta.get("format").and_then(Value::as_str);
@@ -286,6 +298,14 @@ impl MemoryHub {
                     meta_path.display()
                 )));
             }
+            if version < SCHEMA_VERSION {
+                // 旧 schema 的缺省字段（如 namespace）按缺省值读取；把 meta 升到当前版本，
+                // 防止仍只认识旧字段的二进制打开后静默丢掉新字段。
+                if let Some(object) = meta.as_object_mut() {
+                    object.insert("schema_version".to_string(), json!(SCHEMA_VERSION));
+                }
+                util::write_json_atomic(&meta_path, &meta)?;
+            }
         } else {
             util::write_json_atomic(
                 &meta_path,
@@ -300,6 +320,7 @@ impl MemoryHub {
         // 必须在加载各 Store 之前完成中断的 clear_all：未提交的恢复旧数据，已提交的保持空。
         recover_clear_transactions(&workspace)?;
 
+        let access = AccessStore::new(&workspace)?;
         let staging = StagingLog::new(&workspace, config.staging_roll_hours)?;
         let archival = ArchivalStore::new(&workspace)?;
         let snapshots = SnapshotStore::new(&workspace)?;
@@ -328,6 +349,7 @@ impl MemoryHub {
             decisions,
             behaviors,
             context,
+            access,
         })
     }
 
@@ -521,6 +543,7 @@ impl MemoryHub {
 
     /// 写入一条知识（带冲突闸门，见 [`KnowledgeStore::remember`]）。
     pub fn remember(&mut self, request: RememberRequest) -> Result<RememberResult> {
+        self.access.require_namespace(&request.namespace)?;
         self.knowledge.remember(request)
     }
 
@@ -579,6 +602,54 @@ impl MemoryHub {
     /// 各知识分类的文档数。
     pub fn knowledge_stats(&self) -> BTreeMap<String, usize> {
         self.knowledge.category_stats()
+    }
+
+    // ------------------------------------------------------------------
+    // 访问控制：命名空间、能力令牌、会话（OS 方向的保护域）
+    // ------------------------------------------------------------------
+
+    /// 新建一个命名空间。`default` 总是存在，重复创建返回 `InvalidInput`。
+    pub fn create_namespace(&mut self, name: &str) -> Result<NamespaceInfo> {
+        self.access.create_namespace(name, 0)
+    }
+
+    /// 列出全部命名空间及其当前知识条目数（按名称排序）。
+    pub fn list_namespaces(&self) -> Vec<NamespaceInfo> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for doc in self.knowledge.list(None) {
+            *counts.entry(doc.namespace).or_insert(0) += 1;
+        }
+        let mut infos = self.access.list_namespaces();
+        for info in &mut infos {
+            info.docs = counts.get(&info.name).copied().unwrap_or(0);
+        }
+        infos
+    }
+
+    /// 签发一张能力令牌。返回的 `token` 明文只出现这一次；磁盘只保存 secret 的 SHA-256。
+    pub fn grant_capability(&mut self, request: GrantRequest) -> Result<GrantedCapability> {
+        self.access.grant(request)
+    }
+
+    /// 撤销一张能力令牌；不存在返回 `false`，已撤销幂等返回 `true`。
+    pub fn revoke_capability(&mut self, token_id: &str) -> Result<bool> {
+        self.access.revoke(token_id)
+    }
+
+    /// 列出全部能力令牌的公开元数据（永远不含 secret）。
+    pub fn list_capabilities(&self) -> Vec<CapabilityInfo> {
+        self.access.list_capabilities()
+    }
+
+    /// 用能力令牌打开一个受限会话；令牌无效 / 已撤销 / 已过期返回 `PermissionDenied`。
+    pub fn session(&mut self, token: &str) -> Result<MemorySession<'_>> {
+        let capability = self.access.authenticate(token)?;
+        Ok(MemorySession::new(self, capability))
+    }
+
+    /// 读取访问审计事件（按写入顺序）。
+    pub fn access_audit(&self) -> Result<Vec<AccessAuditEvent>> {
+        self.access.read_audit()
     }
 
     // ------------------------------------------------------------------
@@ -876,6 +947,7 @@ impl MemoryHub {
             .staging
             .current_file_path()
             .map(|path| path.to_string_lossy().into_owned());
+        let (namespaces, active_capabilities) = self.access.counts();
         Ok(HubStats {
             workspace: self.workspace.to_string_lossy().into_owned(),
             staging_records,
@@ -886,6 +958,8 @@ impl MemoryHub {
             behaviors,
             context: self.context_info(),
             active_staging_file,
+            namespaces,
+            active_capabilities,
         })
     }
 

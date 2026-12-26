@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::access::{AccessAuditEvent, CapabilitiesFile, NamespacesFile};
 use crate::behavior::Behavior;
 use crate::context;
 use crate::decision::DecisionReview;
@@ -333,6 +334,91 @@ fn busy_report() -> DoctorReport {
     }
 }
 
+/// 只读检查 `access/` 保护域状态（v2 引入）：命名空间、能力令牌、审计日志。
+/// 这些文件在旧 workspace 里不存在，缺失不是问题。
+fn check_access_files(root: &Path, checked: &mut usize, issues: &mut Vec<HealthIssue>) {
+    let dir = root.join("access");
+    let namespaces_path = dir.join("namespaces.json");
+    match fs::read(&namespaces_path) {
+        Ok(bytes) => {
+            *checked += 1;
+            match serde_json::from_slice::<NamespacesFile>(&bytes) {
+                Ok(file) => {
+                    if let Err(detail) = file.validate() {
+                        push_issue(issues, root, "access", &namespaces_path, None, detail);
+                    }
+                }
+                Err(err) => push_issue(
+                    issues,
+                    root,
+                    "access",
+                    &namespaces_path,
+                    None,
+                    err.to_string(),
+                ),
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            *checked += 1;
+            push_issue(
+                issues,
+                root,
+                "access",
+                &namespaces_path,
+                None,
+                err.to_string(),
+            );
+        }
+    }
+
+    let capabilities_path = dir.join("capabilities.json");
+    match fs::read(&capabilities_path) {
+        Ok(bytes) => {
+            *checked += 1;
+            match serde_json::from_slice::<CapabilitiesFile>(&bytes) {
+                Ok(file) => {
+                    if let Err(detail) = file.validate() {
+                        push_issue(issues, root, "access", &capabilities_path, None, detail);
+                    }
+                }
+                Err(err) => push_issue(
+                    issues,
+                    root,
+                    "access",
+                    &capabilities_path,
+                    None,
+                    err.to_string(),
+                ),
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            *checked += 1;
+            push_issue(
+                issues,
+                root,
+                "access",
+                &capabilities_path,
+                None,
+                err.to_string(),
+            );
+        }
+    }
+
+    let audit_path = dir.join("audit.log");
+    match fs::metadata(&audit_path) {
+        Ok(_) => {
+            check_jsonl_file::<AccessAuditEvent>(root, &audit_path, "access", checked, issues);
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            *checked += 1;
+            push_issue(issues, root, "access", &audit_path, None, err.to_string());
+        }
+    }
+}
+
 /// 独立、只读地诊断一个 workspace。
 ///
 /// 不要求 workspace 已初始化，不获取独占锁，不创建目录或文件，也不修改文件内容。
@@ -501,6 +587,8 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
             );
         }
     }
+
+    check_access_files(root, &mut checked, &mut issues);
 
     DoctorReport {
         healthy: issues.is_empty(),

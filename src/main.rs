@@ -8,9 +8,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use agfm_core::{
-    ArchiveCategory, BehaviorStatus, CoarseType, DecisionRequest, KnowledgeUpdate, MemoryError,
-    MemoryHub, Provenance, RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions,
-    StageOptions, VerifyStatus,
+    AccessRight, ArchiveCategory, BehaviorStatus, CoarseType, DecisionRequest, GrantRequest,
+    KnowledgeUpdate, MemoryError, MemoryHub, Provenance, RememberRequest, RememberStatus,
+    RiskLevel, SearchMode, SearchOptions, StageOptions, VerifyStatus,
 };
 
 #[derive(Parser, Debug)]
@@ -34,6 +34,10 @@ struct Cli {
     /// 以 JSON 输出到 stdout
     #[arg(long, global = true)]
     json: bool,
+
+    /// 能力令牌：只允许以令牌身份访问知识层（remember / recall / knowledge）
+    #[arg(long, global = true, env = "AGFM_TOKEN", hide_env_values = true)]
+    token: Option<String>,
 
     #[command(subcommand)]
     command: Command,
@@ -83,6 +87,9 @@ enum Command {
         /// 分类
         #[arg(long, default_value = "general")]
         category: String,
+        /// 目标命名空间（默认 default）
+        #[arg(long)]
+        namespace: Option<String>,
         /// 显式 doc_id
         #[arg(long)]
         doc_id: Option<String>,
@@ -115,6 +122,9 @@ enum Command {
         /// 只在指定分类内检索
         #[arg(long)]
         category: Option<String>,
+        /// 只在指定命名空间内检索
+        #[arg(long)]
+        namespace: Option<String>,
         /// 检索模式
         #[arg(long, default_value = "hybrid")]
         mode: SearchMode,
@@ -165,6 +175,16 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// 命名空间：OS 方向访问控制的地址空间
+    Namespace {
+        #[command(subcommand)]
+        command: NamespaceCommand,
+    },
+    /// 能力令牌：可撤销、可过期的受限访问凭证
+    Capability {
+        #[command(subcommand)]
+        command: CapabilityCommand,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -200,6 +220,9 @@ enum KnowledgeCommand {
     List {
         #[arg(long)]
         category: Option<String>,
+        /// 只列出某个命名空间
+        #[arg(long)]
+        namespace: Option<String>,
     },
     /// 查看一条知识
     Get { doc_id: String },
@@ -284,6 +307,45 @@ enum ContextCommand {
         /// 不创建清除前快照
         #[arg(long)]
         no_snapshot: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum NamespaceCommand {
+    /// 新建命名空间（default 总是存在）
+    Create {
+        /// 命名空间名：小写字母 / 数字开头，可含 _ - .
+        name: String,
+    },
+    /// 列出命名空间与当前知识条目数
+    List,
+}
+
+#[derive(Subcommand, Debug)]
+enum CapabilityCommand {
+    /// 签发能力令牌（令牌明文只显示这一次）
+    Grant {
+        /// 宿主可读标签，如 agent:researcher
+        #[arg(long)]
+        label: String,
+        /// 权利：read / write / confirm，可重复；write 与 confirm 蕴含 read
+        #[arg(long = "right", value_name = "RIGHT")]
+        rights: Vec<AccessRight>,
+        /// 可访问的命名空间，可重复
+        #[arg(long = "namespace", value_name = "NS")]
+        namespaces: Vec<String>,
+        /// 过期时间（RFC 3339）；缺省不过期
+        #[arg(long)]
+        expires_at: Option<String>,
+    },
+    /// 列出能力令牌的公开元数据（不含 secret）
+    List,
+    /// 撤销能力令牌
+    Revoke { token_id: String },
+    /// 查看访问审计（命名空间创建、令牌签发 / 撤销、拒绝访问）
+    Audit {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
     },
 }
 
@@ -380,12 +442,18 @@ fn run(cli: Cli) -> CliResult {
     let Cli {
         workspace,
         json: as_json,
+        token,
         command,
     } = cli;
 
     // doctor 必须在构造 MemoryHub 之前分派：否则不存在的 workspace 会被创建，
     // 而损坏的 meta/context 会让 open 直接失败，诊断报告反而无法产生。
     if matches!(&command, Command::Doctor) {
+        if token.is_some() {
+            return Err(Box::new(MemoryError::PermissionDenied(
+                "doctor 是宿主命令，不接受能力令牌".into(),
+            )));
+        }
         let report = agfm_core::diagnose_workspace(&workspace);
         if as_json {
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -411,6 +479,20 @@ fn run(cli: Cli) -> CliResult {
             }
         }
         return Ok(if report.healthy { 0 } else { EXIT_ATTENTION });
+    }
+
+    // 能力令牌只授权知识层（跨进程共享的那部分）。其它层是宿主私有的工作记忆，
+    // 拿着令牌也不能借 CLI 越权访问；未带令牌时保持宿主全权。
+    if token.is_some()
+        && !matches!(
+            &command,
+            Command::Remember { .. } | Command::Recall { .. } | Command::Knowledge { .. }
+        )
+    {
+        return Err(Box::new(MemoryError::PermissionDenied(
+            "能力令牌只适用于知识层命令（remember / recall / knowledge）；其它层仍是宿主私有"
+                .into(),
+        )));
     }
 
     let mut hub = match MemoryHub::open(&workspace) {
@@ -563,6 +645,7 @@ fn run(cli: Cli) -> CliResult {
         Command::Remember {
             text,
             category,
+            namespace,
             doc_id,
             source,
             provenance,
@@ -574,6 +657,9 @@ fn run(cli: Cli) -> CliResult {
             let mut request = RememberRequest::new(text, category)
                 .verified(verified)
                 .confirm(confirm);
+            if let Some(namespace) = namespace {
+                request = request.namespace(namespace);
+            }
             if let Some(doc_id) = doc_id {
                 request = request.doc_id(doc_id);
             }
@@ -589,7 +675,12 @@ fn run(cli: Cli) -> CliResult {
             for tag in tags {
                 request = request.tag(tag);
             }
-            let result = hub.remember(request)?;
+            let result = if let Some(token) = &token {
+                let mut session = hub.session(token)?;
+                session.remember(request)?
+            } else {
+                hub.remember(request)?
+            };
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&result)?);
                 return Ok(if result.status == RememberStatus::NeedsConfirmation {
@@ -648,6 +739,7 @@ fn run(cli: Cli) -> CliResult {
             query,
             top_k,
             category,
+            namespace,
             mode,
         } => {
             let mut options = SearchOptions::default().mode(mode);
@@ -657,30 +749,62 @@ fn run(cli: Cli) -> CliResult {
             if let Some(category) = category {
                 options = options.category(category);
             }
-            let hits = hub.search(&query, &options)?;
+            if let Some(namespace) = namespace {
+                options = options.namespace(namespace);
+            }
+            let (hits, hidden) = if let Some(token) = &token {
+                let mut session = hub.session(token)?;
+                let outcome = session.search(&query, &options)?;
+                (outcome.hits, outcome.hidden)
+            } else {
+                (hub.search(&query, &options)?, 0usize)
+            };
             if as_json {
+                if token.is_some() {
+                    // 受限检索额外报告“未授权命名空间里本应命中的数量”，只给数量不泄露正文。
+                    return emit_json(&json!({"hits": hits, "hidden": hidden}));
+                }
                 return emit_json(&hits);
             }
             if hits.is_empty() {
-                println!("没有命中。");
+                if hidden > 0 {
+                    println!("可读范围内没有命中；另有 {hidden} 条命中在令牌未授权的命名空间内。");
+                } else {
+                    println!("没有命中。");
+                }
                 return Ok(0);
             }
             for (index, hit) in hits.iter().enumerate() {
                 println!(
-                    "{}. [{:.4}] {} · [{}] · {}",
+                    "{}. [{:.4}] {} · [{}] · [{}] · {}",
                     index + 1,
                     hit.score,
                     hit.doc_id,
                     hit.category,
+                    hit.namespace,
                     trust_label(hit.verified, hit.provenance)
                 );
                 println!("   {}", hit.snippet.replace('\n', " ⏎ "));
             }
+            if hidden > 0 {
+                println!("另有 {hidden} 条命中在令牌未授权的命名空间内。");
+            }
             Ok(0)
         }
         Command::Knowledge { command } => match command {
-            KnowledgeCommand::List { category } => {
-                let docs = hub.list_knowledge(category.as_deref());
+            KnowledgeCommand::List {
+                category,
+                namespace,
+            } => {
+                let mut docs = if let Some(token) = &token {
+                    let session = hub.session(token)?;
+                    session.list(category.as_deref())
+                } else {
+                    hub.list_knowledge(category.as_deref())
+                };
+                if let Some(namespace) = namespace {
+                    docs.retain(|doc| doc.namespace == namespace);
+                }
                 if as_json {
                     return emit_json(&docs);
                 }
@@ -690,9 +814,10 @@ fn run(cli: Cli) -> CliResult {
                 }
                 for doc in docs {
                     println!(
-                        "{} [{}] {} rev={} :: {}",
+                        "{} [{}] [{}] {} rev={} :: {}",
                         doc.doc_id,
                         doc.category,
+                        doc.namespace,
                         trust_label(doc.verified, doc.provenance),
                         doc.revision,
                         doc.text.replace('\n', " ⏎ ")
@@ -700,20 +825,33 @@ fn run(cli: Cli) -> CliResult {
                 }
                 Ok(0)
             }
-            KnowledgeCommand::Get { doc_id } => match hub.get_knowledge(&doc_id) {
-                Some(doc) => {
-                    if as_json {
-                        return emit_json(doc);
+            KnowledgeCommand::Get { doc_id } => {
+                let doc = if let Some(token) = &token {
+                    let mut session = hub.session(token)?;
+                    session.get(&doc_id)?
+                } else {
+                    hub.get_knowledge(&doc_id).cloned()
+                };
+                match doc {
+                    Some(doc) => {
+                        if as_json {
+                            return emit_json(&doc);
+                        }
+                        println!("{}", serde_json::to_string_pretty(&doc)?);
+                        Ok(0)
                     }
-                    println!("{}", serde_json::to_string_pretty(doc)?);
-                    Ok(0)
+                    None => Err(Box::new(MemoryError::NotFound(format!(
+                        "知识条目不存在: {doc_id}"
+                    )))),
                 }
-                None => Err(Box::new(MemoryError::NotFound(format!(
-                    "知识条目不存在: {doc_id}"
-                )))),
-            },
+            }
             KnowledgeCommand::Confirm { doc_id } => {
-                let doc = hub.confirm_knowledge(&doc_id)?;
+                let doc = if let Some(token) = &token {
+                    let mut session = hub.session(token)?;
+                    session.confirm(&doc_id)?
+                } else {
+                    hub.confirm_knowledge(&doc_id)?
+                };
                 if as_json {
                     return emit_json(&doc);
                 }
@@ -758,7 +896,12 @@ fn run(cli: Cli) -> CliResult {
                 } else if !tags.is_empty() {
                     update = update.tags(tags);
                 }
-                let doc = hub.update_knowledge_metadata(&doc_id, update)?;
+                let doc = if let Some(token) = &token {
+                    let mut session = hub.session(token)?;
+                    session.update_metadata(&doc_id, update)?
+                } else {
+                    hub.update_knowledge_metadata(&doc_id, update)?
+                };
                 if as_json {
                     return emit_json(&doc);
                 }
@@ -769,7 +912,12 @@ fn run(cli: Cli) -> CliResult {
                 Ok(0)
             }
             KnowledgeCommand::Remove { doc_id } => {
-                let removed = hub.remove_knowledge(&doc_id)?;
+                let removed = if let Some(token) = &token {
+                    let mut session = hub.session(token)?;
+                    session.remove(&doc_id)?
+                } else {
+                    hub.remove_knowledge(&doc_id)?
+                };
                 if !removed {
                     return Err(Box::new(MemoryError::NotFound(format!(
                         "知识条目不存在: {doc_id}"
@@ -1004,6 +1152,10 @@ fn run(cli: Cli) -> CliResult {
             if let Some(file) = stats.active_staging_file {
                 println!("当前流水文件: {file}");
             }
+            println!(
+                "命名空间: {}；有效能力令牌: {}",
+                stats.namespaces, stats.active_capabilities
+            );
             Ok(0)
         }
         Command::Doctor => unreachable!("doctor is handled before opening MemoryHub"),
@@ -1031,5 +1183,133 @@ fn run(cli: Cli) -> CliResult {
             println!("已清空全部记忆数据（删除 {removed} 个文件）。");
             Ok(0)
         }
+        Command::Namespace { command } => match command {
+            NamespaceCommand::Create { name } => {
+                let info = hub.create_namespace(&name)?;
+                if as_json {
+                    return emit_json(&info);
+                }
+                println!(
+                    "已创建命名空间 {}（created_at={}）",
+                    info.name, info.created_at
+                );
+                Ok(0)
+            }
+            NamespaceCommand::List => {
+                let infos = hub.list_namespaces();
+                if as_json {
+                    return emit_json(&infos);
+                }
+                for info in infos {
+                    println!(
+                        "{}  docs={}  created_at={}",
+                        info.name, info.docs, info.created_at
+                    );
+                }
+                Ok(0)
+            }
+        },
+        Command::Capability { command } => match command {
+            CapabilityCommand::Grant {
+                label,
+                rights,
+                namespaces,
+                expires_at,
+            } => {
+                let mut request = GrantRequest::new(label)
+                    .rights(rights)
+                    .namespaces(namespaces);
+                if let Some(expires_at) = expires_at {
+                    request = request.expires_at(expires_at);
+                }
+                let granted = hub.grant_capability(request)?;
+                if as_json {
+                    return emit_json(&granted);
+                }
+                let capability = &granted.capability;
+                println!("已签发能力令牌 {}", capability.token_id);
+                println!("标签: {}", capability.label);
+                println!(
+                    "权利: {}",
+                    capability
+                        .rights
+                        .iter()
+                        .map(|right| right.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                println!("命名空间: {}", capability.namespaces.join(", "));
+                if let Some(expires_at) = &capability.expires_at {
+                    println!("过期时间: {expires_at}");
+                }
+                println!("令牌（只显示这一次，请安全保存）: {}", granted.token);
+                Ok(0)
+            }
+            CapabilityCommand::List => {
+                let capabilities = hub.list_capabilities();
+                if as_json {
+                    return emit_json(&capabilities);
+                }
+                if capabilities.is_empty() {
+                    println!("（没有能力令牌）");
+                    return Ok(0);
+                }
+                for capability in capabilities {
+                    println!(
+                        "{}  {}  rights=[{}]  namespaces=[{}]  active={}",
+                        capability.token_id,
+                        capability.label,
+                        capability
+                            .rights
+                            .iter()
+                            .map(|right| right.as_str())
+                            .collect::<Vec<_>>()
+                            .join(","),
+                        capability.namespaces.join(","),
+                        capability.active
+                    );
+                }
+                Ok(0)
+            }
+            CapabilityCommand::Revoke { token_id } => {
+                let revoked = hub.revoke_capability(&token_id)?;
+                if !revoked {
+                    return Err(Box::new(MemoryError::NotFound(format!(
+                        "能力令牌不存在: {token_id}"
+                    ))));
+                }
+                if as_json {
+                    return emit_json(&json!({"revoked": true, "token_id": token_id}));
+                }
+                println!("已撤销能力令牌 {token_id}");
+                Ok(0)
+            }
+            CapabilityCommand::Audit { limit } => {
+                let events = hub.access_audit()?;
+                let start = events.len().saturating_sub(limit);
+                let slice = &events[start..];
+                if as_json {
+                    return emit_json(&slice);
+                }
+                if slice.is_empty() {
+                    println!("（没有访问审计事件）");
+                    return Ok(0);
+                }
+                for event in slice {
+                    let mut line = format!("{} {:?}", event.at, event.kind);
+                    if let Some(token_id) = &event.token_id {
+                        line.push_str(&format!(" token={token_id}"));
+                    }
+                    if let Some(namespace) = &event.namespace {
+                        line.push_str(&format!(" ns={namespace}"));
+                    }
+                    if let Some(detail) = &event.detail {
+                        line.push_str(&format!(" detail={detail}"));
+                    }
+                    println!("{line}");
+                }
+                Ok(0)
+            }
+        },
     }
 }

@@ -1,0 +1,955 @@
+//! 访问控制：命名空间、能力令牌与访问审计（OS 方向的保护域）。
+//!
+//! 这是 agfm-core 从“单进程通用记忆库”走向“可被多个宿主进程共享的 OS 记忆层”的第一层保护：
+//!
+//! - **命名空间**（[`Namespace`] 的持久注册表）：把同一个 workspace 的知识划分成互不越权的地址空间；
+//!   新建文档必须写明命名空间，默认命名空间是 [`DEFAULT_NAMESPACE`]；
+//! - **能力令牌**（capability）：宿主签发的随机不透明令牌，只携带被授予的权利与命名空间；
+//!   磁盘上只保存令牌 secret 的 SHA-256 摘要，令牌可撤销、可过期；再次取出明文只能在签发时；
+//! - **会话**（[`MemorySession`]）：以令牌身份操作知识层的受限句柄。越权一律返回
+//!   [`MemoryError::PermissionDenied`]，并尽力写入 `access/audit.log` 审计；
+//! - **审计**：命名空间创建、令牌签发 / 撤销、拒绝访问记入追加写 JSONL。审计是旁路记录，不参与授权决策。
+//!
+//! 能力模型刻意保持简单、默认拒绝：
+//!
+//! | 权利 | 允许 | 说明 |
+//! |---|---|---|
+//! | `read` | `search` / `get` / `list` | `write` / `confirm` 也蕴含 `read` |
+//! | `write` | `remember` / `update_metadata` / `remove` | 含新建、覆盖、删除 |
+//! | `confirm` | `confirm_knowledge` | 独立的升级确认权，不应随写入权默认下发 |
+//!
+//! 令牌是宿主（内核）签发的句柄，不是身份认证：库无法证明“谁在调用”，只能证明“调用方持有哪张令牌”。
+//! 宿主必须像保管文件描述符一样保管令牌明文；`list_capabilities` 永远不回显 secret。
+//!
+//! 本版保护域覆盖**知识层**（跨进程共享、可检索的那部分）。staging / 上下文 / 快照 / 决策 / 行为
+//! 仍是宿主进程私有的工作记忆，只能通过未受限的 [`MemoryHub`] 访问。
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{MemoryError, Result};
+use crate::hub::MemoryHub;
+use crate::knowledge::{
+    KnowledgeDoc, KnowledgeUpdate, RememberRequest, RememberResult, SearchOptions, SearchOutcome,
+};
+use crate::util;
+
+/// 默认命名空间：0.1.0 的既有知识全部归入这里，名字与旧行为保持兼容。
+pub const DEFAULT_NAMESPACE: &str = "default";
+/// 命名空间名最大字节长度。
+pub const MAX_NAMESPACE_LEN: usize = 64;
+/// 能力标签最大字符数。
+pub const MAX_LABEL_CHARS: usize = 128;
+
+const ACCESS_DIR: &str = "access";
+const NAMESPACES_FILE: &str = "namespaces.json";
+const CAPABILITIES_FILE: &str = "capabilities.json";
+const AUDIT_FILE: &str = "audit.log";
+const ACCESS_FILE_VERSION: u32 = 1;
+
+/// 宿主签发能力时可授予的权利。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessRight {
+    /// 读取：检索、按 ID 取、列出。`Write` 与 `Confirm` 也蕴含 `Read`。
+    Read,
+    /// 写入：新建、确认覆盖、更新元数据、删除。
+    Write,
+    /// 确认：把一条知识升级为已验证事实（`confirm_knowledge`）。
+    Confirm,
+}
+
+impl AccessRight {
+    /// 全部权利，按从弱到强的顺序。
+    pub const ALL: [AccessRight; 3] = [AccessRight::Read, AccessRight::Write, AccessRight::Confirm];
+
+    /// 规范字符串（CLI / JSON 共用）。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Confirm => "confirm",
+        }
+    }
+
+    /// 持有 `self` 是否满足 `requested`。`Write` / `Confirm` 蕴含 `Read`。
+    pub fn allows(self, requested: AccessRight) -> bool {
+        self == requested
+            || (requested == AccessRight::Read
+                && matches!(self, AccessRight::Write | AccessRight::Confirm))
+    }
+}
+
+impl fmt::Display for AccessRight {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for AccessRight {
+    type Err = MemoryError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "read" => Ok(Self::Read),
+            "write" => Ok(Self::Write),
+            "confirm" => Ok(Self::Confirm),
+            other => Err(MemoryError::InvalidInput(format!(
+                "未知的访问权利: {other}（可选 read / write / confirm）"
+            ))),
+        }
+    }
+}
+
+/// 校验命名空间名：1..=64 字节，首字符为小写字母或数字，其余为小写字母 / 数字 / `_` / `-` / `.`。
+///
+/// 只接受小写 ASCII，避免大小写不敏感文件系统或后续路径映射带来歧义。
+pub fn validate_namespace_name(name: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(MemoryError::InvalidInput("命名空间名不能为空".into()));
+    }
+    if name.len() > MAX_NAMESPACE_LEN {
+        return Err(MemoryError::InvalidInput(format!(
+            "命名空间名长度不能超过 {MAX_NAMESPACE_LEN} 字节"
+        )));
+    }
+    let bytes = name.as_bytes();
+    if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
+        return Err(MemoryError::InvalidInput(format!(
+            "命名空间名必须以小写字母或数字开头: {name}"
+        )));
+    }
+    if !bytes.iter().all(|byte| {
+        byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-' | b'.')
+    }) {
+        return Err(MemoryError::InvalidInput(format!(
+            "命名空间名只能包含小写字母、数字、'_'、'-'、'.': {name}"
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct NamespaceRecord {
+    created_at: String,
+}
+
+/// 命名空间及其当前知识条目数（由 [`MemoryHub::list_namespaces`] 统计）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NamespaceInfo {
+    /// 名称。
+    pub name: String,
+    /// 注册时间（RFC 3339）。
+    pub created_at: String,
+    /// 当前归入该命名空间的知识条目数。
+    pub docs: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct NamespacesFile {
+    version: u32,
+    namespaces: BTreeMap<String, NamespaceRecord>,
+}
+
+impl NamespacesFile {
+    /// 结构之外的语义校验；doctor 与加载共用。
+    pub(crate) fn validate(&self) -> std::result::Result<(), String> {
+        if self.version != ACCESS_FILE_VERSION {
+            return Err(format!("版本 {} 不受支持", self.version));
+        }
+        for name in self.namespaces.keys() {
+            validate_namespace_name(name).map_err(|err| format!("非法命名空间名 {name}: {err}"))?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CapabilityRecord {
+    token_id: String,
+    secret_hash: String,
+    label: String,
+    rights: BTreeSet<AccessRight>,
+    namespaces: BTreeSet<String>,
+    created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revoked_at: Option<String>,
+}
+
+impl CapabilityRecord {
+    fn to_info(&self, now: DateTime<Utc>) -> CapabilityInfo {
+        CapabilityInfo {
+            token_id: self.token_id.clone(),
+            label: self.label.clone(),
+            rights: self.rights.iter().copied().collect(),
+            namespaces: self.namespaces.iter().cloned().collect(),
+            created_at: self.created_at.clone(),
+            expires_at: self.expires_at.clone(),
+            revoked_at: self.revoked_at.clone(),
+            active: self.revoked_at.is_none() && !is_expired(self.expires_at.as_deref(), now),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CapabilitiesFile {
+    version: u32,
+    capabilities: BTreeMap<String, CapabilityRecord>,
+}
+
+impl CapabilitiesFile {
+    /// 结构之外的语义校验；doctor 与加载共用。
+    pub(crate) fn validate(&self) -> std::result::Result<(), String> {
+        if self.version != ACCESS_FILE_VERSION {
+            return Err(format!("版本 {} 不受支持", self.version));
+        }
+        for (token_id, record) in &self.capabilities {
+            if token_id != &record.token_id {
+                return Err(format!(
+                    "令牌键 {token_id} 与内嵌 token_id {} 不一致",
+                    record.token_id
+                ));
+            }
+            if record.rights.is_empty() {
+                return Err(format!("令牌 {token_id} 没有任何权利"));
+            }
+            if record.namespaces.is_empty() {
+                return Err(format!("令牌 {token_id} 没有可访问的命名空间"));
+            }
+            for namespace in &record.namespaces {
+                validate_namespace_name(namespace)
+                    .map_err(|err| format!("令牌 {token_id} 的命名空间非法: {err}"))?;
+            }
+            if let Some(expires_at) = &record.expires_at {
+                if DateTime::parse_from_rfc3339(expires_at).is_err() {
+                    return Err(format!("令牌 {token_id} 的 expires_at 不是合法 RFC 3339"));
+                }
+            }
+            if record.secret_hash.len() != 64
+                || !record
+                    .secret_hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(format!(
+                    "令牌 {token_id} 的 secret_hash 不是 SHA-256 十六进制"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_expired(expires_at: Option<&str>, now: DateTime<Utc>) -> bool {
+    let Some(expires_at) = expires_at else {
+        return false;
+    };
+    match DateTime::parse_from_rfc3339(expires_at) {
+        Ok(deadline) => deadline.with_timezone(&Utc) <= now,
+        // 解析不了的过期时间在加载时已被拒绝；这里按“已过期”fail-closed。
+        Err(_) => true,
+    }
+}
+
+/// 能力令牌的公开元数据；**不含 secret**。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CapabilityInfo {
+    /// 公开令牌 ID（形如 `cap_0123456789ab`）。
+    pub token_id: String,
+    /// 宿主可读标签，如 `agent:researcher`。
+    pub label: String,
+    /// 被授予的权利。
+    pub rights: Vec<AccessRight>,
+    /// 令牌可访问的命名空间。
+    pub namespaces: Vec<String>,
+    /// 签发时间（RFC 3339）。
+    pub created_at: String,
+    /// 过期时间（RFC 3339）；`None` 表示不过期。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// 撤销时间（RFC 3339）；`None` 表示未撤销。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<String>,
+    /// 当前是否仍可用（未撤销且未过期）。
+    pub active: bool,
+}
+
+/// 签发能力令牌的请求。
+#[derive(Debug, Clone, Default)]
+pub struct GrantRequest {
+    /// 宿主可读标签（必填）。
+    pub label: String,
+    /// 授予的权利（至少一项）。
+    pub rights: Vec<AccessRight>,
+    /// 可访问的命名空间（至少一个，且必须已创建）。
+    pub namespaces: Vec<String>,
+    /// 可选的 RFC 3339 过期时间（必须晚于当前时间）。
+    pub expires_at: Option<String>,
+}
+
+impl GrantRequest {
+    /// 以标签创建空请求；权利与命名空间需要随后添加。
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            ..Self::default()
+        }
+    }
+
+    /// 追加一项权利。
+    pub fn right(mut self, right: AccessRight) -> Self {
+        self.rights.push(right);
+        self
+    }
+
+    /// 设置完整权利列表（覆盖此前设置）。
+    pub fn rights<I: IntoIterator<Item = AccessRight>>(mut self, rights: I) -> Self {
+        self.rights = rights.into_iter().collect();
+        self
+    }
+
+    /// 追加一个命名空间。
+    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespaces.push(namespace.into());
+        self
+    }
+
+    /// 设置完整命名空间列表（覆盖此前设置）。
+    pub fn namespaces<I, S>(mut self, namespaces: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.namespaces = namespaces.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// 设置过期时间（RFC 3339）。
+    pub fn expires_at(mut self, expires_at: impl Into<String>) -> Self {
+        self.expires_at = Some(expires_at.into());
+        self
+    }
+}
+
+/// 签发结果：`token` 明文只在这里出现一次。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrantedCapability {
+    /// 交给调用方的完整令牌明文：`<token_id>.<secret>`。
+    pub token: String,
+    /// 公开元数据（不含 secret）。
+    pub capability: CapabilityInfo,
+}
+
+/// 审计事件类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessAuditKind {
+    /// 创建了命名空间。
+    NamespaceCreated,
+    /// 签发了能力令牌。
+    CapabilityGranted,
+    /// 撤销了能力令牌。
+    CapabilityRevoked,
+    /// 一次被拒绝的访问（无效 / 过期 / 已撤销令牌，或缺少权利 / 命名空间）。
+    Denied,
+}
+
+/// `access/audit.log` 中的一行。**永远不包含令牌 secret。**
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccessAuditEvent {
+    /// 发生时间（RFC 3339）。
+    pub at: String,
+    /// 事件类型。
+    pub kind: AccessAuditKind,
+    /// 相关令牌的公开 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_id: Option<String>,
+    /// 相关令牌的标签。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// 创建 / 签发的命名空间列表。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub namespaces: Vec<String>,
+    /// 签发 / 尝试的权利列表。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rights: Vec<AccessRight>,
+    /// 被拒绝的操作目标命名空间。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// 被拒绝的操作目标文档。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_id: Option<String>,
+    /// 人类可读说明。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// 解析令牌后得到的、已核验的上下文（crate 内部使用）。
+#[derive(Debug, Clone)]
+pub(crate) struct VerifiedCapability {
+    pub(crate) token_id: String,
+    pub(crate) label: String,
+    pub(crate) rights: BTreeSet<AccessRight>,
+    pub(crate) namespaces: BTreeSet<String>,
+}
+
+/// 访问控制状态的持久化存储（`<workspace>/access/`）。
+pub(crate) struct AccessStore {
+    dir: PathBuf,
+    namespaces: BTreeMap<String, NamespaceRecord>,
+    capabilities: BTreeMap<String, CapabilityRecord>,
+}
+
+impl AccessStore {
+    /// 打开（或初始化）`access/`。命名空间注册表总是包含 [`DEFAULT_NAMESPACE`]。
+    pub(crate) fn new(workspace: &Path) -> Result<Self> {
+        let dir = workspace.join(ACCESS_DIR);
+        fs::create_dir_all(&dir)?;
+        let namespaces_path = dir.join(NAMESPACES_FILE);
+        let namespaces: BTreeMap<String, NamespaceRecord> = match fs::read(&namespaces_path) {
+            Ok(bytes) => {
+                let file: NamespacesFile = serde_json::from_slice(&bytes).map_err(|err| {
+                    MemoryError::Corrupt(format!("解析 {} 失败: {err}", namespaces_path.display()))
+                })?;
+                file.validate().map_err(|detail| {
+                    MemoryError::Corrupt(format!("{}: {detail}", namespaces_path.display()))
+                })?;
+                file.namespaces
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(err) => return Err(err.into()),
+        };
+
+        let capabilities_path = dir.join(CAPABILITIES_FILE);
+        let capabilities: BTreeMap<String, CapabilityRecord> = match fs::read(&capabilities_path) {
+            Ok(bytes) => {
+                let file: CapabilitiesFile = serde_json::from_slice(&bytes).map_err(|err| {
+                    MemoryError::Corrupt(format!(
+                        "解析 {} 失败: {err}",
+                        capabilities_path.display()
+                    ))
+                })?;
+                file.validate().map_err(|detail| {
+                    MemoryError::Corrupt(format!("{}: {detail}", capabilities_path.display()))
+                })?;
+                file.capabilities
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(err) => return Err(err.into()),
+        };
+
+        let mut store = Self {
+            dir,
+            namespaces,
+            capabilities,
+        };
+        if !store.namespaces.contains_key(DEFAULT_NAMESPACE) {
+            store.namespaces.insert(
+                DEFAULT_NAMESPACE.to_string(),
+                NamespaceRecord {
+                    created_at: util::now_timestamp(),
+                },
+            );
+            store.save_namespaces()?;
+        }
+        Ok(store)
+    }
+
+    fn namespaces_path(&self) -> PathBuf {
+        self.dir.join(NAMESPACES_FILE)
+    }
+
+    fn capabilities_path(&self) -> PathBuf {
+        self.dir.join(CAPABILITIES_FILE)
+    }
+
+    fn audit_path(&self) -> PathBuf {
+        self.dir.join(AUDIT_FILE)
+    }
+
+    fn save_namespaces(&self) -> Result<()> {
+        util::write_json_atomic(
+            &self.namespaces_path(),
+            &NamespacesFile {
+                version: ACCESS_FILE_VERSION,
+                namespaces: self.namespaces.clone(),
+            },
+        )
+    }
+
+    fn save_capabilities(&self) -> Result<()> {
+        util::write_json_atomic(
+            &self.capabilities_path(),
+            &CapabilitiesFile {
+                version: ACCESS_FILE_VERSION,
+                capabilities: self.capabilities.clone(),
+            },
+        )
+    }
+
+    /// 命名空间名是否合法且已注册；否则返回 `InvalidInput`。
+    pub(crate) fn require_namespace(&self, name: &str) -> Result<()> {
+        validate_namespace_name(name)?;
+        if self.namespaces.contains_key(name) {
+            Ok(())
+        } else {
+            Err(MemoryError::InvalidInput(format!(
+                "命名空间不存在: {name}；请先 create_namespace"
+            )))
+        }
+    }
+
+    /// 命名空间注册表（按名字排序）。
+    pub(crate) fn list_namespaces(&self) -> Vec<NamespaceInfo> {
+        self.namespaces
+            .iter()
+            .map(|(name, record)| NamespaceInfo {
+                name: name.clone(),
+                created_at: record.created_at.clone(),
+                docs: 0,
+            })
+            .collect()
+    }
+
+    /// 新建命名空间。重复创建返回 `InvalidInput`。
+    pub(crate) fn create_namespace(&mut self, name: &str, docs: usize) -> Result<NamespaceInfo> {
+        validate_namespace_name(name)?;
+        if self.namespaces.contains_key(name) {
+            return Err(MemoryError::InvalidInput(format!("命名空间已存在: {name}")));
+        }
+        let record = NamespaceRecord {
+            created_at: util::now_timestamp(),
+        };
+        self.namespaces.insert(name.to_string(), record.clone());
+        if let Err(err) = self.save_namespaces() {
+            self.namespaces.remove(name);
+            return Err(err);
+        }
+        self.record(AccessAuditEvent {
+            at: util::now_timestamp(),
+            kind: AccessAuditKind::NamespaceCreated,
+            token_id: None,
+            label: None,
+            namespaces: vec![name.to_string()],
+            rights: Vec::new(),
+            namespace: Some(name.to_string()),
+            doc_id: None,
+            detail: None,
+        });
+        Ok(NamespaceInfo {
+            name: name.to_string(),
+            created_at: record.created_at,
+            docs,
+        })
+    }
+
+    /// 签发能力令牌。secret 明文只出现在返回值里，持久化的是 SHA-256 摘要。
+    pub(crate) fn grant(&mut self, request: GrantRequest) -> Result<GrantedCapability> {
+        let label = request.label.trim().to_string();
+        if label.is_empty() {
+            return Err(MemoryError::InvalidInput("能力标签不能为空".into()));
+        }
+        if label.chars().count() > MAX_LABEL_CHARS {
+            return Err(MemoryError::InvalidInput(format!(
+                "能力标签不能超过 {MAX_LABEL_CHARS} 个字符"
+            )));
+        }
+        let rights: BTreeSet<AccessRight> = request.rights.iter().copied().collect();
+        if rights.is_empty() {
+            return Err(MemoryError::InvalidInput(
+                "至少需要授予一项权利（read / write / confirm）".into(),
+            ));
+        }
+        let mut namespaces = BTreeSet::new();
+        for namespace in &request.namespaces {
+            validate_namespace_name(namespace)?;
+            if !self.namespaces.contains_key(namespace) {
+                return Err(MemoryError::InvalidInput(format!(
+                    "命名空间不存在: {namespace}；请先 create_namespace"
+                )));
+            }
+            namespaces.insert(namespace.clone());
+        }
+        if namespaces.is_empty() {
+            return Err(MemoryError::InvalidInput("至少需要指定一个命名空间".into()));
+        }
+        let now = Utc::now();
+        if let Some(expires_at) = &request.expires_at {
+            let deadline = DateTime::parse_from_rfc3339(expires_at).map_err(|err| {
+                MemoryError::InvalidInput(format!("expires_at 必须是合法的 RFC 3339 时间: {err}"))
+            })?;
+            if deadline.with_timezone(&Utc) <= now {
+                return Err(MemoryError::InvalidInput(
+                    "expires_at 必须晚于当前时间".into(),
+                ));
+            }
+        }
+
+        let token_id = loop {
+            let candidate = format!("cap_{}", random_hex(6)?);
+            if !self.capabilities.contains_key(&candidate) {
+                break candidate;
+            }
+        };
+        let secret = random_hex(32)?;
+        let record = CapabilityRecord {
+            token_id: token_id.clone(),
+            secret_hash: util::sha256_hex(&secret),
+            label: label.clone(),
+            rights: rights.clone(),
+            namespaces: namespaces.clone(),
+            created_at: util::now_timestamp(),
+            expires_at: request.expires_at.clone(),
+            revoked_at: None,
+        };
+        let info = record.to_info(now);
+        self.capabilities.insert(token_id.clone(), record);
+        if let Err(err) = self.save_capabilities() {
+            self.capabilities.remove(&token_id);
+            return Err(err);
+        }
+        self.record(AccessAuditEvent {
+            at: util::now_timestamp(),
+            kind: AccessAuditKind::CapabilityGranted,
+            token_id: Some(token_id.clone()),
+            label: Some(label),
+            namespaces: namespaces.iter().cloned().collect(),
+            rights: rights.iter().copied().collect(),
+            namespace: None,
+            doc_id: None,
+            detail: None,
+        });
+        Ok(GrantedCapability {
+            token: format!("{token_id}.{secret}"),
+            capability: info,
+        })
+    }
+
+    /// 撤销能力令牌；不存在返回 `Ok(false)`，已撤销则幂等返回 `Ok(true)`。
+    pub(crate) fn revoke(&mut self, token_id: &str) -> Result<bool> {
+        let Some(record) = self.capabilities.get(token_id) else {
+            return Ok(false);
+        };
+        if record.revoked_at.is_some() {
+            return Ok(true);
+        }
+        let revoked_at = util::now_timestamp();
+        let previous = record.revoked_at.clone();
+        if let Some(record) = self.capabilities.get_mut(token_id) {
+            record.revoked_at = Some(revoked_at.clone());
+        }
+        if let Err(err) = self.save_capabilities() {
+            if let Some(record) = self.capabilities.get_mut(token_id) {
+                record.revoked_at = previous;
+            }
+            return Err(err);
+        }
+        let label = self
+            .capabilities
+            .get(token_id)
+            .map(|record| record.label.clone());
+        self.record(AccessAuditEvent {
+            at: revoked_at,
+            kind: AccessAuditKind::CapabilityRevoked,
+            token_id: Some(token_id.to_string()),
+            label,
+            namespaces: Vec::new(),
+            rights: Vec::new(),
+            namespace: None,
+            doc_id: None,
+            detail: None,
+        });
+        Ok(true)
+    }
+
+    /// 列出所有能力令牌的公开元数据（不含 secret）。
+    pub(crate) fn list_capabilities(&self) -> Vec<CapabilityInfo> {
+        let now = Utc::now();
+        self.capabilities
+            .values()
+            .map(|record| record.to_info(now))
+            .collect()
+    }
+
+    /// 核验令牌明文并返回受限上下文；任何失败都记一条 `denied` 审计。
+    pub(crate) fn authenticate(&self, token: &str) -> Result<VerifiedCapability> {
+        let Some((token_id, secret)) = token.split_once('.') else {
+            self.deny(token_id_or_unknown(token), "invalid_token");
+            return Err(MemoryError::PermissionDenied("能力令牌格式无效".into()));
+        };
+        let Some(record) = self.capabilities.get(token_id) else {
+            self.deny(token_id, "invalid_token");
+            return Err(MemoryError::PermissionDenied("能力令牌无效".into()));
+        };
+        let presented = util::sha256_hex(secret.as_bytes());
+        if !constant_time_eq(presented.as_bytes(), record.secret_hash.as_bytes()) {
+            self.deny(token_id, "invalid_token");
+            return Err(MemoryError::PermissionDenied("能力令牌无效".into()));
+        }
+        if record.revoked_at.is_some() {
+            self.deny(token_id, "revoked");
+            return Err(MemoryError::PermissionDenied(format!(
+                "能力令牌已撤销: {token_id}"
+            )));
+        }
+        if is_expired(record.expires_at.as_deref(), Utc::now()) {
+            self.deny(token_id, "expired");
+            return Err(MemoryError::PermissionDenied(format!(
+                "能力令牌已过期: {token_id}"
+            )));
+        }
+        Ok(VerifiedCapability {
+            token_id: record.token_id.clone(),
+            label: record.label.clone(),
+            rights: record.rights.clone(),
+            namespaces: record.namespaces.clone(),
+        })
+    }
+
+    /// 记录一次越权尝试（旁路审计，失败不影响拒绝语义）。
+    pub(crate) fn record_denied(
+        &self,
+        capability: &VerifiedCapability,
+        right: AccessRight,
+        namespace: &str,
+        doc_id: Option<&str>,
+        detail: &str,
+    ) {
+        self.record(AccessAuditEvent {
+            at: util::now_timestamp(),
+            kind: AccessAuditKind::Denied,
+            token_id: Some(capability.token_id.clone()),
+            label: Some(capability.label.clone()),
+            namespaces: Vec::new(),
+            rights: vec![right],
+            namespace: Some(namespace.to_string()),
+            doc_id: doc_id.map(str::to_string),
+            detail: Some(detail.to_string()),
+        });
+    }
+
+    fn deny(&self, token_id: &str, detail: &str) {
+        self.record(AccessAuditEvent {
+            at: util::now_timestamp(),
+            kind: AccessAuditKind::Denied,
+            token_id: Some(token_id.to_string()),
+            label: None,
+            namespaces: Vec::new(),
+            rights: Vec::new(),
+            namespace: None,
+            doc_id: None,
+            detail: Some(detail.to_string()),
+        });
+    }
+
+    /// 尽力追加一条审计事件；审计 I/O 失败不会改变授权结果。
+    fn record(&self, event: AccessAuditEvent) {
+        let Ok(line) = serde_json::to_string(&event) else {
+            return;
+        };
+        let _ = util::append_json_lines(&self.audit_path(), &[line]);
+    }
+
+    /// 读取全部审计事件；坏行跳过（`doctor` 会报出）。
+    pub(crate) fn read_audit(&self) -> Result<Vec<AccessAuditEvent>> {
+        let path = self.audit_path();
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
+        };
+        let mut events = Vec::new();
+        for line in bytes.split(|byte| *byte == b'\n') {
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            if let Ok(event) = serde_json::from_slice::<AccessAuditEvent>(line) {
+                events.push(event);
+            }
+        }
+        Ok(events)
+    }
+
+    /// 知识层重置（`clear_all`）后命名空间与能力保持有效：保护配置不是业务数据。
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        let active = self
+            .capabilities
+            .values()
+            .filter(|record| {
+                record.revoked_at.is_none() && !is_expired(record.expires_at.as_deref(), Utc::now())
+            })
+            .count();
+        (self.namespaces.len(), active)
+    }
+}
+
+fn token_id_or_unknown(token: &str) -> &str {
+    match token.split_once('.') {
+        Some((token_id, _)) => token_id,
+        None => "unknown",
+    }
+}
+
+fn random_hex(bytes: usize) -> Result<String> {
+    let mut buffer = vec![0u8; bytes];
+    getrandom::getrandom(&mut buffer).map_err(|err| {
+        MemoryError::Io(std::io::Error::other(format!(
+            "系统随机数不可用，无法签发能力令牌: {err}"
+        )))
+    })?;
+    let mut out = String::with_capacity(bytes * 2);
+    for byte in buffer {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    Ok(out)
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        difference |= a ^ b;
+    }
+    difference == 0
+}
+
+/// 一个以能力令牌身份操作知识层的受限会话。
+///
+/// 由 [`MemoryHub::session`] 创建；生命周期内借用 `MemoryHub`。所有权柄都先做能力检查，
+/// 越权返回 `PermissionDenied` 而不是空结果。宿主直接调用 `MemoryHub` 的方法不受此限制。
+pub struct MemorySession<'a> {
+    hub: &'a mut MemoryHub,
+    capability: VerifiedCapability,
+}
+
+impl<'a> MemorySession<'a> {
+    pub(crate) fn new(hub: &'a mut MemoryHub, capability: VerifiedCapability) -> Self {
+        Self { hub, capability }
+    }
+
+    /// 令牌的公开 ID。
+    pub fn token_id(&self) -> &str {
+        &self.capability.token_id
+    }
+
+    /// 令牌标签。
+    pub fn label(&self) -> &str {
+        &self.capability.label
+    }
+
+    /// 令牌持有的权利（按强弱顺序）。
+    pub fn rights(&self) -> Vec<AccessRight> {
+        self.capability.rights.iter().copied().collect()
+    }
+
+    /// 令牌可访问的命名空间。
+    pub fn namespaces(&self) -> Vec<String> {
+        self.capability.namespaces.iter().cloned().collect()
+    }
+
+    fn check(&mut self, right: AccessRight, namespace: &str, doc_id: Option<&str>) -> Result<()> {
+        let in_scope = self.capability.namespaces.contains(namespace);
+        let holds_right = self.capability.rights.iter().any(|held| held.allows(right));
+        if in_scope && holds_right {
+            return Ok(());
+        }
+        let detail = if !in_scope {
+            "namespace_not_granted"
+        } else {
+            "right_not_granted"
+        };
+        self.hub
+            .access
+            .record_denied(&self.capability, right, namespace, doc_id, detail);
+        Err(MemoryError::PermissionDenied(format!(
+            "令牌 {} 无权在命名空间 {namespace} 上执行 {right}",
+            self.capability.token_id
+        )))
+    }
+
+    /// 写入一条知识；需要目标命名空间的 `write` 权利。
+    pub fn remember(&mut self, request: RememberRequest) -> Result<RememberResult> {
+        let namespace = request.namespace.clone();
+        self.check(AccessRight::Write, &namespace, request.doc_id.as_deref())?;
+        self.hub.access.require_namespace(&namespace)?;
+        self.hub.knowledge.remember(request)
+    }
+
+    /// 检索知识：只返回令牌可读命名空间的结果，并在 `hidden` 中报告因无权访问而被排除的命中数。
+    pub fn search(&mut self, query: &str, options: &SearchOptions) -> Result<SearchOutcome> {
+        if let Some(namespace) = &options.namespace {
+            self.check(AccessRight::Read, namespace, None)?;
+        }
+        let readable = self.capability.namespaces.clone();
+        self.hub
+            .knowledge
+            .search_scoped(query, options, Some(&readable))
+    }
+
+    /// 按 ID 取一条知识；目标不在令牌可读范围时返回 `PermissionDenied`。
+    pub fn get(&mut self, doc_id: &str) -> Result<Option<KnowledgeDoc>> {
+        let Some(doc) = self.hub.knowledge.get(doc_id).cloned() else {
+            return Ok(None);
+        };
+        self.check(AccessRight::Read, &doc.namespace, Some(doc_id))?;
+        Ok(Some(doc))
+    }
+
+    /// 列出令牌可读命名空间内的知识（可按分类过滤）；不可读命名空间静默排除。
+    pub fn list(&self, category: Option<&str>) -> Vec<KnowledgeDoc> {
+        self.hub
+            .knowledge
+            .list(category)
+            .into_iter()
+            .filter(|doc| self.capability.namespaces.contains(&doc.namespace))
+            .collect()
+    }
+
+    /// 确认一条知识；需要目标命名空间的 `confirm` 权利。
+    pub fn confirm(&mut self, doc_id: &str) -> Result<KnowledgeDoc> {
+        let doc = self
+            .hub
+            .knowledge
+            .get(doc_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
+        self.check(AccessRight::Confirm, &doc.namespace, Some(doc_id))?;
+        self.hub.knowledge.confirm(doc_id)
+    }
+
+    /// 更新一条知识的元数据；需要目标命名空间的 `write` 权利。
+    pub fn update_metadata(
+        &mut self,
+        doc_id: &str,
+        update: KnowledgeUpdate,
+    ) -> Result<KnowledgeDoc> {
+        let doc = self
+            .hub
+            .knowledge
+            .get(doc_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
+        self.check(AccessRight::Write, &doc.namespace, Some(doc_id))?;
+        self.hub.knowledge.update_metadata(doc_id, update)
+    }
+
+    /// 删除一条知识；需要目标命名空间的 `write` 权利。不存在返回 `Ok(false)`。
+    pub fn remove(&mut self, doc_id: &str) -> Result<bool> {
+        let Some(doc) = self.hub.knowledge.get(doc_id).cloned() else {
+            return Ok(false);
+        };
+        self.check(AccessRight::Write, &doc.namespace, Some(doc_id))?;
+        self.hub.knowledge.remove(doc_id)
+    }
+}

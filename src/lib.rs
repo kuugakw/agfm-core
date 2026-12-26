@@ -3,10 +3,12 @@
 //!
 //! - 纯 Rust、纯文件（JSON / JSONL）、无网络、无向量数据库依赖；
 //! - 入口是 [`MemoryHub`]；
-//! - 完整文档见仓库 README 与 `docs/DESIGN.md`。
+//! - 0.2.0 起提供 OS 方向的**保护域**：命名空间（`KnowledgeDoc.namespace`）、能力令牌
+//!   （[`GrantRequest`] / [`AccessRight`]）、受限会话 [`MemorySession`] 与访问审计 [`AccessAuditEvent`]；
+//! - 完整文档见仓库 README、`docs/DESIGN.md` 与 `docs/OS_DIRECTION.md`。
 //!
 //! ```
-//! use agfm_core::{MemoryHub, RememberRequest, SearchOptions};
+//! use agfm_core::{AccessRight, GrantRequest, MemoryHub, RememberRequest, SearchOptions};
 //!
 //! # fn main() -> Result<(), agfm_core::MemoryError> {
 //! let dir = tempfile::tempdir()?;
@@ -19,10 +21,21 @@
 //! assert!(result.is_written());
 //! let hits = hub.search("默认端口", &SearchOptions::default())?;
 //! assert!(!hits.is_empty());
+//!
+//! // 保护域：命名空间互相隔离，能力令牌只带被显式授予的权利。
+//! hub.create_namespace("alpha")?;
+//! hub.remember(RememberRequest::new("alpha 端口是 7000", "system_facts").namespace("alpha"))?;
+//! let grant = hub.grant_capability(
+//!     GrantRequest::new("reader").right(AccessRight::Read).namespace("alpha"),
+//! )?;
+//! let mut session = hub.session(&grant.token)?;
+//! let outcome = session.search("端口", &SearchOptions::default())?;
+//! assert!(outcome.hits.iter().all(|hit| hit.namespace == "alpha"));
 //! # Ok(())
 //! # }
 //! ```
 
+pub mod access;
 pub mod archival;
 pub mod behavior;
 pub mod config;
@@ -39,6 +52,11 @@ pub mod staging;
 pub mod text;
 pub mod util;
 
+pub use access::{
+    AccessAuditEvent, AccessAuditKind, AccessRight, CapabilityInfo, GrantRequest,
+    GrantedCapability, MemorySession, NamespaceInfo, DEFAULT_NAMESPACE, MAX_LABEL_CHARS,
+    MAX_NAMESPACE_LEN,
+};
 pub use archival::{ArchivalStats, ArchivalStore};
 pub use behavior::{Behavior, BehaviorStore, BehaviorTransition};
 pub use config::Config;
@@ -51,7 +69,7 @@ pub use hub::{
 };
 pub use knowledge::{
     ConflictReason, Evidence, KnowledgeChange, KnowledgeDoc, KnowledgeStore, KnowledgeUpdate,
-    RememberRequest, RememberResult, RememberStatus, SearchHit, SearchOptions,
+    RememberRequest, RememberResult, RememberStatus, SearchHit, SearchOptions, SearchOutcome,
 };
 pub use model::{
     ArchiveCategory, BehaviorStatus, CoarseType, Provenance, ReviewOutcome, RiskLevel, SearchMode,

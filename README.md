@@ -3,17 +3,22 @@
 [![tests](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.1.0-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.1.0)
+[![Release](https://img.shields.io/badge/release-0.2.0-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.0)
 [![crates.io](https://img.shields.io/crates/v/agfm-core.svg)](https://crates.io/crates/agfm-core)
 
 > 给**本地 / 离线 AI 应用与 Agent**用的通用分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
 >
 > 上下文有上界，记忆无上界；状态用快照精确恢复，知识用本地检索按需取出；模型自述默认未确认，
 > 冲突改写必须先确认；高风险决策按结构闸门审查——不是按谁的文笔更长。
+>
+> **OS 方向**：三条线里，插件面向 DSH、游戏线面向游戏，agfm-core 是宿主无关的通用**记忆内核**。
+> 0.2.0 起提供**保护域**：命名空间 + 能力令牌 + 访问审计——同一个 workspace 里的知识可以按命名空间隔离、按需最小授权。
 
 **仓库**：<https://github.com/kuugakw/agfm-core> · **crate**：`agfm-core` · **库导入名**：`agfm_core` · **命令行**：`agfm`
 
-> 本版是 **AGFM Core 0.1.0**，从 `ai-game-for-memory 0.1.2` 的通用引擎派生，在本仓库独立演进。原仓库与原包继续保留，两条线并行开发。`main` 是 Rust 主线；冻结的 Python 原型保留在 `prototype` 分支，只作参考、不再更新。
+> 本版是 **AGFM Core 0.2.0**（OS 方向第一版：保护域），从 `ai-game-for-memory 0.1.2` 的通用引擎派生，在本仓库独立演进。原仓库与原包继续保留，两条线并行开发。`main` 是 Rust 主线；冻结的 Python 原型保留在 `prototype` 分支，只作参考、不再更新。
+>
+> 0.2.0 的磁盘 schema 从 **1 升为 2**（知识带 `namespace`、新增 `access/`）。打开 v1 workspace 会自动迁移；升级前请备份。为什么从插件线与游戏线吸收这些，见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
 
 ---
 
@@ -32,7 +37,8 @@ MemoryHub（Rust 库 / agfm CLI）
    ├── 知识库 knowledge   领域事实、应用设定、错误修复……可检索、可审查、可更新
    ├── 决策审查 decisions 高风险动作的正反合 + 可逆性 / 恢复路径闸门
    ├── 行为三态 behaviors 可复用、可完成、可退场的做事方法
-   └── 上下文 context     有 token 上界的当前窗口，清空前自动快照
+   ├── 上下文 context     有 token 上界的当前窗口，清空前自动快照
+   └── 保护域 access      命名空间 + 能力令牌 + 访问审计（0.2.0，默认拒绝）
 ```
 
 它**不是**：
@@ -65,13 +71,16 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 
 插件是 DSH 的插件，它的很多能力只对 DSH 的宿主模型成立；本项目**刻意不做**：
 
-对话隔离 / 共享层授权、DSH 面板与工具 schema、用户画像层、技能库、MCP / HTTP 服务、
+DSH 面板与工具 schema、用户画像层、技能库、MCP / HTTP 服务、
 NAS / Git 同步、SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH 会话日志修复、
 自动注入与上下文续接包。
 
-适用范围不同：插件管理**一个项目里多个对话**的长期协作记忆；本 crate 面向**一个项目 / 一个用户 /
-一个离线 Agent 实例**的可嵌入记忆。需要多实例 / 多租户时，由宿主为每个项目、用户或实例开一个 workspace，
-在宿主层做范围与权限控制。后续是否增加显式的命名空间 / 作用域，见 [`docs/DESIGN.md`](docs/DESIGN.md)。
+适用范围不同：插件管理**一个项目里多个对话**的长期协作记忆，并在面板里按对话授权；
+本 crate 是宿主无关的记忆内核。0.2.0 起它自带**保护域**（命名空间 + 能力令牌 + 访问审计），
+让同一个 workspace 里的知识可以按命名空间隔离、用令牌最小授权；其它层（上下文 / 快照 / 流水）
+仍是宿主私有的工作记忆。它不是用户身份认证系统，也没有多租户服务端；跨项目 / 跨用户仍建议
+在宿主层各开一个 workspace。为什么这样取舍，见 [`docs/DESIGN.md`](docs/DESIGN.md) 与
+[`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
 
 ---
 
@@ -91,8 +100,8 @@ agfm-core = "0.1.0"
 
 ```rust
 use agfm_core::{
-    Config, DecisionRequest, KnowledgeUpdate, MemoryHub, RememberRequest, RiskLevel, SearchOptions,
-    StageOptions,
+    AccessRight, Config, DecisionRequest, GrantRequest, KnowledgeUpdate, MemoryHub,
+    RememberRequest, RiskLevel, SearchOptions, StageOptions,
 };
 
 fn main() -> Result<(), agfm_core::MemoryError> {
@@ -138,6 +147,26 @@ fn main() -> Result<(), agfm_core::MemoryError> {
     )?;
     println!("{:?}", updated.status); // Updated
 
+    // 保护域：命名空间互相隔离；能力令牌只携带被显式授予的权利与命名空间。
+    hub.create_namespace("project_alpha")?;
+    hub.remember(
+        RememberRequest::new("alpha 的默认端口是 7000", "project_facts")
+            .namespace("project_alpha"),
+    )?;
+    let grant = hub.grant_capability(
+        GrantRequest::new("agent:researcher")
+            .right(AccessRight::Read)
+            .namespace("project_alpha"),
+    )?;
+    // grant.token 的明文只出现这一次（secret 不落盘）；令牌可撤销、可过期。
+    let mut session = hub.session(&grant.token)?;
+    let scoped = session.search("默认端口", &SearchOptions::default())?;
+    println!(
+        "可读命中 {} 条；未授权命名空间里另有 {} 条",
+        scoped.hits.len(),
+        scoped.hidden
+    );
+
     // ④ 本地检索：BM25 + 128 维哈希向量 RRF 融合；也可以指定 category / mode
     let hits = hub.search("默认端口", &SearchOptions::default().top_k(3))?;
     for hit in &hits {
@@ -180,8 +209,8 @@ cargo run --example demo
 ### 作为命令行工具使用
 
 ```bash
-# 从 crates.io 安装 v0.1.0（仓库根目录也可用 cargo install --path .）
-cargo install agfm-core --version 0.1.0 --locked
+# 从 crates.io 安装 v0.2.0（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.2.0 --locked
 
 agfm -w project_001_memory stage action "打开设置页" --source app_loop
 agfm -w project_001_memory archive
@@ -193,6 +222,18 @@ agfm -w project_001_memory snapshot create checkpoint --state '{"theme":"dark"}'
 agfm -w project_001_memory snapshot list
 agfm -w project_001_memory stats
 agfm -w project_001_memory doctor
+
+# 保护域（0.2.0）：命名空间 + 能力令牌 + 审计
+agfm -w project_001_memory namespace create project_alpha
+agfm -w project_001_memory remember "alpha 的默认端口是 7000" --category project_facts --namespace project_alpha
+agfm -w project_001_memory capability grant --label agent:researcher --right read --namespace project_alpha
+# ↑ 打印的 token 明文只出现这一次；下面用环境变量或 --token 传回
+export AGFM_TOKEN='cap_...'
+agfm -w project_001_memory recall "默认端口"          # 只返回可读命名空间的命中，并提示隐藏数量
+unset AGFM_TOKEN
+agfm -w project_001_memory capability list            # 不含 secret
+agfm -w project_001_memory capability revoke cap_...  # 撤销后令牌立即失效
+agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝访问
 ```
 
 所有子命令都支持 `--json` 输出（stdout 为机器可读 JSON）；默认输出中文摘要。`--json` 下的运行期错误和
@@ -202,7 +243,7 @@ agfm -w project_001_memory doctor
 默认 workspace 是当前目录下的 `agfm_core_data/`。从 `ai-game-for-memory` 接入已有 workspace 时，原默认目录是 `ai_game_for_memory_data/`；
 继续用旧目录只需显式传 `-w ai_game_for_memory_data`，或把目录改名为 `agfm_core_data`。
 
-退出码：`0` 成功；`1` 运行期 / 技术错误；`2` 数据不健康或需用户补标志（`doctor` 不健康、`archive` / `cleanup`
+退出码：`0` 成功；`1` 运行期 / 技术错误（含 `PermissionDenied`：令牌无效 / 已撤销 / 已过期 / 越权）；`2` 数据不健康或需用户补标志（`doctor` 不健康、`archive` / `cleanup`
 有 `failed`、`clear-all` 缺 `--yes`）；clap 的参数 / 用法错误同样退出 `2`，但输出在 stderr 且不是 JSON；
 `3` 需要补充信息（`remember` 的 `needs_confirmation`、`decide` 的 `needs_more_info`）；`4` 决策被拒绝。
 脚本应同时检查 `status / outcome / healthy` 等 JSON 字段。
@@ -224,6 +265,16 @@ agfm -w project_001_memory doctor
 | `cleanup` | 归档 + 清理过期流水 + 统计 |
 | `stats` / `doctor` | 总览统计 / 只读体检（有损坏或 workspace 忙时退出码 2） |
 | `clear-all --yes` | 清空全部业务数据（不加 `--yes` 拒绝执行） |
+| `namespace create <name>` / `namespace list` | 创建 / 列出命名空间；`default` 总是存在，列表带各命名空间的文档数 |
+| `capability grant --label L --right read\|write\|confirm... --namespace NS... [--expires-at RFC3339]` | 签发能力令牌（明文只显示这一次；`list` 不回显 secret） |
+| `capability list` / `capability revoke <token_id>` / `capability audit [--limit N]` | 查看公开元数据 / 撤销 / 查看访问审计 |
+
+全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让知识命令以令牌身份运行：
+`remember / recall / knowledge list|get|confirm|update|remove` 只作用于令牌被授予的命名空间与权利；
+其它命令带令牌会被拒绝（`PermissionDenied`，退出码 1）——staging / 快照 / 上下文等仍是宿主私有。
+`remember / recall / knowledge list` 另支持 `--namespace <NS>` 过滤（宿主全权时按命名空间筛选；带令牌时还需该命名空间在授权范围内）。
+带令牌的 `recall --json` 输出 `{"hits":[...],"hidden":N}`；不带令牌仍是原来的命中数组。`hidden` 是在未授权命名空间里
+按同一检索模式本应命中的条数，只给数量、不泄露正文。
 
 `--state`、`--metadata` 接受 JSON 字符串或 `@文件路径`。
 
@@ -416,6 +467,47 @@ hub.retire_behavior("handle_timeout")?;     // → retired
 - `clear_context(None)` 按配置 `snapshot_on_context_clear`（默认 `true`）先创建 `before_context_clear` 快照（含上下文）再清空；`clear_context(Some(false))` 不创建；返回被清掉的 token 数；
 - `restore_snapshot` 恢复的上下文是**原样恢复**（包括快照里保存的空上下文）；若历史快照比当前 `max_tokens` 大，会先完整恢复，下一次 `add_to_context` 时再按新上限淘汰。
 
+### 9. 保护域：命名空间与能力令牌（0.2.0）
+
+这是 OS 方向的第一块：**隔离**与**最小授权**。同一个 workspace 里的知识可以划成互不越权的命名空间；
+宿主签发能力令牌，把“某张令牌能对哪些命名空间做什么”显式写下来。默认拒绝，越权不会返回“空结果”。
+
+- **命名空间**：`default` 总是存在（0.1.0 的旧知识全部归入）；`create_namespace(name)` 新建、`list_namespaces()` 列出并带当前文档数。
+  名字 1–64 字节，小写字母 / 数字开头，只含小写字母、数字、`_`、`-`、`.`。命名空间只增不删（`clear_all` 也不清）。
+- **知识归属**：`RememberRequest::namespace("...")` 指定目标；`KnowledgeDoc.namespace` / `SearchHit.namespace` 回显；
+  `SearchOptions::namespace("...")` 只在某个命名空间内检索。未创建的命名空间写入返回 `InvalidInput`。
+- **冲突闸门按命名空间隔离**：同文 / 相似文本只在“同命名空间 + 同分类”内去重或要求 `confirm`；另一个命名空间里是独立条目。
+  `doc_id` 仍全 workspace 唯一，跨命名空间复用返回 `InvalidInput`，不会泄露另一侧正文。默认命名空间的自动 `doc_id` 派生与 0.1.0 相同。
+- **能力令牌**：`hub.grant_capability(GrantRequest::new("agent:reader").right(AccessRight::Read).namespace("alpha"))`。
+  令牌明文形如 `cap_<12hex>.<64hex>`，**只在签发返回值中出现一次**；`access/capabilities.json` 只保存 secret 的 SHA-256。
+  可选 `.expires_at("2030-01-01T00:00:00Z")`（RFC 3339，必须晚于当前时间）与 `hub.revoke_capability(token_id)`；
+  `hub.list_capabilities()` 只返回公开元数据（`active` 为是否未撤销且未过期）。令牌跨重启有效。
+- **权利**：
+
+  | 权利 | 允许的操作 | 备注 |
+  |---|---|---|
+  | `read` | `search` / `get` / `list` | `write` 与 `confirm` 也蕴含 `read` |
+  | `write` | `remember` / `update_metadata` / `remove` | 含新建、确认覆盖、删除 |
+  | `confirm` | `confirm_knowledge` | 独立的升级确认权，不随 `write` 默认下发 |
+
+- **受限会话**：`let mut session = hub.session(&token)?;` 得到 `MemorySession<'_>`（借用 hub）。
+  `session.search(q, &opts)` 返回 `SearchOutcome { hits, hidden }`：`hits` 只含令牌可读命名空间；
+  `hidden` 是按同一检索模式本应命中、但因命名空间未授权被排除的条数（截断前统计，只给数量、不泄露正文）。
+  `session.get(doc_id)` 读到未授权命名空间的文档返回 `PermissionDenied`（不存在的 doc 仍是 `Ok(None)`）；
+  `session.list(...)` 只列出可读命名空间。越权的 `remember / confirm / update_metadata / remove` 返回
+  `MemoryError::PermissionDenied`（退出码 1），磁盘不变。`SearchOptions::namespace(...)` 指向未授权命名空间同样拒绝。
+- **审计**：`access/audit.log` 追加 JSONL，`hub.access_audit()` 可读。
+  `kind` 为 `namespace_created / capability_granted / capability_revoked / denied`；`denied` 记录令牌公开 ID、标签、
+  尝试的权利、目标命名空间（若已知）与 `detail`（`right_not_granted / namespace_not_granted / invalid_token / revoked / expired`）。
+  **永不记录 secret 与知识正文**；审计是旁路记录（写失败不改变授权结果），坏行由 `doctor` 报告。
+- **边界**：令牌是宿主签发的**句柄**，不是用户身份认证——库只能证明“调用方持有哪张令牌”，不能证明“谁在调用”；
+  宿主必须像保管文件描述符一样保管明文。宿主直接拿 `MemoryHub` 就是全权；`MemorySession` 才是受限入口。
+  本版保护域只覆盖**知识层**；staging / 上下文 / 快照 / 决策 / 行为仍是宿主私有的工作记忆。
+  没有加密、速率限制、每命名空间配额；不支持多写者并发。
+
+反哺来源（插件线的对话隔离 / 单向授权 / hidden 提示；游戏线的“scope 不是权限边界”、fail-closed 与格式版本门槛）
+与后续 OS 路线图见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
+
 ---
 
 ## 配置
@@ -455,9 +547,13 @@ let hub = MemoryHub::with_config(config)?;
 
 ```text
 my_workspace/
-├── meta.json                    # {"format":"agfm-core","schema_version":1,...}
+├── meta.json                    # {"format":"agfm-core","schema_version":2,...}
 ├── .agfm.lock                   # 独占锁文件（内容无意义，不要删）
 ├── context_state.json           # 结构化上下文状态
+├── access/                      # 保护域（0.2.0，schema v2）：clear_all 不清
+│   ├── namespaces.json          # 命名空间注册表（含 default）
+│   ├── capabilities.json        # 令牌元数据 + secret 的 SHA-256（不含明文）
+│   └── audit.log                # 命名空间创建 / 签发 / 撤销 / 拒绝访问（JSONL）
 ├── staging/
 │   └── staging_20261217T1900.jsonl
 ├── archival/
@@ -476,6 +572,8 @@ my_workspace/
 **保证**
 
 - 所有整文件 JSON 状态（meta / context / 知识 / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
+- 命名空间、能力令牌与审计同样是磁盘上的 JSON / JSONL；secret 只保存 SHA-256 摘要，`list_capabilities` / 审计 / 日志都不回显明文；
+  能力核验失败、越权访问一律 `PermissionDenied`，受限会话不改写磁盘；
 - 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge` 删除失败时保持内存与磁盘一致；`clear_context` 清空失败时会回滚本次自动快照；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
 - 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
 - 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
@@ -486,7 +584,8 @@ my_workspace/
 
 - 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
 - 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提：上层 Store 的构造器仅 crate 内部可见，外部统一通过 `MemoryHub` 使用，且其写 API 要求 `&mut self`（`&self` 方法只读）；
-- 没有数据加密 / 脱敏 / 访问控制；数据目录里可能是完整用户对话；
+- 0.2.0 的访问控制只覆盖**知识层**的命名空间与能力令牌：令牌是宿主签发的句柄而不是用户身份认证，不能防宿主自己拿
+  `MemoryHub` 越权；staging / 上下文 / 快照 / 决策 / 行为仍是宿主私有。没有数据加密 / 脱敏；数据目录里可能是完整用户对话；
 - `doctor` 只检查元数据、类型与可解析性，不做跨层一致性校验，例如不会验证归档 dedup 是否覆盖 staging 全部记录。
 
 **数据体检**
@@ -496,8 +595,9 @@ agfm -w project_001_memory doctor
 ```
 
 `diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
-knowledge、workflow 下的 JSON / JSONL 与 transitions 日志，返回
+knowledge、access（v2：命名空间 / 能力 / 审计）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
 `DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
+`access/namespaces.json` 或 `access/capabilities.json` 语义非法 / 损坏时 `MemoryHub::open` fail-closed 返回 `Corrupt`。
 诊断不构造 `MemoryHub`、不创建目录或文件，也不会写文件内容，因此在 `meta.json` 或 `context_state.json` 已损坏时
 仍能给出报告；目录枚举失败也会成为 issue。发现损坏时 CLI 退出码为 2。
 独立 `diagnose_workspace` 会对已存在的 `.agfm.lock` 尝试取得共享锁并在扫描期间持有：若已有活跃写者，
@@ -509,18 +609,20 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 ## 与 `ai-game-for-memory` 并行及数据兼容
 
-`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线使用同一来源的 schema v1 布局，本目录没有仅因品牌变化而重写业务数据：
+`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.2.0 起 core 的 schema 为 2**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
 
-- **Rust 依赖**：把依赖名改为 `agfm-core = "0.1.0"`，代码里的 `use ai_game_for_memory::...` 改为
-  `use agfm_core::...`；`MemoryHub` 等公开 API 不变。
+- **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.0"`，代码里的 `use ai_game_for_memory::...` 改为
+  `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
 - **命令行**：二进制仍叫 `agfm`，环境变量仍是 `AGFM_WORKSPACE`，子命令与 JSON 输出不变。
 - **默认数据目录**：从 `ai_game_for_memory_data/` 改为 `agfm_core_data/`。旧目录不会被自动移动；用
   `-w ai_game_for_memory_data` 指向它，或先备份再把目录改名。
 - **workspace 标识**：新 workspace 的 `meta.json` 写 `"format": "agfm-core"`。打开已有 workspace 时，
   当前版本同时接受旧标识 `"ai-game-for-memory"`，且不会擅自改写它，所以原来的 `agfm` 0.1.x 仍可读取；
   `doctor` 也把两种标识都视为健康。旧二进制不能打开由 `agfm-core` 新建的 workspace。
-- **其它磁盘内容**：staging、archival、snapshots、knowledge、workflow 与 `context_state.json` 的格式未变。
-  仍建议升级前备份整个 workspace；升级和回退都应先关闭所有 `MemoryHub` 实例。
+- **schema v1 → v2（0.2.0）**：知识 JSON 新增 `namespace`（旧文件缺省读为 `default`）；workspace 新增 `access/` 保护域状态。
+  打开 v1 workspace 时自动把 `meta.json` 的 `schema_version` 写为 2 并补建 `access/`（含 `default`）；`format` 标识保持原值。
+  0.1.0 二进制会拒绝 schema v2——不能把 v2 workspace 回退给旧版本写。升级前备份整个 workspace，升级和回退都应先关闭所有 `MemoryHub` 实例。
+- **其它磁盘内容**：staging、archival、snapshots、workflow 与 `context_state.json` 的格式未变。
 
 原包 `ai-game-for-memory` 继续独立开发；其 0.1.0–0.1.2 发布记录作为 `agfm-core` 的共同历史来源保留。
 
@@ -538,7 +640,8 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 ## 测试与质量门禁
 
-主要面向 **Windows**（`x86_64-pc-windows-msvc`），CI 跑 `windows-latest`。当前版本的本地门禁在 WSL Debian + Rust 1.85.1 上执行：
+主要面向 **Windows**（`x86_64-pc-windows-msvc`），CI 跑 `windows-latest`、工具链固定 **Rust 1.85.1**。
+当前版本的本地门禁在 Windows + Rust 1.100.1（stable）上执行（本版没有使用高于 1.85 的语法 / API）：
 
 ```bash
 cargo fmt --all --check
@@ -547,7 +650,7 @@ cargo test
 cargo run --example demo
 ```
 
-测试共 **119** 项：39 个单元测试 + 79 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
+测试共 **133** 项：39 个单元测试 + 93 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / 访问控制 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
 
 - 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
 - 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；
@@ -557,6 +660,10 @@ cargo run --example demo
 - 独占锁与释放、格式版本、旧 workspace 标识兼容、总体统计、`clear_all` 事务及未提交回滚 / 已提交清理恢复、活跃写者时独立 doctor 的 `busy` 报告、损坏体检、重启恢复；
 - `agfm` 的 stage→archive→remember→recall→knowledge update→snapshot→context→stats→doctor→clear-all 等端到端流程与错误退出码。
 - 失败注入回归：只读/拒绝写入目录场景下的上下文回滚、清空失败自动快照回滚、`stage` 流水补偿、知识删除与行为日志一致性、pending 迁移在两种中断窗口后的恢复、非活动旧文件的坏行阻断过期清理、截断 UTF-8 尾部恢复、独立 doctor、外部向量维度校验、全角/组合字符摘要与快照排序。
+- **访问控制（0.2.0，新增 14 项）**：命名空间名校验 / 持久化 / 计数、跨命名空间冲突隔离与 `doc_id` 全局唯一、能力按命名空间与权利隔离、
+  `write`/`confirm` 蕴含 `read` 但互不包含、令牌签发校验与去重、撤销幂等、过期 / 篡改 / 无效令牌拒绝、重开保留与 secret 不落盘、
+  审计事件与“不含 secret / 正文”、`clear_all` 保留保护状态、doctor 的 `access` 层与 fail-closed、v1 → v2 迁移、
+  以及 `namespace` / `capability` / `--token` / `--namespace` / `hidden` JSON 的 CLI 端到端。
 
 CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 
@@ -571,25 +678,34 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 3. 可信度字段是宿主声明，库无法验证“用户真的确认过”；把它暴露给模型时，规则是：模型调用默认 `model` / 未确认，只有独立的人类确认入口才调用 `confirm_knowledge`；
 4. 决策审查是流程而不是安全边界；风险标签与可逆性声明由调用方负责；
 5. 没有多写者 / 分布式 / 加密 / 事务 WAL / 大规模（百万级文档）性能验证；
-6. token 是启发式估算，不是任何模型的真实 tokenizer。
+6. token 是启发式估算，不是任何模型的真实 tokenizer；
+7. 0.2.0 的命名空间 / 能力令牌只保护**知识层**：令牌是宿主签发的句柄，不是用户身份认证；宿主持有 `MemoryHub` 即全权；
+   没有速率限制、配额、加密；审计是旁路尽力记录，不是防篡改日志；命名空间不可删除、`doc_id` 全 workspace 唯一。
 
 **后续可做（按价值排序）**
 
-- [ ] 显式的命名空间 / 作用域（同进程多个项目 / 用户，带读取权限）与跨作用域检索；
-- [ ] 知识关系图（概念 + 有类型关系 + 多跳联想）——插件已验证有价值，但要面向通用场景简化；
+- [x] 显式的命名空间 / 权限（0.2.0：命名空间 + 能力令牌 + 访问审计 + 跨命名空间受限检索与 hidden 计数）；
+- [ ] 生命周期与回收（0.3，来自游戏线 `lifecycle` + 插件重要度 / TTL）：重要度、强化、显式逻辑时钟衰减、TTL、软归档；
+- [ ] 通用事件记忆 Episode（0.4，来自游戏线）：参与者 / 因果前置 / 更正撤回 / 显式巩固；
+- [ ] 知识关系图（0.5，概念 + 有类型关系 + 多跳联想）——两条线都验证有价值，但要面向通用场景简化；
+- [ ] 全量记忆检查点与时间线分支（0.6，来自游戏线 `checkpoint`）；
+- [ ] 版本化命令协议（0.7，来自游戏线 `EngineEnvelope` / bridge，独立 opt-in 包）；
+- [ ] 配额 / 批事务 / 回滚失败后的 poisoned 隔离（0.8，来自游戏线有界状态 + 插件 runtime scope 回收）；
 - [ ] 更结构化的决策理由（不是长度，而是引用证据 / 关联快照），以及可恢复操作自动校验前置快照存在；
 - [ ] 长文档分块与 chunk 级评分、可选真实 embedding / reranker trait；
 - [ ] 可选 HTTP / MCP 适配层（独立 opt-in crate，不进入核心依赖）；
 - [ ] 与原型 `rag_index/documents` 的一键导入命令；
 - [ ] 基准数据（延迟、召回、体积）与规模压测。
 
+OS 方向的来源分析、已吸收的机制与完整路线图见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
 设计取舍的详细解释见 [`docs/DESIGN.md`](docs/DESIGN.md)；版本变化见 [`CHANGELOG.md`](CHANGELOG.md)；
-本版发布说明见 [`docs/release-notes-agfm-core-v0.1.0.md`](docs/release-notes-agfm-core-v0.1.0.md)。
+本版发布说明见 [`docs/release-notes-agfm-core-v0.2.0.md`](docs/release-notes-agfm-core-v0.2.0.md)。
 
 ---
 
 ## 致谢与许可
 
-- 思路来自本仓库的 Python 原型，以及同作者的 DSH 记忆插件 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory)：来源治理、冲突闸门、结构化决策审查、RRF 检索、原子写入 / 锁 / 体检等经验均来自它在真实使用中的迭代；
-- 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`；
+- 思路来自本仓库的 Python 原型，以及同作者的 DSH 记忆插件 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory)：来源治理、冲突闸门、结构化决策审查、RRF 检索、原子写入 / 锁 / 体检，以及 0.2.0 的对话隔离 / 单向授权 / hidden 提示等经验均来自它在真实使用中的迭代；
+- 同作者的 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory) 游戏线提供了 0.2.0 的另外两条反哺：“宿主声明的 scope 不是权限边界”、fail-closed 可见性与持久格式的版本门槛；更多待吸收机制见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)；
+- 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`；
 - MIT，见 [LICENSE](LICENSE)。

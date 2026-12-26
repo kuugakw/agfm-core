@@ -21,6 +21,10 @@
 - 吸收插件**跨场景通用**的成熟经验，而不是复制插件架构；
 - 有类型、有测试、有文档、可持续演进。
 
+0.2.0 起增加 **OS 方向**：agfm-core 是宿主无关的通用记忆内核（插件线面向 DSH、游戏线面向游戏）。
+第一块落地的是**保护域**（命名空间 + 能力令牌 + 访问审计）；来源与后续路线图见
+[`OS_DIRECTION.md`](OS_DIRECTION.md)。
+
 ### 非目标（v0.1）
 
 - 不做 DSH 插件、面板、会话隔离 / 授权、用户画像、技能库、MCP / HTTP 服务、NAS / Git 同步、
@@ -48,7 +52,8 @@
 ```
 
 `MemoryHub` 打开 workspace 时按固定顺序做：校验配置 → 创建目录 → 取独占文件锁 → 检查 / 写入
-`meta.json`（`schema_version`）→ 初始化七个组件。组件之间不互相引用，编排只在 `MemoryHub` 层发生
+`meta.json`（`schema_version`，v1 自动迁移到 v2）→ 恢复中断的 clear 事务 → 初始化七个组件与保护域 `AccessStore`。
+组件之间不互相引用，编排只在 `MemoryHub` 层发生
 （快照包含上下文、清上下文前打快照、归档消耗 staging 等）。
 
 源码模块：
@@ -63,6 +68,7 @@
 | `src/decision.rs` | 决策请求 / 审查记录 / 结构闸门 / 审计统计 |
 | `src/behavior.rs` | 行为三态与切换日志 |
 | `src/context.rs` | 上下文窗口、截断、淘汰、持久化、旧格式读取 |
+| `src/access.rs` | 保护域：命名空间注册表、能力令牌、`MemorySession` 受限会话、访问审计 |
 | `src/text.rs` | NFKC、CJK 单字 + bigram 分词、哈希向量、余弦、Jaccard、摘要 |
 | `src/doctor.rs` | 只读扫描全部数据文件并报告损坏 |
 | `src/lock.rs` | `fs4` 跨平台独占文件锁 |
@@ -224,7 +230,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 
 ### 3.9 错误与体检
 
-- `MemoryError`：`Io / Json / Config / InvalidInput / Locked / NotFound / Corrupt / UnsupportedFormat`；
+- `MemoryError`：`Io / Json / Config / InvalidInput / Locked / NotFound / PermissionDenied / Corrupt / UnsupportedFormat`；
 - 读路径对坏行宽容（可用性），体检对坏行严格（可诊断性）；两者配合而不是互相替代；
 - `meta.json` 必须匹配 `format`（当前为 `agfm-core`，并兼容旧包的 `ai-game-for-memory`）且含合法整数
   `schema_version`；大于当前支持值直接拒绝打开（不拿旧规则写新格式），缺失或类型错误按 `Corrupt` 拒绝；
@@ -235,7 +241,55 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   不会把正在写入的尾行误报为损坏。没有锁文件（未初始化或旧 workspace）时无需锁，仍可扫描。
   `MemoryHub::doctor()` 已持有独占锁，直接执行同一个扫描函数，不会与自己的锁冲突。
   因此 `meta.json` / `context_state.json` 损坏时 CLI 仍能得到报告并以 2 退出；目录或目录项读取失败也进入
-  issues，不会被当成空目录。`busy=true` 不是数据损坏，写者关闭后重试即可。
+   issues，不会被当成空目录。`busy=true` 不是数据损坏，写者关闭后重试即可。
+
+### 3.10 保护域：命名空间、能力令牌、受限会话与审计（0.2.0）
+
+来源与取舍见 [`OS_DIRECTION.md`](OS_DIRECTION.md)。这一节的定位是 OS 里的**地址空间 + 能力（capability）**：
+一个 workspace 的知识可以有多个互不越权的命名空间，宿主签发令牌来把“某张令牌能对哪些命名空间做什么”显式写下来。
+
+- **命名空间**（`access/namespaces.json`，`{version:1, namespaces:{name:{created_at}}}`）：
+  `default` 总是存在；`create_namespace` 只增不删，重复返回 `InvalidInput`；名字 1–64 字节、小写字母 / 数字开头、
+  仅含 `a-z0-9_-.`；`clear_all` 不清 `access/`。`list_namespaces` 用知识层统计各命名空间的 `docs`。
+- **知识归属**：`KnowledgeDoc.namespace` 用 `#[serde(default = "default")]`；旧 v1 文档读为 `default`。
+  `RememberRequest::namespace` 缺省也是 `default`；写入前 `MemoryHub::remember` 与 `MemorySession::remember`
+  都要求命名空间已注册。`SearchOptions::namespace` 只过滤候选。`SearchHit.namespace` 回显。
+  `doc_id` 全 workspace 唯一：显式 `doc_id` 命中其它命名空间的条目时返回 `InvalidInput`（不泄露正文）；
+  同文 / 相似文本冲突与自动 ID 只按“同命名空间 + 同分类”判定。默认命名空间的自动 ID 种子保持 0.1.0 原样
+  （`category\\ncanonical_text`）；其它命名空间的种子额外包含命名空间。
+- **能力令牌**（`access/capabilities.json`，`{version:1, capabilities:{token_id:{...}}}`）：
+  `token_id = cap_<12hex>`（6 字节随机）；`secret` 为 32 字节随机数的 64 位十六进制；调用方拿到的令牌明文是
+  `token_id.secret`。磁盘只存 `secret_hash = SHA-256(secret)`，核验时用常量时间比较。`getrandom` 是唯一随机源；
+  `util::unique_hex` 明确不可用于安全令牌。记录字段：`label`、`rights: BTreeSet<AccessRight>`、
+  `namespaces: BTreeSet<String>`、`created_at`、`expires_at`（RFC 3339，可选）、`revoked_at`（可选）。
+  `grant` 校验标签非空（≤128 字符）、权利 / 命名空间非空、命名空间已注册、过期时间合法且晚于当前时间；
+  `revoke` 幂等；`list_capabilities` 只给 `CapabilityInfo`（含 `active` 计算值），永远不含 secret / hash。
+- **核验顺序**（失败全部 `PermissionDenied`，并记 `denied` 审计）：格式 → token_id 存在 → secret 摘要匹配 →
+  未撤销 → 未过期。`validate()` 在加载 / doctor 时拒绝空权利、空命名空间、非法命名空间名、非法过期时间、
+  长度不是 64 的十六进制 hash、map key 与内嵌 `token_id` 不一致——损坏的访问状态在 `open` 时 **fail-closed**。
+- **权利**：`read` = search / get / list；`write` = remember / update_metadata / remove；`confirm` = confirm。
+  `write` 与 `confirm` 都蕴含 `read`，但互不蕴含（尤其 `confirm` 不能随 `write` 默认下发，因为确认是信任升级）。
+- **受限会话** `MemorySession<'a>`：由 `MemoryHub::session(&token)` 创建，借用 `&mut MemoryHub`，内部持
+  `VerifiedCapability`。每个公开方法先授权再调用 `KnowledgeStore`：
+  `remember` 先 `require_namespace` 再检查目标命名空间的 `write`；
+  `search` 若传 `SearchOptions::namespace` 先检查该命名空间 `read`，否则把令牌的命名空间集合交给
+  `KnowledgeStore::search_scoped(query, options, Some(&readable))`；
+  `get / confirm / update_metadata / remove` 先从已存文档的 `namespace` 得目标再检查对应权利。
+  `list` 静默过滤不可读命名空间（不是错误，也不给 hidden）。越权不改写任何业务文件。
+- **受限检索** `SearchOutcome { hits, hidden }`：`search_scoped` 仍对整个语料（按 category / namespace 过滤后）计算
+  BM25 / 向量分量与语料级 IDF；排名只在可见候选里算（`bm25_rank / vector_rank` 不因隐藏文档而位移）；
+  `hidden` = 不可见候选中按**本次模式启用的通道**本应命中的条数（`row_would_match`：bm25>0；vector>0；
+  hybrid 时 bm25>0 或（权重>0 且 vector>0）），在 `top_k` 截断前统计，只给数量。宿主全权检索 `readable=None`
+  时 `hidden` 恒 0，`search` 仍返回 `Vec<SearchHit>` 以保持兼容。
+- **审计** `access/audit.log`：`AccessAuditEvent { at, kind, token_id?, label?, namespaces, rights, namespace?, doc_id?, detail? }`，
+  `AccessAuditKind::{NamespaceCreated, CapabilityGranted, CapabilityRevoked, Denied}`。
+  用 `util::append_json_lines` 追加，**尽力而为**：审计 I/O 失败不改变授权结果；永不写 secret 或知识正文。
+  `access_audit()` 按行跳过坏行返回；`doctor` 用严格 JSONL 检查报告坏行。
+- **schema v2**：`SCHEMA_VERSION = 2`。打开 v1 时把 `meta.json` 的 `schema_version` 原子改为 2（保留 format 等字段），
+  旧知识缺省归 `default`，并补建 `access/`。这是为了挡住 0.1.0 二进制：它不认识 `namespace`，改写知识时会丢掉字段。
+  `clear_all` 的 `CLEAR_TARGETS` 不包含 `access/`，`reset_after_clear_commit` 也不动 `AccessStore`。
+- **CLI 边界**：全局 `--token` / `AGFM_TOKEN` 只让 `remember / recall / knowledge ...` 走 `MemorySession`；
+  其它命令带令牌直接 `PermissionDenied`，`doctor` 同理。`recall --json` 带令牌输出 `{hits, hidden}`，不带令牌保持原数组。
 
 ## 4. 不变量
 
@@ -251,6 +305,13 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
    `is_safe_snapshot_id`）。
 9. 空文本、空分类、非法枚举、越界 confidence、空或非有限向量、维度不一致的查询向量等一律
    `MemoryError::InvalidInput` / `Config`，不静默降级。
+10. `default` 命名空间总是已注册；知识文档的 `namespace` 非空合法；命名空间只增不删；`clear_all` 不清 `access/`。
+11. `doc_id` 全 workspace 唯一且不跨命名空间复用；冲突闸门只在“同命名空间 + 同分类”内生效。
+12. `MemorySession` 的每次操作先核验令牌（格式 / 摘要 / 撤销 / 过期）再核验权利（命名空间 + 权利，含蕴含）；
+    越权返回 `PermissionDenied` 且不改磁盘；`hidden` 只给数量、不带正文。
+13. secret 明文只出现在 `GrantedCapability.token` 一次；磁盘（`capabilities.json`）、`list_capabilities`、
+    审计与日志都不包含 secret；`doctor` 对 `access/` 的校验与 `open` 共用 `validate()`。
+14. 磁盘 schema 版本单调升级：打开 v1 会写回 v2；遇到高于 `SCHEMA_VERSION` 的 workspace 拒绝打开。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -261,34 +322,45 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 决策审查 | 长度比例 → 结构化 reversible / recoverable_via | 直接采用结构闸门；未加“用户明确授权”等绕过口子 |
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
 | 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；无 LRU / chunk 评分 |
-| 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 未做：通用生命周期先采用更简单的策略，先把 trust 与治理做对 |
-| 知识关系图 | 概念 + 8 种关系 + 多跳 | 未做，列为后续 |
-| 对话隔离 / 共享 / ACL | 插件核心场景 | 不做：宿主用独立 workspace 表达作用域 |
+| 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 未做；0.3 路线图（来源：游戏线 `lifecycle` + 插件重要度 / TTL） |
+| 知识关系图 | 概念 + 8 种关系 + 多跳 | 未做；0.5 路线图（两条线都验证有价值，面向通用场景简化） |
+| 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
 | 面板 / MCP / HTTP / SQLite / 本地模型 / 同步 / 修复 | DSH 平台能力 | 全部不做 |
 | 细节经验 | 大小写文件名冲突、索引去重、标签 / 分类入索引、内容归一化、删除不留幽灵命中、路径脱敏、原子写、锁、体检、“模型自述”测试 | 全部吸收并写入测试 |
+| 游戏线的“scope / holder 只是宿主声明的标签，不是权限” | LIMITATIONS 第 7 条与“后续可做”把真正的身份认证 / ACL 列为未完成 | 0.2.0 把“声明标签”升级为被检查的能力：命名空间 + 令牌 + 默认拒绝 + fail-closed；仍是句柄不是身份认证 |
+| 游戏线的格式门槛 / 有界状态 / 恢复隔离 | 新持久字段升 `SCHEMA_VERSION`；32 MiB 上限；回滚失败 poisoned | 0.2.0 吸收 schema v2 与 fail-closed 校验；配额 / 批事务 / poisoned 在 0.8 路线图 |
 
 ## 6. 测试策略
 
 - 单元测试贴着实现（39）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（79）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（93）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
   还包括清空失败时自动快照回滚、同批重复 dedup 只归档一次、决策 ID 的 64 位格式检查、元数据更新 API 的
   设置 / 清空 / 无变化 / 非法输入、CLI `knowledge update`、活跃写者下独立 doctor 的 busy 状态，
   以及旧 workspace 标识仍可读写且体检健康。
+- 访问控制（0.2.0 新增 `tests/access_control.rs` 13 项 + `tests/cli_access.rs` 1 项）：命名空间校验 / 持久化 / 计数、
+  跨命名空间冲突隔离与 `doc_id` 全局唯一、权利分离与蕴含、令牌校验 / 撤销 / 过期 / 篡改、重开保留与 secret 不落盘、
+  审计、`clear_all` 保留保护配置、doctor 的 `access` 层与 fail-closed、v1 → v2 迁移、CLI 的 namespace / capability /
+  `--token` / `--namespace` / `hidden` JSON。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
 - 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README 里的较长代码块目前由人工检查，
   没有接进 `cargo test`。
 
 ## 7. 后续工作（开放问题）
 
-1. **作用域**：多个项目 / 用户共享部分组织知识而隔离私有记忆——是 workspace 内建 namespaces，
-   还是宿主多个 hub + 只读合并视图？
-2. **关系图**：面向通用知识的轻量概念 / 关系，是否需要以及最小 API；不能照搬插件的 400 行关系发现。
-3. **生命周期**：模型写入的低价值知识永久保留？需要 TTL / 重要度 / 归档（参考插件但简化）。
-4. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
-5. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-6. **平台**：主要面向 Windows，CI 跑 `windows-latest`；当前版本在 WSL Debian（Rust 1.85.1）本地验证 fmt / clippy / 119 项测试 / demo；macOS 未验证。
+OS 职责顺序与来源映射见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6。简述：
+
+1. **生命周期与回收（0.3）**：重要度 / 强化 / 显式逻辑时钟衰减 / TTL / 软归档（游戏线 `lifecycle` + 插件）；
+   不跑后台线程，`pinned` 跳过自动归档，使用反馈按命名空间记账。
+2. **通用事件记忆（0.4）**：Episode、参与者角色、直接因果、更正 / 撤回、显式巩固（游戏线）。
+3. **关系图（0.5）**：轻量概念 / 有类型关系 / 有界多跳，按命名空间可见性过滤（两条线）。
+4. **全量检查点与分支（0.6）**：保存 / 恢复全部业务层，可从旧检查点开时间线分支（游戏线）。
+5. **版本化命令协议（0.7）**：独立 opt-in 包的 JSON 信封，`protocol_version` + 稳定错误 code（游戏线 bridge）。
+6. **配额 / 批事务 / poisoned（0.8）**：每命名空间配额、批量写原子回滚、回滚失败后拒绝继续写（游戏线 + 插件）。
+7. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
+8. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
+9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 133 项测试 / demo；macOS 未验证。

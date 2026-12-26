@@ -56,7 +56,7 @@ fn meta_file_is_created_and_newer_schema_is_rejected() {
     let meta: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&meta_path).unwrap()).unwrap();
     assert_eq!(meta["format"], agfm_core::FORMAT_NAME);
-    assert_eq!(meta["schema_version"], 1);
+    assert_eq!(meta["schema_version"], agfm_core::SCHEMA_VERSION);
 
     let mut newer = meta.clone();
     newer["schema_version"] = serde_json::json!(999);

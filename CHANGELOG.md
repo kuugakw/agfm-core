@@ -1,5 +1,55 @@
 # 更新记录
 
+## agfm-core 0.2.0 — 2026-12-26 · OS 方向第一版：保护域（命名空间、能力令牌、访问审计）
+
+从插件线 `dsh-ai-for-memory`（对话隔离 / 单向授权 / hidden 提示 / 模型自述不是事实）与游戏线
+`ai-game-for-memory`（宿主声明的 scope 不是权限边界、fail-closed、带版本的持久格式）反哺通用内核。
+为什么是这些、接下来按 OS 职责排的路线图见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)，
+发布说明见 [`docs/release-notes-agfm-core-v0.2.0.md`](docs/release-notes-agfm-core-v0.2.0.md)。
+
+### 新增
+
+- **命名空间**：`MemoryHub::create_namespace / list_namespaces`、`NamespaceInfo`、`DEFAULT_NAMESPACE`、
+  `validate_namespace_name`、`RememberRequest::namespace`、`KnowledgeDoc.namespace`、
+  `SearchOptions::namespace`、`SearchHit.namespace`。`default` 总是存在（旧数据全部归入）；
+  名字 1–64 字节、小写字母 / 数字开头、仅含 `a-z0-9_-.`；命名空间只增不删。
+- **能力令牌**：`GrantRequest`（`rights` × `namespaces`，可选 `expires_at`）、`AccessRight::{Read, Write, Confirm}`、
+  `GrantedCapability`、`CapabilityInfo`、`MemoryHub::grant_capability / revoke_capability / list_capabilities`。
+  用 `getrandom` 签发 `cap_<12hex>.<64hex>`；明文只在返回值出现一次，磁盘只保存 secret 的 SHA-256；
+  `write` / `confirm` 蕴含 `read`，`confirm` 不随写入权下发；可撤销、可过期。
+- **受限会话**：`MemoryHub::session(&token) -> MemorySession<'_>`，提供 `remember / search / get / list /
+  confirm / update_metadata / remove`。越权一律返回新增的 `MemoryError::PermissionDenied`，不写盘；
+  `SearchOutcome { hits, hidden }` 对未授权且本应命中的文档只报告数量。
+- **访问审计**：`access/audit.log` JSONL（`AccessAuditKind::{NamespaceCreated, CapabilityGranted,
+  CapabilityRevoked, Denied}`）、`AccessAuditEvent`、`MemoryHub::access_audit()`。旁路记录，不含 secret 与知识正文。
+- **CLI**：`agfm namespace create|list`、`agfm capability grant|list|revoke|audit`；
+  全局 `--token` / `AGFM_TOKEN`（`hide_env_values`）使 `remember / recall / knowledge ...` 以令牌身份运行，
+  其它命令带令牌被拒绝；`--namespace` 过滤；带令牌 `recall --json` 为 `{"hits":[...],"hidden":N}`（不带令牌保持原数组）。
+- **统计与体检**：`HubStats` 新增 `namespaces / active_capabilities`；`doctor` 新增 `access` 层检查，
+  能力 / 命名空间文件损坏时 `open` fail-closed 返回 `Corrupt`；审计坏行按行报告。
+
+### 行为变化
+
+- **冲突闸门按命名空间隔离**：同文 / 相似文本只在同命名空间 + 同分类内去重或要求确认；
+  `doc_id` 仍全 workspace 唯一，跨命名空间复用返回 `InvalidInput` 且不泄露另一侧正文。
+- **`clear_all` 不清保护配置**：命名空间与能力令牌保留；清空后旧令牌继续有效但读不到已删文档。
+- **schema 1 → 2（破坏性）**：`SCHEMA_VERSION = 2`；旧知识缺 `namespace` 读为 `default`；
+  打开 v1 workspace 时自动把 `meta.json` 升为 2 并补建 `access/`。0.1.0 二进制会拒绝 v2。
+  默认命名空间的自动 `doc_id` 派生不变。新增依赖 `getrandom = "0.2"`。
+- **`HubStats` / `SearchHit` / `KnowledgeDoc` 的 JSON 输出**增加字段（`namespaces`、`active_capabilities`、
+  `namespace` 等），旧读取方需容忍未知字段。
+
+### 验证
+
+`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、
+`cargo run --example demo` 在 Windows + Rust 1.100.1（stable）通过（CI 仍固定 1.85.1，本版未用高于 MSRV 的语法 / API）。
+测试 **133** 项（39 单元 + 93 集成 + 1 文档）；
+新增 `tests/access_control.rs` 13 项（命名空间校验与持久化、跨命名空间冲突隔离、读写确认权利分离、
+撤销 / 过期 / 篡改 / 无效令牌、重开与 secret 不落盘、审计、`clear_all` 保留保护状态、doctor fail-closed、
+v1 → v2 迁移）与 `tests/cli_access.rs` 1 项端到端。
+
+---
+
 ## agfm-core 0.1.0 — 2026-12-18 · 通用内核初版
 
 首个以 `agfm-core` 发布的版本，从 `ai-game-for-memory 0.1.2` 的通用引擎派生。

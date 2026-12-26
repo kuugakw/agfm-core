@@ -31,6 +31,10 @@ pub enum MemoryError {
     #[error("未找到: {0}")]
     NotFound(String),
 
+    /// 能力令牌无效、已撤销 / 已过期，或缺少执行该操作所需的权利 / 命名空间。
+    #[error("权限不足: {0}")]
+    PermissionDenied(String),
+
     /// 磁盘上的数据无法解析或已损坏。
     #[error("数据损坏: {0}")]
     Corrupt(String),

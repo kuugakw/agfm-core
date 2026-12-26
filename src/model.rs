@@ -153,6 +153,7 @@ string_enum! {
     }
 }
 
+#[allow(clippy::derivable_impls)] // 由 string_enum! 生成，不能为单个枚举派生 Default。
 impl Default for Provenance {
     fn default() -> Self {
         Self::Model

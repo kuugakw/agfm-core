@@ -1,0 +1,126 @@
+# AGFM Core 的 OS 方向：从插件线与游戏线反哺
+
+> 面向维护者。用户文档见 [README](../README.md)，设计说明见 [DESIGN](DESIGN.md)。
+>
+> 本文回答两个问题：**另外两条线（DSH 插件、游戏）已经验证过什么，值得搬进通用的 agfm-core？**
+> 以及 **“OS 方向”具体指什么、按什么顺序落地？** 本轮（0.2.0）落地的第一块是保护域：命名空间、能力令牌与访问审计。
+
+## 1. 三条线怎么分工
+
+| 项目 | 宿主形态 | 它验证了什么 | 对 core 的意义 |
+|---|---|---|---|
+| [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory)（插件，0.9.0） | DSH 的项目级记忆插件：工具、面板、会话、自动注入 | 在**真实长期使用**中什么会坏：模型自述被当事实、跨对话串记忆、上下文清掉就丢、注入率与噪声、生命周期 | 产品与治理经验；通用机制要剥离 DSH 的会话 / 工具 / 面板形态 |
+| [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)（游戏，0.8.x） | 单机游戏 / 游戏服务器的角色记忆与存档 | 在**有状态、多角色、长回合**的域里，记忆引擎需要哪些一等数据结构：Episode、关系图、检查点分支、生命周期、有界状态、恢复栅栏 | 通用引擎的结构经验；游戏语义（NPC 信念、关系、声望、地点图）不能照搬 |
+| **`agfm-core`**（本仓库，OS 方向） | 任意本地 / 离线应用的**记忆内核**：可嵌入的 Rust 库 + `agfm` CLI | 通用、可隔离、可回收、可恢复、可审计 | **宿主无关**：不假设 DSH，也不假设游戏循环 |
+
+**“OS 方向”不是把 agfm-core 做成操作系统内核**。它不调度 CPU、不启动进程、不做系统调用陷阱。它对应操作系统里**内存管理**那一层被长期验证的职责，翻译到 AI 应用的记忆上：
+
+| OS 概念 | agfm-core 的对应物 | 状态 |
+|---|---|---|
+| 地址空间（隔离） | 命名空间：同一个 workspace 里互不越权的知识分区 | **0.2.0 已落地** |
+| 能力（capability）/ 保护域 | 宿主签发、可撤销、可过期的能力令牌；默认拒绝的受限会话 | **0.2.0 已落地** |
+| 审计日志 | `access/audit.log`：签发、撤销、拒绝访问 | **0.2.0 已落地** |
+| 页回收 / 生命周期 | 重要度、强化、衰减、TTL、软归档（不删除） | 路线图 0.3 |
+| 进程记账 / 事件日志 | 通用 Episode：参与者、因果前置、更正与撤回 | 路线图 0.4 |
+| 对象命名空间 / 符号链接 | 概念关系图：有类型关系与有界多跳联想 | 路线图 0.5 |
+| 休眠 / 检查点 / fork | 全量记忆检查点、恢复、时间线分支 | 路线图 0.6 |
+| 系统调用 ABI | 引擎无关的**版本化 JSON 命令协议**（独立包，不进核心依赖） | 路线图 0.7 |
+| 资源配额与内核 panic | 每命名空间配额、批事务、回滚失败后的 poisoned 状态 | 路线图 0.8 |
+
+## 2. 反哺原则
+
+1. **只搬机制，不搬宿主。** 插件依赖 DSH 的会话日志、工具 schema、面板；游戏依赖 NPC、阵营、地点、游戏内时钟。这些不进 core。
+2. **在一条线上被真实使用验证过的坑，优先于新发明。** 例如“模型自述默认未确认”“不能因为未授权就回答没有”“旧二进制不认识新字段时要拒绝写而不是静默丢字段”。
+3. **OS 方向要求先补“保护与回收”，再谈“更多检索能力”。** 一个可被多个宿主进程共享的记忆层，先要回答“谁能读写什么、写坏了怎么办、旧记忆怎么退场”，而不是再加一个排序通道。
+4. **不伪装成比自己更强的东西。** 能力令牌不是用户身份认证；生命周期不是后台 GC；决策审查不是安全边界。每条能力都要写清楚保证与不保证。
+
+## 3. 本轮（0.2.0）从插件线吸收了什么
+
+插件最成熟、也最贴近 OS 的部分是**对话隔离与授权**（README「对话隔离：默认不串门，需要时可以跨对话」）：
+
+| 插件的真实经验 | 在 core 的通用化 | 0.2.0 落点 |
+|---|---|---|
+| 新对话默认不开放给别的对话读取；跨对话读取要明确授权 | 一个 workspace 默认只有一个 `default` 命名空间；跨命名空间访问必须显式授予 | `create_namespace` + 默认拒绝的 `GrantRequest` |
+| 授权是单向了：A 开放给 B 只让 B 读 A，B 不需要反向开放 | 能力令牌只描述“持有者能做什么”，不自动互惠，也不从写入权推导到别的命名空间 | `AccessRight::{Read, Write, Confirm}` × `namespaces` 的显式集合 |
+| 共享层是显式的公共记忆 | `default` 或任何一个被显式命名的命名空间都可以充当共享层；没有魔法名字 | 命名空间是普通一级对象 |
+| 未授权的对话要在结果里提示数量，不能把“不可见”误判成“没有” | 受限检索返回 `SearchOutcome { hits, hidden }`：`hidden` 只给数量、不泄露正文 | `MemorySession::search` → `SearchOutcome` |
+| 模型自述不是事实；只有独立的人类 / 宿主确认入口才升级为事实 | `confirm` 是**独立权利**，不随 `write` 下发；令牌由宿主签发，模型无法自报可信 | `AccessRight::Confirm`；`GrantRequest` 只由宿主调用 |
+| 最近使用权重属于文档所在的对话，A 用 B 的文档不会给 B 的 doc 记账 | （同型不变量）将来的使用反馈必须按文档所在命名空间记账，不跨令牌串门 | 写入路线图 0.3 的约束 |
+| 默认本地、JSON 是底座、可审查 | 令牌元数据、命名空间注册表都是人类可读 JSON；secret 只存 SHA-256 摘要 | `access/namespaces.json`、`access/capabilities.json`、`access/audit.log` |
+
+**没有照搬的插件能力**：DSH 工具与 schema、面板、自动注入与续接包、用户画像、技能库、会话日志修复、SQLite 镜像、RAG / 本地模型、MCP / HTTP、Git / NAS 同步。这些仍然留在插件线。
+
+## 4. 本轮从游戏线吸收了什么
+
+游戏线把通用引擎推到了 0.8.x，很多结构经验是通用问题的答案。“角色 / 世界 / 信念”这些**语义**不搬，**机制**要搬：
+
+| 游戏线的经验 | 为什么对通用 core 也成立 | 0.2.0 如何落点 |
+|---|---|---|
+| `scope / holder / perspective` 只是宿主声明的标签，**不是身份、权限或安全边界**（游戏线 LIMITATIONS 第 7 条与“后续可做”把“真正的身份认证 / ACL 与所有权”列为未完成） | 通用内核若只靠“调用方说自己是谁”的标签，跨进程共享时没有保护 | 把“声明标签”升级为**真正被检查的能力**：命名空间 + 令牌 + `PermissionDenied`；仍然诚实声明“令牌是宿主签发的句柄，不是用户身份认证” |
+| 可见性 fail-closed；不可见内容不能进入召回或证据 | 权限失败不能返回“空结果”让调用方误判 | 越权 `get / confirm / update / remove` 返回 `PermissionDenied`；检索只返回可读命中，数量到 `hidden` 为止 |
+| 持久化格式有版本门槛：旧二进制遇到不认识的字段会静默丢弃，所以写入新字段要升 `SCHEMA_VERSION`，让旧二进制拒绝打开 | core 的 `KnowledgeDoc` 新增 `namespace` 后，0.1.0 二进制改写文档会把字段丢掉，等于把私有记忆降级成默认共享 | `SCHEMA_VERSION` 1 → **2**；打开 v1 workspace 时缺省归入 `default` 并原子升级 meta；0.1.0 会自动拒绝 v2 |
+| 旧数据零迁移兼容：缺省字段用 `#[serde(default)]`，旧请求 / 旧文件照常读 | core 已经有一份 v1 数据 | 旧知识 JSON 无 `namespace` → `default`；已写回归测试 |
+| 状态与审计不能只信内存；重启后不变量仍成立 | OS 的持久状态要经得起崩溃和重开 | 令牌、命名空间、审计全部落盘；重开仍校验；`doctor` 新增 `access` 层检查并 fail-closed |
+| 资源有上限，失败要有隔离（32 MiB / pending 1024 / poisoned 状态） | 防止模型驱动的小写入打爆内存 / 半恢复状态被继续写 | **0.2.0 只吸收了“fail-closed 校验”的纪律**；配额、批事务、poisoned 状态在 0.8 路线图 |
+| 引擎无关的版本化命令协议（独立包 `agfm-engine-bridge`） | 通用内核需要给非 Rust 宿主一个稳定的 ABI | 0.7 路线图：`agfm-core-protocol` 独立包，携带 `protocol_version`、稳定错误 `code` |
+
+**没有照搬的游戏能力**：角色 / 世界 / holder 视角、嵌套信念、观察与转述、关系态度、阵营声望、地点图、承诺提醒、叙事摘要、回合提交、`GameMemory` 存档包。这些是游戏接入层，不属于 OS 内核。
+
+## 5. 0.2.0 实际新增的保护模型（一页说清）
+
+- **命名空间**：名字 1–64 字节，小写字母 / 数字开头，可含 `_ - .`；`default` 总是存在。命名空间只增不删；`list_namespaces` 报告每个命名空间当前的知识条目数。
+- **知识归属**：`KnowledgeDoc.namespace`、`RememberRequest::namespace(...)`、`SearchOptions::namespace(...)` 过滤、`SearchHit.namespace`。同一 `doc_id` 在整个 workspace 内唯一；冲突闸门只在同命名空间 + 同分类内生效。
+- **能力令牌**：`MemoryHub::grant_capability(GrantRequest)` 用操作系统随机源生成；明文形如 `cap_<12hex>.<64hex>`，**只在签发返回值里出现一次**；`access/capabilities.json` 只保存 secret 的 SHA-256。可带 `expires_at`（RFC 3339），可 `revoke_capability(token_id)`。
+- **受限会话**：`MemoryHub::session(&token) -> MemorySession<'_>`。`remember` 需 `write`，`search / get / list` 需 `read`，`confirm_knowledge` 需 `confirm`；`write` 与 `confirm` 蕴含 `read`。越权返回 `MemoryError::PermissionDenied`，磁盘不变。
+- **审计**：`access/audit.log` 追加 JSONL：`namespace_created / capability_granted / capability_revoked / denied`；`MemoryHub::access_audit()` 返回全部事件。审计是旁路，失败不改变授权结果；**永不记录 secret 与知识正文**。
+- **不清空保护配置**：`clear_all()` 仍然只清业务数据；命名空间与能力令牌保留，清空后旧令牌继续有效但读不到已删除的文档。
+- **CLI**：`agfm namespace create|list`、`agfm capability grant|list|revoke|audit`；`--token`（或 `AGFM_TOKEN`）让 `remember / recall / knowledge` 以令牌身份运行，其它命令带令牌会被拒绝；`remember / recall / knowledge list` 新增 `--namespace`。
+- **兼容**：schema 1 → 2；旧文档归 `default`；默认命名空间的自动 `doc_id` 派生方式不变。
+
+**不保证**：令牌不能证明真实用户身份；宿主拿到 `MemoryHub`（而非 `MemorySession`）就是全权，必须自己守住；本版保护域只覆盖知识层，staging / 上下文 / 快照 / 决策 / 行为仍是宿主私有；没有加密、速率限制、每命名空间配额。
+
+## 6. 路线图：接下来按 OS 职责落地
+
+每一项都标了来源，避免“反哺”变成拍脑袋。
+
+### 0.3 — 生命周期与回收（来源：游戏线 `lifecycle`、插件的重要度 / TTL）
+
+- `KnowledgeDoc` 增加 `importance: 1..=5`、`pinned`、`status: active|archived`、`reinforcement_count`、`last_reinforced_at` / `ttl` 一类显式字段；
+- 宿主传入**逻辑时钟**（`now` 参数，不依赖墙钟以便测试）→ `sweep` 预览 / 应用：长期未强化衰减到阈值以下或 TTL 到期的条目**软归档**（保留全文，默认检索跳过）；
+- `reinforce_knowledge` 可复活并强化；`pinned` 跳过自动归档；使用反馈按文档所在命名空间记账；
+- 不跑后台线程、不自动删除；报告逐条可审计；I/O 失败重试幂等。
+- 游戏线事实依据：`lifecycle.rs`、`apply_memory_lifecycle`、`reinforce_knowledge`；插件事实依据：重要度合成、TTL 按重要度缩放寿命、到期归档不删除。
+
+### 0.4 — 通用事件记忆（来源：游戏线 Episode / `caused_by` / `participant_roles`）
+
+- 通用 `Episode`：时间、作用域、参与者（可带角色）、重要性、直接因果、来源；撤回与更正保留历史；
+- 显式 `consolidate`：把 Episode 摘要为知识，证据幂等、冲突不自动确认、不调用 LLM；
+- 这层补的是 staging / archival 只有过程、knowledge 只有结论之间的空白。
+
+### 0.5 — 概念关系图（来源：游戏线 `graph` 与插件关系图）
+
+- 概念节点 + 有类型 / 权重关系 + 知识引用；有界多跳联想（带路径解释）；
+- 按命名空间可见性与生命周期状态过滤最终知识；不自动抽实体 / 不 LLM 发现。
+
+### 0.6 — 全量检查点与分支（来源：游戏线 `checkpoint`）
+
+- 一次保存全部业务层的完整副本 + 清单；恢复自动保护旧状态；可从旧检查点开独立时间线分支；
+- 先做全量，增量 / 去重 / 合并 / rebase 明确不做。
+
+### 0.7 — 版本化命令协议（来源：游戏线 `EngineEnvelope` / bridge）
+
+- 独立 opt-in 包（不进核心依赖），请求与响应都带 `protocol_version`；错误有稳定 `code`；
+- 像系统调用 ABI 一样，协议稳定后才有外部宿主集成。
+
+### 0.8 — 配额、批事务与 poisoned 隔离（来源：游戏线有界状态 / 批量写 / 恢复隔离，插件 runtime scope 回收）
+
+- 每命名空间 / 文档数 / 状态体积的显式上限，超限 `InvalidInput` 且不写入；
+- 批量写一次原子落盘、失败整批回滚；回滚失败后内核拒绝后续写入直到重开。
+
+## 7. 来源与阅读清单
+
+阅读基线（2026-12-26）：插件 `b5ef568`（0.9.0 已发布），游戏 `df075b2`（0.8.1 之后、含未发布改动的工作树提交）。
+
+- 插件：`README.md`「对话隔离」「三个重要原则」；`docs/features.md`、`docs/knowledge.md`、`docs/context-clearing.md`、`docs/security-architecture.md`、`docs/residual-risks.md`、`CHANGELOG.md` 0.9.0。
+- 游戏：`docs/LIMITATIONS.md`（第 7、13–20 条与后续方向）、`docs/DESIGN.md`、`src/lifecycle.rs`、`src/checkpoint.rs`、`src/graph.rs`、`src/episode.rs`、`src/game/`、`CHANGELOG.md`（0.8.x 的恢复 / 资源边界 / 协议条目）。
+- 本仓库：`DESIGN.md` §3.10、`access.rs`、`tests/access_control.rs`、`tests/cli_access.rs`。
