@@ -42,6 +42,34 @@ fn remember_creates_document_and_identical_text_is_unchanged() {
 
     let persisted = hub.get_knowledge(&doc.doc_id).unwrap();
     assert_eq!(persisted.revision, 1);
+
+    // 删除后同文不应再命中旧索引；显式覆盖改成新正文后，旧正文也不再被误判为同文。
+    assert!(hub.remove_knowledge(&doc.doc_id).unwrap());
+    let recreated = hub
+        .remember(RememberRequest::new(
+            "用户的存储上限是 １００",
+            "project_facts",
+        ))
+        .unwrap();
+    assert_eq!(recreated.status, RememberStatus::Created);
+    assert_eq!(recreated.doc.as_ref().unwrap().doc_id, doc.doc_id);
+    let replaced = hub
+        .remember(
+            RememberRequest::new("用户的存储上限是 200", "project_facts")
+                .doc_id(doc.doc_id.as_str())
+                .confirm(true),
+        )
+        .unwrap();
+    assert_eq!(replaced.status, RememberStatus::Updated);
+    let old_text = hub
+        .remember(
+            RememberRequest::new("用户的存储上限是 100", "project_facts")
+                .doc_id("old_fact_again")
+                .confirm(true),
+        )
+        .unwrap();
+    assert_eq!(old_text.status, RememberStatus::Created);
+    assert_eq!(old_text.doc.unwrap().text, "用户的存储上限是 100");
 }
 
 #[test]

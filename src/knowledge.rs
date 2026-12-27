@@ -722,6 +722,15 @@ struct DocIndex {
     len: usize,
     vector: Vec<f32>,
     has_external_vector: bool,
+    /// 仅正文的 token 集合（不含 tags / category），供冲突相似度检测复用，避免每次写入重新分词。
+    body_tokens: HashSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CanonicalKey {
+    namespace: String,
+    category: String,
+    canonical: String,
 }
 
 /// 知识存储 + 检索引擎。
@@ -742,6 +751,9 @@ pub struct KnowledgeStore {
     /// 倒排候选表：token → 含该 token 的 doc_id 集合，随索引增量维护。
     /// 只用于缩小 BM25 / 哈希向量检索的候选；评分仍读取每篇文档的 `DocIndex`。
     postings: HashMap<String, BTreeSet<String>>,
+    /// `(namespace, category, 规范化正文)` → doc_id 集合，随 docs / index 同步维护。
+    /// 让 remember / 分类迁移的“同文条目”检查从全量扫描变为按 key 查询；集合保留重复项以容忍旧数据。
+    canonical_docs: HashMap<CanonicalKey, BTreeSet<String>>,
     /// 已存在但不能当作正常文档加载的文件（JSON 损坏、doc_id / 文件名不匹配、重复 ID）。
     /// 规范化后的路径身份集合；写入时命中这些路径必须拒绝覆盖，保护现场供取证。
     protected_paths: HashSet<String>,
@@ -785,6 +797,7 @@ impl KnowledgeStore {
             document_frequency: HashMap::new(),
             total_index_len: 0,
             postings: HashMap::new(),
+            canonical_docs: HashMap::new(),
             protected_paths: HashSet::new(),
         };
         store.load()?;
@@ -844,9 +857,15 @@ impl KnowledgeStore {
                 continue;
             }
             let index = build_index(&doc);
-            self.add_index_stats(&doc.doc_id, &index);
-            self.index.insert(doc.doc_id.clone(), index);
-            self.docs.insert(doc.doc_id.clone(), doc);
+            let doc_id = doc.doc_id.clone();
+            let canonical_key = canonical_key_for(&doc);
+            self.add_index_stats(&doc_id, &index);
+            self.index.insert(doc_id.clone(), index);
+            self.docs.insert(doc_id.clone(), doc);
+            self.canonical_docs
+                .entry(canonical_key)
+                .or_default()
+                .insert(doc_id);
         }
         Ok(())
     }
@@ -937,6 +956,7 @@ impl KnowledgeStore {
                 path.display()
             )));
         }
+        let old_canonical = self.docs.get(&doc.doc_id).map(canonical_key_for);
         util::write_json_atomic(&path, &doc)?;
         let index = build_index(&doc);
         if let Some(old) = self.index.remove(&doc.doc_id) {
@@ -944,7 +964,16 @@ impl KnowledgeStore {
         }
         self.add_index_stats(&doc.doc_id, &index);
         self.index.insert(doc.doc_id.clone(), index);
+        let doc_id = doc.doc_id.clone();
+        let new_canonical = canonical_key_for(&doc);
         self.docs.insert(doc.doc_id.clone(), doc);
+        if let Some(key) = old_canonical {
+            self.remove_canonical_key(&key, &doc_id);
+        }
+        self.canonical_docs
+            .entry(new_canonical)
+            .or_default()
+            .insert(doc_id);
         if let Some((budget, old_bytes, new_bytes)) = budget_change {
             budget.commit_replace(old_bytes, new_bytes);
         }
@@ -1000,6 +1029,7 @@ impl KnowledgeStore {
         let text = req.text.trim().to_string();
         let category = req.category.trim().to_string();
         let source = normalize_source(&req.source);
+        let canonical = text::canonical_text(&text);
 
         // 1) 显式 doc_id 已存在
         if let Some(id) = req.doc_id.as_deref() {
@@ -1010,7 +1040,7 @@ impl KnowledgeStore {
                         "doc_id {id} 已被其它命名空间占用，不能跨命名空间复用"
                     )));
                 }
-                if text::canonical_text(&existing.text) == text::canonical_text(&text) {
+                if text::canonical_text(&existing.text) == canonical {
                     return Ok(RememberResult {
                         status: RememberStatus::Unchanged,
                         doc: Some(existing),
@@ -1052,12 +1082,9 @@ impl KnowledgeStore {
 
         // 同分类的规范化完全相同条目与阈值无关：即使 conflict_threshold=0
         // 关闭了“相似文本”拦截，重复写入同一句事实仍应幂等。
-        let canonical = text::canonical_text(&text);
-        if let Some(existing) = self.docs.values().find(|doc| {
-            doc.namespace == req.namespace
-                && doc.category == category
-                && text::canonical_text(&doc.text) == canonical
-        }) {
+        if let Some(existing) =
+            self.find_canonical_duplicate(&req.namespace, &category, &canonical, None)
+        {
             return Ok(RememberResult {
                 status: RememberStatus::Unchanged,
                 doc: Some(existing.clone()),
@@ -1074,7 +1101,10 @@ impl KnowledgeStore {
                 if doc.namespace != req.namespace || doc.category != category {
                     continue;
                 }
-                let similarity = text::jaccard(&new_set, &text::token_set(&doc.text));
+                let Some(index) = self.index.get(&doc.doc_id) else {
+                    continue;
+                };
+                let similarity = text::jaccard(&new_set, &index.body_tokens);
                 if similarity >= self.conflict_threshold
                     && best
                         .as_ref()
@@ -1264,12 +1294,12 @@ impl KnowledgeStore {
             }
             if category != existing.category {
                 let canonical = text::canonical_text(&existing.text);
-                if let Some(other) = self.docs.values().find(|other| {
-                    other.doc_id != existing.doc_id
-                        && other.namespace == existing.namespace
-                        && other.category == category
-                        && text::canonical_text(&other.text) == canonical
-                }) {
+                if let Some(other) = self.find_canonical_duplicate(
+                    &existing.namespace,
+                    category,
+                    &canonical,
+                    Some(&existing.doc_id),
+                ) {
                     return Err(MemoryError::InvalidInput(format!(
                         "分类 {category} 已有同文条目 {}，不能把 {} 移入该分类",
                         other.doc_id, existing.doc_id
@@ -1282,17 +1312,18 @@ impl KnowledgeStore {
                     let similar = self
                         .docs
                         .values()
-                        .filter(|other| {
-                            other.doc_id != existing.doc_id
-                                && other.namespace == existing.namespace
-                                && other.category == category
-                                && text::canonical_text(&other.text) != canonical
-                        })
-                        .map(|other| {
-                            (
+                        .filter_map(|other| {
+                            if other.doc_id == existing.doc_id
+                                || other.namespace != existing.namespace
+                                || other.category != category
+                            {
+                                return None;
+                            }
+                            let index = self.index.get(&other.doc_id)?;
+                            Some((
                                 other.doc_id.as_str(),
-                                text::jaccard(&tokens, &text::token_set(&other.text)),
-                            )
+                                text::jaccard(&tokens, &index.body_tokens),
+                            ))
                         })
                         .filter(|(_, similarity)| *similarity >= self.conflict_threshold)
                         .max_by(|left, right| {
@@ -1570,7 +1601,11 @@ impl KnowledgeStore {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
         }
+        let old_canonical = self.docs.get(doc_id).map(canonical_key_for);
         self.docs.remove(doc_id);
+        if let Some(key) = old_canonical {
+            self.remove_canonical_key(&key, doc_id);
+        }
         if let Some(index) = self.index.remove(doc_id) {
             self.remove_index_stats(doc_id, &index);
         }
@@ -1670,6 +1705,38 @@ impl KnowledgeStore {
         self.document_frequency.clear();
         self.total_index_len = 0;
         self.postings.clear();
+        self.canonical_docs.clear();
+    }
+
+    fn remove_canonical_key(&mut self, key: &CanonicalKey, doc_id: &str) {
+        let empty = self.canonical_docs.get_mut(key).is_some_and(|ids| {
+            ids.remove(doc_id);
+            ids.is_empty()
+        });
+        if empty {
+            self.canonical_docs.remove(key);
+        }
+    }
+
+    fn find_canonical_duplicate(
+        &self,
+        namespace: &str,
+        category: &str,
+        canonical: &str,
+        exclude_doc_id: Option<&str>,
+    ) -> Option<&KnowledgeDoc> {
+        let key = CanonicalKey {
+            namespace: namespace.to_string(),
+            category: category.to_string(),
+            canonical: canonical.to_string(),
+        };
+        self.canonical_docs.get(&key)?.iter().find_map(|doc_id| {
+            if Some(doc_id.as_str()) == exclude_doc_id {
+                None
+            } else {
+                self.docs.get(doc_id)
+            }
+        })
     }
 
     fn add_index_stats(&mut self, doc_id: &str, index: &DocIndex) {
@@ -2161,8 +2228,17 @@ fn updated_doc(
     doc
 }
 
+fn canonical_key_for(doc: &KnowledgeDoc) -> CanonicalKey {
+    CanonicalKey {
+        namespace: doc.namespace.clone(),
+        category: doc.category.clone(),
+        canonical: text::canonical_text(&doc.text),
+    }
+}
+
 fn build_index(doc: &KnowledgeDoc) -> DocIndex {
     let mut tokens = text::tokenize(&doc.text);
+    let body_tokens: HashSet<String> = tokens.iter().cloned().collect();
     for tag in &doc.tags {
         tokens.extend(text::tokenize(tag));
     }
@@ -2178,6 +2254,7 @@ fn build_index(doc: &KnowledgeDoc) -> DocIndex {
         len,
         vector,
         has_external_vector,
+        body_tokens,
     }
 }
 

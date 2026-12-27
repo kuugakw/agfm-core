@@ -4,6 +4,26 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 冲突闸门改用内存索引，不再每次写入重扫 / 重分词
+
+来源：万篇基准显示建库明显非线性。逐条 `remember` 的“同文即 `unchanged`”分支会对全部已有文档重新做
+规范化，相似检测分支又会为每个已有文档重新分词；这些只读派生数据原本已随文档加载 / 写入维护。
+
+### 优化
+
+- `KnowledgeStore` 新增 `canonical_docs: (namespace, category, 规范化正文) → doc_id 集合`，在加载、upsert /
+  覆盖、删除、清空时与 docs / index 同步维护。`remember` 与 `update_metadata` 分类迁移的完全相同检查改为
+  按 key 查询；集合保留重复项以容忍旧 / 手工数据，不改变“同分类 canonical 文本唯一”的语义。
+- `DocIndex` 缓存仅正文的 `body_tokens`；相似文本检测直接复用该集合做 Jaccard，不再为每个已有文档重新
+  `token_set`。它仍只含正文（不含 tags / category），阈值、候选范围（同 namespace + category、含归档）、
+  取最高相似度与 `confirm` 规则均不变。`conflict_threshold > 0` 时仍会逐候选比较集合，但不再重复规范化 / 分词。
+- 扩展既有 `remember_creates_document_and_identical_text_is_unchanged`：删除后同文重新创建、显式覆盖改正文后
+  旧正文不再命中旧 `unchanged` 索引。测试数不变（251）。
+- 基准是观测值而非稳定 SLA：2k 文档建库一次测得 14.54s（此前同示例约 19s），随后主机负载下复测 20.05s；
+  10k 建库一次测得 200.16s（此前 359.53s）。磁盘与主机负载影响很大，不宣称固定提速倍数；该次 10k
+  查询延迟也受负载影响，不能归因于本次只涉及冲突路径的索引改动。默认阈值 > 0 的建库仍为逐候选比较。
+- 不改变 API / 协议 / 版本；运行说明与 DESIGN 冲突、性能章节同步。
+
 ## 未发布 · 补充一万文档查询延迟冒烟观测
 
 来源：检索基准默认只有 2000 篇；本次用同一示例把代码规模扩大到 10000 篇，只记录一次查询延迟与建库耗时，
