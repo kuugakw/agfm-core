@@ -4,6 +4,50 @@
 > 最新发布版本是 **0.7.0**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.7.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 显式预构建的持久化 passage 窗口词频索引
+
+来源：已有按 doc_id 跨查询复用的窗口分词索引，但只在当前进程内，重开后的第一次 passage 查询仍要重新切窗分词。
+本次补“显式预构建、后续进程只读复用”的持久派生索引；不让普通查询偷偷写盘，也不把派生索引当成知识事实来源。
+
+### 新增
+
+- `MemoryHub::build_passage_index(passage_chars, overlap_chars) -> Result<PassageIndexReport>`（顶层导出 report）：
+  校验窗口参数后，对当前全部知识（含软归档）逐篇读有效持久索引，或按当前正文重新分词并原子写
+  `knowledge/.agfm-passage-index/<safe_doc_id>_<hash>.json`。报告
+  `{ passage_chars, overlap_chars, documents, built, reused }`，恒有 `built + reused == documents`。
+  每篇只保留最近一次预构建的参数；有效旧索引直接复用，再次构建不重写。该操作受 poisoned 与
+  `workspace_admission_bytes` 约束，不修改知识文档、整篇索引、结果 LRU、generation 或查询排序。
+- 持久单篇载荷 `{ format, version, doc_id, text_sha256, index_sha256, index }`，内部保存每个固定窗口的
+  `{ byte_start, byte_end, tf, len }` 与 `total_len`；`tf` 用有序 `BTreeMap`，校验和稳定。回读同时核对格式 /
+  版本、`doc_id`、正文 SHA-256、窗口参数、索引 SHA-256，以及每窗字节区间等于 `passage_ranges`、
+  `len == Σtf`、`total_len == Σlen`、token 非空、频次非零。任一不符就忽略，不把损坏 / 陈旧缓存用于评分。
+- `search_passages` / 受限 session 的只读路径在同一进程结果 LRU 未命中、需要懒构建内存词频时，若持久目录存在
+  则只读尝试加载；缺失、参数不符、正文改写或损坏文件均回退到当前正文分词。普通检索不创建 / 改写缓存文件。
+  `search_cache_entries=0` 仍不驻留内存窗口索引，但显式预构建仍可写盘供后续只读加载。
+- 正文改写（`upsert_doc`）删除该 doc 的旧缓存；`remove` 删除对应缓存文件；知识级 `clear_all` 删除隐藏目录。
+  `clear_all` / 检查点事务把 `knowledge/`（含缓存）作为同一业务目录移动 / 复制，恢复后仍按正文指纹等规则校验。
+  持久缓存是派生数据：不进 `QuotaPolicy` 的持久化记录字节，但计入 `workspace_usage().by_area["knowledge"]`。
+- CLI 宿主命令 `agfm knowledge build-passage-index [--passage-chars 400] [--passage-overlap 80] [--json]`；
+  JSON 输出 report，人类输出 documents / 新写入 / 复用 / 参数。允许列表虽包含 knowledge，但此子命令是增长性写操作，
+  带 `--token` / `AGFM_TOKEN` 会被 `PermissionDenied` 拒绝。协议命令 / 字段与 `PROTOCOL_VERSION` 不变。
+
+### 兼容性 / 范围
+
+- 不提升 `SCHEMA_VERSION`（仍为 6）：隐藏目录不是 knowledge 顶层的 `.json` 文档，旧读取器忽略它；缺少目录等于无缓存，
+  损坏或版本不匹配只降低命中率，不影响打开 / 检索正确性。分词算法或载荷形状变化须提升内部
+  `PASSAGE_INDEX_VERSION`。每篇只保存最近参数，不自动维护多套参数或历史版本。
+- 仍无自动增量持久化、语义分块 / 向量 chunk index；需要更新持久索引时重新显式构建。完整边界见
+  [使用手册](docs/USAGE.md) 的 passage 一节与 [设计说明](docs/DESIGN.md) §3.7。
+
+### 验证
+
+- 新增单元测试核对有效载荷往返、参数 / 区间 / 长度 / 零频次 / 校验和拒绝与知识清空删目录；新增
+  `tests/passage_index.rs` 两项：默认检索不写盘、显式构建、重开复用、外部改正文后指纹失效回退并只重建该篇、
+  损坏文件不破坏结果且可显式修复、删除 / 清空清理，以及高水位准入下查询可读但不写、预构建被拒且不建目录。
+- 扩展 CLI 测试覆盖 build-passage-index 的 JSON / 人类输出、二次复用与归档文档；扩展令牌测试确认宿主命令被拒且
+  不创建缓存目录。fmt、clippy workspace all-targets `-D warnings`、workspace **257** 项测试、文档测试、demo 与
+  C ABI ctypes smoke 通过。
+
 ## 未发布 · 独立 `agfm passage <query>` 命令与 CLI debug 解析栈修复
 
 来源：passage 检索已有 Rust API、协议 `recall.passages` 和 `recall --passages` 入口，但仍没有独立命令；

@@ -906,8 +906,8 @@ impl<'a> MemorySession<'a> {
     }
 
     /// 长文档固定字符窗口的词面 passage 检索；只在令牌可读命名空间内返回窗口，不返回 hidden 计数。
-    /// 仅支持 BM25、不使用向量；结果与窗口词频索引使用各自的有界进程内缓存，容量由
-    /// `search_cache_entries` 控制；不返回 hidden 计数。
+    /// 仅支持 BM25、不使用向量；结果与窗口词频索引在内存中各自有界，容量由 `search_cache_entries` 控制。
+    /// 只读加载已有有效持久索引、不写盘；不返回 hidden 计数。
     pub fn search_passages(
         &mut self,
         query: &str,

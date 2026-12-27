@@ -4,7 +4,7 @@
 > 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
 > [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
 
-**状态约定**：0.2.1 是历史发布；0.3.0–0.7.0 已发布。下文标注 0.3.0–0.6.0 的 CLI 扩展已随对应版本发布；`main` 保留的 0.8 预览是 Rust API 与只读 `usage` 扩展，配额 / 批写不新增 CLI 参数或命令。
+**状态约定**：0.2.1 是历史发布；0.3.0–0.7.0 已发布。下文标注 0.3.0–0.6.0 的 CLI 扩展已随对应版本发布；`main` 保留的 0.8 预览是 Rust API、只读 `usage` 与宿主预构建命令 `knowledge build-passage-index`，配额 / 批写不新增 CLI 参数或命令。
 
 ## 安装
 
@@ -70,6 +70,7 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `recall <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--mode hybrid\|bm25\|vector] [--include-archived] [--passages --mode bm25 --passage-chars 400 --passage-overlap 80]` | 检索知识；重复 `--tag` 表示必须全部出现（AND）；`--passages` 返回固定字符窗口 `PassageHit`（仅 BM25，`--top-k` 限窗口数，`--json` 输出数组） |
 | `passage <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--include-archived] [--passage-chars 400] [--passage-overlap 80]` | 独立的长文档固定字符窗口检索（仅 BM25；无需 `--mode`）。沿用 category / namespace / AND 标签 / 归档过滤，`--top-k` 限窗口条数；`--json` 输出顶层 `PassageHit` 数组，带 `--token` 时只返回可读命名空间的窗口且不含 hidden |
 | `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`update` 显式更新元数据 |
+| `knowledge build-passage-index [--passage-chars 400] [--passage-overlap 80]` | 0.8 预览：显式预构建并持久化全部知识的 passage 窗口词频索引（`knowledge/.agfm-passage-index/`）；`--json` 输出 `{passage_chars, overlap_chars, documents, built, reused}`，`built + reused == documents`。宿主命令不接受 `--token`，受 poisoned / workspace 高水位准入约束；随后的 `passage` / `recall --passages` 按需复用已校验索引，检索本身不写盘 |
 | `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |
 | `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
 | `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态 |
@@ -221,7 +222,7 @@ schema），再重新体检。它要求 workspace 已初始化，未初始化时
 - **0.3.0–0.6.0 新增**：`knowledge reinforce` 与 Episode / 概念图命令也接受令牌；
   `episode get|list|search|record|retract|correct|remove` 按事件命名空间校验；`graph concept … / graph relation … / graph associate`
   按概念 / 关系自身命名空间校验。
-- 宿主命令 `episode consolidate`、`lifecycle` 与 `checkpoint` 带令牌会被拒绝；其它非知识命令带令牌也会被拒绝
+- 宿主命令 `episode consolidate`、`lifecycle`、`checkpoint` 与 `knowledge build-passage-index` 带令牌会被拒绝；其它非知识命令带令牌也会被拒绝
   （`PermissionDenied`，退出码 1）——staging / 快照 / 上下文等仍是宿主私有。
 - 带令牌的 `recall --json` 输出 `{"hits":[...],"hidden":N}`；不带令牌仍是原来的命中数组。`hidden` 是在未授权命名空间里
   按同一检索模式本应命中的条数，只给数量、不泄露正文。

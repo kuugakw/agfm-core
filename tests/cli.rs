@@ -799,4 +799,59 @@ fn cli_passage_search_supports_filters_offsets_json_and_archived() {
     ]);
     assert!(out.status.success(), "stderr={}", stderr_text(&out));
     assert_eq!(stdout_json(&out)[0]["doc_id"], "owner");
+
+    // 显式预构建：首次写入，第二次复用；索引包含已软归档文档；输出报告可被 JSON 解析。
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "knowledge",
+        "build-passage-index",
+        "--passage-chars",
+        "6",
+        "--passage-overlap",
+        "1",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let report = stdout_json(&out);
+    assert_eq!(report["passage_chars"], 6);
+    assert_eq!(report["overlap_chars"], 1);
+    assert_eq!(report["documents"], 1);
+    assert_eq!(report["built"], 1);
+    assert_eq!(report["reused"], 0);
+    let cache_dir = dir.path().join("knowledge").join(".agfm-passage-index");
+    assert_eq!(
+        std::fs::read_dir(&cache_dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().is_file())
+            .count(),
+        1
+    );
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "knowledge",
+        "build-passage-index",
+        "--passage-chars",
+        "6",
+        "--passage-overlap",
+        "1",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert_eq!(stdout_json(&out)["built"], 0);
+    assert_eq!(stdout_json(&out)["reused"], 1);
+    let out = agfm(&[
+        "-w",
+        w,
+        "knowledge",
+        "build-passage-index",
+        "--passage-chars",
+        "6",
+        "--passage-overlap",
+        "1",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert!(stdout_text(&out).contains("documents=1"));
 }

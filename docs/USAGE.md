@@ -181,7 +181,16 @@
   沿用 category / namespace / required_tags / include_archived 过滤，仅索引正文 `text`；重复查询命中与整篇检索分开的
   `search_cache_entries` passage LRU（默认 32，0 关闭，知识写入 / 删除 / 清空失效）。结果 LRU 未命中时，同参数的
   不同查询会复用按 doc_id 懒构建的进程内窗口词频索引（按当前过滤文档构建、`passage_chars` / `overlap_chars` 变化
-  会重建，同一变更失效；`search_cache_entries=0` 时也不保留），避免每查一次就重新切窗分词；它不是持久化分块索引。
+  会重建，同一变更失效；`search_cache_entries=0` 时也不保留），避免每查一次就重新切窗分词。检索本身**只读**，
+  不创建或改写持久索引，也不会因缓存文件缺失 / 损坏而失败。
+  - **可选持久化**：`MemoryHub::build_passage_index(passage_chars, overlap_chars) -> Result<PassageIndexReport>`
+    显式把当前全部知识（含软归档）的窗口词频原子写到 `knowledge/.agfm-passage-index/<safe_doc_id>_<hash>.json`，报告
+    `{ passage_chars, overlap_chars, documents, built, reused }`，恒有 `built + reused == documents`。每篇文档只保留
+    最近一次预构建的参数；再次调用会复用有效索引。后续进程首次 passage 查询按需加载；正文 SHA-256、参数、格式版本、
+    索引 SHA-256 或窗口结构任一不符就忽略缓存、用当前正文在内存重建。损坏缓存不会改变答案，下一次显式构建会修复它。
+  - 该预构建是增长性宿主操作，受 poisoned 与 `workspace_admission_bytes` 高水位约束，不接受能力令牌；普通
+    passage 查询不写盘。缓存文件是派生数据，不计入 `QuotaPolicy` 的持久化记录字节，但计入 `workspace_usage` 的
+    `knowledge` 区域；正文改写、知识删除会清理对应索引，清空知识会删除缓存目录。它不是语义分块，也不是向量 chunk index。
   受限 session 只返回令牌可读
   命名空间，且不提供 hidden 计数。CLI 可用 `agfm recall <query> --passages --mode bm25 [--passage-chars N]
   [--passage-overlap N]`，也可用独立的 `agfm passage <query> [--top-k N] [--category C] [--namespace NS]
@@ -190,6 +199,8 @@
   只返回可读窗口（不报告 hidden）；协议 v6 `recall`
   用可选 `passages=true / passage_chars / passage_overlap` 返回同一 `PassageHit`（`hits=[]`，仅 BM25），C ABI 经通用
   `execute_json` 透传。默认 `search` 的整篇评分 / snippet 不变。
+  CLI 显式预构建为宿主命令 `agfm knowledge build-passage-index [--passage-chars 400] [--passage-overlap 80]`
+  （`--json` 输出上述报告；带能力令牌会被拒绝）。
 - **外部 embedding**：`RememberRequest::vector(vec![...])` 存的向量只与 `SearchOptions::query_vector(...)` 的查询在向量通道比较；没有 `query_vector` 时这些文档不参与向量通道。一个知识库只接受一种外部向量维度：写入维度不一致的第二个向量会返回 `InvalidInput`；查询向量也必须是同维度的非空有限数字列表（不比较部分维度）。同一空间内仍请使用同一模型；
 - 结果只保留分数 > 0 的文档，按 `score` 降序（同分按 `doc_id`）；空 / 纯标点查询返回空；`top_k` 默认取 `rag_top_k`，显式传 0 返回 `InvalidInput`；
   `hybrid_vector_weight = 0` 表示 hybrid 不启用向量通道，不会泄漏零分向量命中；

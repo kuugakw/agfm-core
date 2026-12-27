@@ -31,6 +31,10 @@ use crate::util;
 const RRF_K: f64 = 10.0;
 const BM25_K1: f64 = 1.5;
 const BM25_B: f64 = 0.75;
+/// 持久化窗口词频索引所在的隐藏目录（位于 `knowledge/` 下）。
+const PASSAGE_INDEX_DIR: &str = ".agfm-passage-index";
+const PASSAGE_INDEX_FORMAT: &str = "agfm-passage-doc-index";
+const PASSAGE_INDEX_VERSION: u32 = 1;
 /// 检索结果摘要片段的字符上限。
 pub const SNIPPET_MAX_CHARS: usize = 160;
 
@@ -916,6 +920,24 @@ pub struct PassageHit {
     pub byte_end: usize,
 }
 
+/// 显式预构建持久化 passage 索引的结果。
+///
+/// `documents` 总是等于当前可用知识数；每篇文档要么复用有效的磁盘索引（`reused`），要么按正文重新分词并写入
+/// （`built`），所以 `built + reused == documents`。索引只是派生缓存，不改文档、结果缓存或检索排序。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PassageIndexReport {
+    /// 本次预构建使用的每窗 Unicode 字符数。
+    pub passage_chars: usize,
+    /// 本次预构建使用的相邻窗口重叠字符数。
+    pub overlap_chars: usize,
+    /// 参与预构建的知识文档数（含软归档）。
+    pub documents: usize,
+    /// 从正文重新分词并原子写盘的文档索引数。
+    pub built: usize,
+    /// 磁盘上已有有效索引、直接复用的文档索引数。
+    pub reused: usize,
+}
+
 /// 一条检索命中。
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchHit {
@@ -1099,19 +1121,31 @@ impl PassageSearchCache {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct IndexedPassageWindow {
     byte_start: usize,
     byte_end: usize,
-    tf: HashMap<String, u32>,
+    tf: BTreeMap<String, u32>,
     len: usize,
 }
 
-/// 一篇文档在固定窗口参数下的分词结果；只作进程内派生缓存，知识变更即整体清空。
+/// 一篇文档在固定窗口参数下的分词结果；是可由正文重算的派生缓存，不是知识事实来源。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PassageDocIndex {
     passage_chars: usize,
     overlap_chars: usize,
     windows: Vec<IndexedPassageWindow>,
     total_len: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PersistedPassageDocIndex {
+    format: String,
+    version: u32,
+    doc_id: String,
+    text_sha256: String,
+    index_sha256: String,
+    index: PassageDocIndex,
 }
 
 impl PassageDocIndex {
@@ -1125,7 +1159,7 @@ impl PassageDocIndex {
             windows.push(IndexedPassageWindow {
                 byte_start,
                 byte_end,
-                tf: text::token_frequencies(&tokens),
+                tf: text::token_frequencies(&tokens).into_iter().collect(),
                 len,
             });
         }
@@ -1139,6 +1173,46 @@ impl PassageDocIndex {
 
     fn matches(&self, passage_chars: usize, overlap_chars: usize) -> bool {
         self.passage_chars == passage_chars && self.overlap_chars == overlap_chars
+    }
+
+    /// 不做分词，只用正文的窗口边界与词频求和校验反序列化得到的索引，避免损坏缓存参与评分。
+    fn is_consistent_with(
+        &self,
+        doc: &KnowledgeDoc,
+        passage_chars: usize,
+        overlap_chars: usize,
+    ) -> bool {
+        if !self.matches(passage_chars, overlap_chars) {
+            return false;
+        }
+        let ranges = passage_ranges(&doc.text, passage_chars, overlap_chars);
+        if self.windows.len() != ranges.len() {
+            return false;
+        }
+        let mut total_len = 0usize;
+        for (window, (expected_start, expected_end)) in self.windows.iter().zip(ranges) {
+            if window.byte_start != expected_start || window.byte_end != expected_end {
+                return false;
+            }
+            let mut window_len = 0usize;
+            for (token, frequency) in &window.tf {
+                if token.is_empty() || *frequency == 0 {
+                    return false;
+                }
+                let Some(next_len) = window_len.checked_add(*frequency as usize) else {
+                    return false;
+                };
+                window_len = next_len;
+            }
+            if window_len != window.len {
+                return false;
+            }
+            let Some(next_total) = total_len.checked_add(window_len) else {
+                return false;
+            };
+            total_len = next_total;
+        }
+        self.total_len == total_len
     }
 }
 
@@ -1234,6 +1308,66 @@ impl KnowledgeStore {
     fn doc_path(&self, doc_id: &str) -> PathBuf {
         self.dir
             .join(format!("{}.json", util::hashed_stem(doc_id, "doc")))
+    }
+
+    fn passage_index_dir(&self) -> PathBuf {
+        self.dir.join(PASSAGE_INDEX_DIR)
+    }
+
+    fn passage_index_path(&self, doc_id: &str) -> PathBuf {
+        self.passage_index_dir().join(format!(
+            "{}.json",
+            util::hashed_stem(doc_id, "passage-index")
+        ))
+    }
+
+    /// 读取一篇文档的磁盘窗口词频；任何格式、版本、正文指纹、参数、校验和或结构不符都当作未命中。
+    fn load_persisted_passage_index(
+        &self,
+        doc: &KnowledgeDoc,
+        passage_chars: usize,
+        overlap_chars: usize,
+    ) -> Option<PassageDocIndex> {
+        let path = self.passage_index_path(&doc.doc_id);
+        if !fs::symlink_metadata(&path).ok()?.file_type().is_file() {
+            return None;
+        }
+        let bytes = fs::read(path).ok()?;
+        let persisted = serde_json::from_slice::<PersistedPassageDocIndex>(&bytes).ok()?;
+        if persisted.format != PASSAGE_INDEX_FORMAT
+            || persisted.version != PASSAGE_INDEX_VERSION
+            || persisted.doc_id != doc.doc_id
+            || persisted.text_sha256 != util::sha256_hex(doc.text.as_bytes())
+            || !persisted
+                .index
+                .is_consistent_with(doc, passage_chars, overlap_chars)
+        {
+            return None;
+        }
+        let index_bytes = serde_json::to_vec(&persisted.index).ok()?;
+        if util::sha256_hex(&index_bytes) != persisted.index_sha256 {
+            return None;
+        }
+        Some(persisted.index)
+    }
+
+    /// 原子写一篇文档的窗口词频；格式版本或分词算法变化时必须提升 `PASSAGE_INDEX_VERSION`。
+    fn persist_passage_index(&self, doc: &KnowledgeDoc, index: &PassageDocIndex) -> Result<()> {
+        let index_bytes = serde_json::to_vec(index)?;
+        let persisted = PersistedPassageDocIndex {
+            format: PASSAGE_INDEX_FORMAT.to_string(),
+            version: PASSAGE_INDEX_VERSION,
+            doc_id: doc.doc_id.clone(),
+            text_sha256: util::sha256_hex(doc.text.as_bytes()),
+            index_sha256: util::sha256_hex(&index_bytes),
+            index: index.clone(),
+        };
+        util::write_json_atomic(&self.passage_index_path(&doc.doc_id), &persisted)
+    }
+
+    fn remove_persisted_passage_index(&self, doc_id: &str) {
+        // 派生缓存清理失败不影响知识文件这个唯一事实来源；陈旧文件会因正文指纹不符被忽略。
+        let _ = fs::remove_file(self.passage_index_path(doc_id));
     }
 
     fn load(&mut self) -> Result<()> {
@@ -1379,7 +1513,14 @@ impl KnowledgeStore {
             )));
         }
         let old_canonical = self.docs.get(&doc.doc_id).map(canonical_key_for);
+        let persisted_index_replaced = self
+            .docs
+            .get(&doc.doc_id)
+            .is_none_or(|old| old.text != doc.text);
         util::write_json_atomic(&path, &doc)?;
+        if persisted_index_replaced {
+            self.remove_persisted_passage_index(&doc.doc_id);
+        }
         let index = build_index(&doc);
         if let Some(old) = self.index.remove(&doc.doc_id) {
             self.remove_index_stats(&doc.doc_id, &old);
@@ -2001,6 +2142,7 @@ impl KnowledgeStore {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
         }
+        self.remove_persisted_passage_index(doc_id);
         let old_canonical = self.docs.get(doc_id).map(canonical_key_for);
         self.docs.remove(doc_id);
         if let Some(key) = old_canonical {
@@ -2085,6 +2227,7 @@ impl KnowledgeStore {
                 }
             }
         }
+        let _ = fs::remove_dir_all(self.passage_index_dir());
         self.docs.clear();
         self.clear_index();
         self.protected_paths.clear();
@@ -2305,13 +2448,58 @@ impl KnowledgeStore {
         Ok(outcome)
     }
 
+    /// 显式把当前全部知识的窗口词频写入 `knowledge/.agfm-passage-index/`，供后续进程首次 passage 查询直接加载。
+    ///
+    /// 每篇文档只保留最近一次预构建的 `(passage_chars, overlap_chars)` 集合；有效旧索引直接复用，缺失、损坏、
+    /// 参数不符或正文指纹不符的索引按当前正文重新分词并原子覆盖。它不改知识文档、整篇索引、结果 LRU 或查询结果。
+    /// 内存窗口索引仍只在 `search_cache_entries > 0` 时保留；`search_cache_entries == 0` 只写磁盘。
+    pub(crate) fn build_passage_index(
+        &mut self,
+        passage_chars: usize,
+        overlap_chars: usize,
+    ) -> Result<PassageIndexReport> {
+        validate_passage_window(passage_chars, overlap_chars)?;
+        let memory_enabled = self.passage_cache.get_mut().capacity > 0;
+        let mut built = 0usize;
+        let mut reused = 0usize;
+        let mut refreshed = HashMap::new();
+        for doc in self.docs.values() {
+            let index = if let Some(index) =
+                self.load_persisted_passage_index(doc, passage_chars, overlap_chars)
+            {
+                reused += 1;
+                index
+            } else {
+                let index = PassageDocIndex::build(doc, passage_chars, overlap_chars);
+                self.persist_passage_index(doc, &index)?;
+                built += 1;
+                index
+            };
+            if memory_enabled {
+                refreshed.insert(doc.doc_id.clone(), index);
+            }
+        }
+        if memory_enabled {
+            *self.passage_index.get_mut() = refreshed;
+        }
+        Ok(PassageIndexReport {
+            passage_chars,
+            overlap_chars,
+            documents: self.docs.len(),
+            built,
+            reused,
+        })
+    }
+
     /// 长文档固定字符窗口的词面 passage 检索（仅 BM25，不读取或比较向量）。
     ///
     /// 文本按 `passage_chars` 个 Unicode 字符切窗，相邻窗口重叠 `overlap_chars` 个字符；
     /// 每个窗口独立按 BM25 打分，IDF 仍使用文档语料统计，长度归一化使用匹配过滤后文档的窗口平均长度。
     /// `options.top_k` 限制的是**窗口**条数（不是文档数）；同一文档可返回多个窗口。结果按 score 降序、
     /// doc_id、byte_start 升序。窗口只覆盖正文 `text`，不索引 tags / category，不截断或改写原文。
-    /// 本方法不做结果缓存；要求 `options.mode == SearchMode::Bm25` 且 `query_vector` 为 `None`。
+    /// 要求 `options.mode == SearchMode::Bm25` 且 `query_vector` 为 `None`。同一进程的重复查询使用有界结果 LRU；
+    /// 若磁盘上存在由 [`MemoryHub::build_passage_index`](crate::MemoryHub::build_passage_index) 预构建且与当前正文、
+    /// 参数、校验和一致的窗口索引，会在首次需要时加载；检索本身不写盘，无效缓存直接忽略并按正文在内存重建。
     pub fn search_passages(
         &self,
         query: &str,
@@ -2331,14 +2519,7 @@ impl KnowledgeStore {
         passage_chars: usize,
         overlap_chars: usize,
     ) -> Result<Vec<PassageHit>> {
-        if passage_chars == 0 {
-            return Err(MemoryError::InvalidInput("passage_chars 必须大于 0".into()));
-        }
-        if overlap_chars >= passage_chars {
-            return Err(MemoryError::InvalidInput(
-                "overlap_chars 必须小于 passage_chars".into(),
-            ));
-        }
+        validate_passage_window(passage_chars, overlap_chars)?;
         if options.mode != SearchMode::Bm25 || options.query_vector.is_some() {
             return Err(MemoryError::InvalidInput(
                 "search_passages 只支持 mode=Bm25 且不带 query_vector".into(),
@@ -2376,7 +2557,11 @@ impl KnowledgeStore {
         };
 
         // 结果 LRU 开启时，按文档懒构建并复用窗口词频；0 条容量保持无缓存语义，不保留索引。
+        // 磁盘索引只由显式预构建写出；这里只读，任何缺失 / 无效文件都退回按正文在内存构建。
         let index_cache_enabled = self.passage_cache.borrow().capacity > 0;
+        let persisted_index_available = index_cache_enabled
+            && fs::symlink_metadata(self.passage_index_dir())
+                .is_ok_and(|metadata| metadata.file_type().is_dir());
         let mut passage_index = self.passage_index.borrow_mut();
         if index_cache_enabled {
             for doc in self.docs.values().filter(|doc| matches_filters(doc)) {
@@ -2384,10 +2569,15 @@ impl KnowledgeStore {
                     .get(doc.doc_id.as_str())
                     .is_none_or(|indexed| !indexed.matches(passage_chars, overlap_chars));
                 if refresh {
-                    passage_index.insert(
-                        doc.doc_id.clone(),
-                        PassageDocIndex::build(doc, passage_chars, overlap_chars),
-                    );
+                    let indexed = if persisted_index_available {
+                        self.load_persisted_passage_index(doc, passage_chars, overlap_chars)
+                            .unwrap_or_else(|| {
+                                PassageDocIndex::build(doc, passage_chars, overlap_chars)
+                            })
+                    } else {
+                        PassageDocIndex::build(doc, passage_chars, overlap_chars)
+                    };
+                    passage_index.insert(doc.doc_id.clone(), indexed);
                 }
             }
         }
@@ -2889,6 +3079,18 @@ fn passage_ranges(text: &str, passage_chars: usize, overlap_chars: usize) -> Vec
     ranges
 }
 
+fn validate_passage_window(passage_chars: usize, overlap_chars: usize) -> Result<()> {
+    if passage_chars == 0 {
+        return Err(MemoryError::InvalidInput("passage_chars 必须大于 0".into()));
+    }
+    if overlap_chars >= passage_chars {
+        return Err(MemoryError::InvalidInput(
+            "overlap_chars 必须小于 passage_chars".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn clean_tags(tags: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -3093,5 +3295,54 @@ mod tests {
         assert_synced(&store);
         assert!(store.document_frequency.is_empty());
         assert_eq!(store.total_index_len, 0);
+    }
+
+    #[test]
+    fn persisted_passage_index_roundtrip_validates_structure_and_checksum() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = KnowledgeStore::new(dir.path(), 5, 0.6, 0.5, 32, None, None).unwrap();
+        let document = doc(
+            "persisted-index-roundtrip",
+            "alpha beta alpha gamma",
+            true,
+            Provenance::Authored,
+        );
+        let index = PassageDocIndex::build(&document, 5, 1);
+        assert!(index.is_consistent_with(&document, 5, 1));
+        store.persist_passage_index(&document, &index).unwrap();
+        let path = store.passage_index_path(&document.doc_id);
+        assert_eq!(path.parent(), Some(store.passage_index_dir().as_path()));
+        assert!(path.exists());
+        assert_eq!(
+            store.load_persisted_passage_index(&document, 5, 1).unwrap(),
+            index
+        );
+        assert!(store
+            .load_persisted_passage_index(&document, 6, 1)
+            .is_none());
+
+        let mut bad_range = index.clone();
+        bad_range.windows[0].byte_end += 1;
+        assert!(!bad_range.is_consistent_with(&document, 5, 1));
+        let mut bad_len = index.clone();
+        bad_len.windows[0].len += 1;
+        assert!(!bad_len.is_consistent_with(&document, 5, 1));
+        let mut bad_total = index.clone();
+        bad_total.total_len += 1;
+        assert!(!bad_total.is_consistent_with(&document, 5, 1));
+        let mut zero_frequency = index.clone();
+        *zero_frequency.windows[0].tf.values_mut().next().unwrap() = 0;
+        assert!(!zero_frequency.is_consistent_with(&document, 5, 1));
+
+        let mut record: PersistedPassageDocIndex =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        record.index_sha256 = "00".repeat(32);
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(store
+            .load_persisted_passage_index(&document, 5, 1)
+            .is_none());
+
+        store.clear_all().unwrap();
+        assert!(!store.passage_index_dir().exists());
     }
 }

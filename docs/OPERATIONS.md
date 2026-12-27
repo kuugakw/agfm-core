@@ -42,7 +42,7 @@ Ok(())
 | `retention_days` | `7` | 流水文件保留天数；`full_cleanup` 按文件修改时间清理过期文件（跳过当前活动文件） |
 | `conflict_threshold` | `0.6` | 同分类相似文本冲突阈值（Jaccard），`0` 关闭相似度拦截（完全同文仍去重） |
 | `hybrid_vector_weight` | `0.5` | hybrid RRF 中向量通道权重，`[0, 1]` |
-| `search_cache_entries` | `32` | 知识整篇 / passage 检索、Episode 检索与图关联结果各自的内存 LRU 条目上限；`0` 关闭这些缓存及 passage 窗口分词索引。各按完整参数 / 可读范围区分，对应数据写入 / 删除 / 撤回 / 更正 / 清空会失效，不持久化、不改响应 |
+| `search_cache_entries` | `32` | 知识整篇 / passage 检索、Episode 检索与图关联结果各自的内存 LRU 条目上限；`0` 关闭这些缓存及 passage 窗口分词内存索引。各按完整参数 / 可读范围区分，对应数据写入 / 删除 / 撤回 / 更正 / 清空会失效，内存缓存不持久化、不改响应。passage 窗口词频索引可由显式 `MemoryHub::build_passage_index` 另行持久化，不受本项控制，见[使用手册](USAGE.md) |
 | `quotas` | `QuotaPolicy::default()` | 0.8 写侧配额：知识 / Episode 每命名空间计数、单条与合计持久化字节、批量操作数；各项 `None` = 不限制，`Some(0)` 非法；也可用 `set_quota_policy` 在当前句柄运行时替换。语义见 [使用手册第 14 节](USAGE.md) |
 | `persist_quota_policy` | `false` | 启用后 `set_quota_policy` 原子写 `<workspace>/quota_policy.json`，下次同选项打开优先加载它（覆盖 `quotas`）；文件损坏为 `Corrupt`、限额非法为 `Config`。未启用时忽略该文件且不创建 / 改写它。builder `with_quota_policy_persistence(bool)` |
 | `workspace_admission_bytes` | `None` | 可选 workspace 高水位准入门槛（常规文件逻辑字节；`Some(0)` 非法）。当前 `workspace_usage().total_bytes >= limit` 时，增长性写入口返回 `QuotaExceeded`；读取、删除 / 清理 / 恢复仍可用。允许单次从线下开始写入跨线，不是硬上限，与 `QuotaPolicy` 独立。builder `with_workspace_admission_bytes(u64)`；CLI 用 `AGFM_WORKSPACE_ADMISSION_BYTES` |
@@ -72,7 +72,9 @@ my_workspace/
 ├── snapshots/
 │   └── before_config_change_20261217_193000.json
 ├── knowledge/
-│   └── k_921036f3a1b2_3f6a1c2d.json  # 0.3 起含 lifecycle 字段
+│   ├── k_921036f3a1b2_3f6a1c2d.json  # 0.3 起含 lifecycle 字段
+│   └── .agfm-passage-index/         # 可选派生窗口词频；仅显式预构建写入，可删后重建
+│       └── <safe_doc_id>_<hash>.json
 ├── episodes/                    # 0.4.0 通用事件记忆
 │   └── ep_0123456789abcdef_<hash>.json
 ├── graph/                       # 0.5.0 概念关系图（整图一个原子写 JSON）
@@ -101,6 +103,13 @@ my_workspace/
 - 概念图整图一个 JSON：每次写先克隆状态、写盘成功后才替换内存；格式 / 版本 / 键与内嵌 ID / 派生 relation_id / 端点校验失败时 `open` 返回 `Corrupt`（fail-closed），
   `doctor` 只读报告同样的问题；`clear_all` 清空图并重建空目录；
 - 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge` 删除失败时保持内存与磁盘一致；`clear_context` 清空失败时会回滚本次自动快照；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
+- passage 窗口词频是可重算的派生缓存：只有显式 `MemoryHub::build_passage_index` / CLI `knowledge build-passage-index`
+  写 `knowledge/.agfm-passage-index/*.json`（逐篇原子写）。文件校验格式 / 版本 / `doc_id` / 正文 SHA-256 / 参数 /
+  索引自身 SHA-256 / 窗口区间与长度；无效文件被忽略，检索退回当前正文在内存构建且不写盘。预构建受 poisoned 与
+  `workspace_admission_bytes` 高水位约束，不受 `search_cache_entries=0` 阻止（此时只写盘、不驻留内存索引）。
+  正文改写删除该 doc 的旧文件、删除文档清理对应文件、清空知识删除缓存目录；检查点把 `knowledge/` 下的缓存随业务目录
+  一起复制，恢复后仍按同一规则校验。它不属于 `QuotaPolicy` 记录账本，但占用常规文件空间并计入
+  `workspace_usage().by_area["knowledge"]`。
 - 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
 - 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
 - `full_cleanup()` 先归档；本次归档有 `failed` 条目（包括无法解析的坏行）时跳过过期文件清理；当前正在写的文件永不清理；
@@ -113,7 +122,8 @@ my_workspace/
 - 写侧配额（0.8，未发布）在写入前检查：知识 / Episode 的每命名空间计数（新建时计数）、单条持久化 JSON 字节数（新建与更新）、
   两个 Store 合计持久化字节（`max_total_record_bytes`，共享账本按新建新增 / 更新差值 / 删除释放；批回滚、检查点恢复与
   `clear_all` 后按重建的内存状态重算）与 `write_batch` 操作数。超限返回 `MemoryError::QuotaExceeded`，不写盘、不改内存；
-  已有超限状态仍可打开、读取、检索与删除（更新仅在结果不超限时接受）。配额只覆盖知识和 Episode，
+  已有超限状态仍可打开、读取、检索与删除（更新仅在结果不超限时接受）。配额只覆盖知识和 Episode 的记录 JSON，
+  `knowledge/.agfm-passage-index/` 下的派生缓存不计入合计记录字节但仍是实际磁盘文件；
   合计字节不是全局磁盘配额 / 速率限制；默认 `QuotaPolicy` 全为 `None`（不限制）。
   运行时 `set_quota_policy` 先校验后整体替换，非法策略不改变现状；不会重写 / 删除已有记录。默认不持久化到磁盘
   （重开以 `Config.quotas` 为准）；打开时设 `Config.persist_quota_policy = true` 后，`set_quota_policy` 先原子写

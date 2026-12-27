@@ -644,6 +644,15 @@ enum KnowledgeCommand {
         #[arg(long, conflicts_with = "ttl")]
         clear_ttl: bool,
     },
+    /// 显式预构建并持久化全部知识的 passage 窗口词频索引（宿主命令，不接受令牌）
+    BuildPassageIndex {
+        /// 每窗 Unicode 字符数（默认 400）
+        #[arg(long, default_value_t = 400)]
+        passage_chars: usize,
+        /// 相邻窗口重叠字符数（必须小于 --passage-chars；默认 80）
+        #[arg(long, default_value_t = 80)]
+        passage_overlap: usize,
+    },
     /// 删除一条知识
     Remove { doc_id: String },
 }
@@ -1043,6 +1052,18 @@ fn run(cli: Cli) -> CliResult {
     {
         return Err(Box::new(MemoryError::PermissionDenied(
             "episode consolidate 是宿主命令（批量写入知识），不接受能力令牌".into(),
+        )));
+    }
+    if token.is_some()
+        && matches!(
+            &command,
+            Command::Knowledge {
+                command: KnowledgeCommand::BuildPassageIndex { .. }
+            }
+        )
+    {
+        return Err(Box::new(MemoryError::PermissionDenied(
+            "knowledge build-passage-index 是宿主命令（写派生索引文件），不接受能力令牌".into(),
         )));
     }
     if matches!(&command, Command::Recover) && !workspace.join("meta.json").is_file() {
@@ -1751,6 +1772,24 @@ fn run(cli: Cli) -> CliResult {
                 println!(
                     "已更新知识 {}：category={}，verified={}，provenance={}，revision={}",
                     doc.doc_id, doc.category, doc.verified, doc.provenance, doc.revision
+                );
+                Ok(0)
+            }
+            KnowledgeCommand::BuildPassageIndex {
+                passage_chars,
+                passage_overlap,
+            } => {
+                let report = hub.build_passage_index(passage_chars, passage_overlap)?;
+                if as_json {
+                    return emit_json(&report);
+                }
+                println!(
+                    "passage 索引已持久化：documents={}，新写入={}，复用={}；每窗 {} 字符 / 重叠 {} 字符。",
+                    report.documents,
+                    report.built,
+                    report.reused,
+                    report.passage_chars,
+                    report.overlap_chars
                 );
                 Ok(0)
             }

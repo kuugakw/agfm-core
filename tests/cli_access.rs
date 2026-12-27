@@ -189,6 +189,22 @@ fn cli_namespace_capability_token_flow() {
     assert!(scoped.iter().all(|hit| hit["namespace"] == "alpha"));
     assert!(scoped.iter().all(|hit| hit["doc_id"] == alpha_id));
     assert!(scoped.iter().all(|hit| hit.get("hidden").is_none()));
+    let passage_cache_dir = dir.path().join("knowledge").join(".agfm-passage-index");
+    assert!(!passage_cache_dir.exists());
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "--token",
+        &token,
+        "knowledge",
+        "build-passage-index",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    let denied = stdout_json(&out);
+    assert_eq!(denied["ok"], false);
+    assert!(denied["error"].as_str().unwrap().contains("宿主命令"));
+    assert!(!passage_cache_dir.exists());
     let out = agfm(&[
         "-w",
         w,

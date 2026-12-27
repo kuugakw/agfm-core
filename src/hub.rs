@@ -52,8 +52,8 @@ use crate::graph::{
     GraphStore, Relation, RelationRequest,
 };
 use crate::knowledge::{
-    KnowledgeDoc, KnowledgeStore, KnowledgeUpdate, PassageHit, RememberRequest, RememberResult,
-    RememberStatus, SearchHit, SearchOptions,
+    KnowledgeDoc, KnowledgeStore, KnowledgeUpdate, PassageHit, PassageIndexReport, RememberRequest,
+    RememberResult, RememberStatus, SearchHit, SearchOptions,
 };
 use crate::lifecycle::{LifecyclePolicy, LifecycleReport};
 use crate::lock::WorkspaceLock;
@@ -978,8 +978,8 @@ impl MemoryHub {
     }
 
     /// 长文档固定字符窗口的词面 passage 检索；参数与返回项见
-    /// [`KnowledgeStore::search_passages`]。仅支持 BM25、不使用向量；结果与窗口词频索引使用各自的
-    /// 有界进程内缓存，容量由 `search_cache_entries` 控制。
+    /// [`KnowledgeStore::search_passages`]。仅支持 BM25、不使用向量；结果与窗口词频索引在内存中各自有界，
+    /// 容量由 `search_cache_entries` 控制。检索本身不写盘；若已有有效的显式持久索引会按需加载。
     pub fn search_passages(
         &self,
         query: &str,
@@ -989,6 +989,23 @@ impl MemoryHub {
     ) -> Result<Vec<PassageHit>> {
         self.knowledge
             .search_passages(query, options, passage_chars, overlap_chars)
+    }
+
+    /// 显式预构建并原子持久化当前全部知识的固定窗口词频索引，返回本次新建 / 复用的数量。
+    ///
+    /// 索引存放在 `knowledge/.agfm-passage-index/`，是可由知识正文重算的派生缓存；后续进程首次 passage 查询
+    /// 会在正文 SHA-256、窗口参数、格式版本与索引校验和都匹配时加载，否则忽略并按正文在内存重建。
+    /// 每篇文档只保留最近一次预构建的窗口参数。检索本身不写盘；只有本方法（或 CLI `knowledge build-passage-index`）
+    /// 写缓存，并受 poisoned / workspace 高水位准入约束。不改变知识、schema、结果 LRU 或协议。
+    pub fn build_passage_index(
+        &mut self,
+        passage_chars: usize,
+        overlap_chars: usize,
+    ) -> Result<PassageIndexReport> {
+        self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
+        self.knowledge
+            .build_passage_index(passage_chars, overlap_chars)
     }
 
     /// 便捷检索（与原型 `rag_search(query, top_k, category, mode)` 对应）。
