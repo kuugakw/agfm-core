@@ -4,6 +4,28 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · passage 检索增加独立 LRU 与 CLI 入口
+
+来源：上一提交的固定窗口 passage 检索每次重复查询都会重新切窗、分词并做两遍扫描；而且只有 Rust API，CLI 无法直接使用。
+本次复用 `search_cache_entries`（默认 32，0 关闭）给 passage 结果独立 LRU，并把同一能力接到 `agfm recall --passages`。
+
+### 新增
+
+- `KnowledgeStore` 新增内部 `PassageSearchCache`（独立队列，按 LRU 命中移到队尾、超容量淘汰最旧），缓存 `Vec<PassageHit>`；
+  与整篇 `SearchCache`、Episode、图关联缓存互不共用条目。键含 query、解析后 top_k、category、namespace、规范化
+  required_tags、include_archived、可读命名空间集合、passage_chars 与 overlap_chars；`mode` / `query_vector` 固定为
+  BM25 / None。任何知识写入 / 删除 / 清空沿用 `invalidate_search_cache` 同时清空整篇与 passage 两个队列；不持久化。
+- CLI：`agfm recall <query> --passages --mode bm25 [--passage-chars 400] [--passage-overlap 80]`（`--passage-chars`
+  缺省 400、`--passage-overlap` 缺省 80）。`--top-k` 在 passage 模式限制窗口数；沿用 `--category / --namespace /
+  --tag / --include-archived`，`--token` 走受限 `MemorySession::search_passages`。`--json` 输出 `PassageHit` 数组；
+  文本输出含 doc_id / category / namespace / 分数 / 字节区间 / 窗口原文。非 `--mode bm25` 明确报错，不静默切换模式。
+  修复实验中发现 clap 的 `default_value_t` 与无效 `--mode` 组合引发栈溢出：passage 选项改用 `Option<usize>` 在命令
+  分支内解析默认值，无效模式仍正常返回 clap 退出码 2。
+- 默认整篇检索、passage 评分 / 排序 / 过滤 / 权限语义不变；仍未接入协议 / FFI，未做持久化 chunk index。
+- 扩展现有知识长文档与 CLI 用例（仍 253）：重复查询命中缓存；新增 / 删除文档后缓存结果失效并立即反映新窗口；
+  CLI JSON passage 输出字段、窗口内容、字节上限与默认 hybrid 拒绝。
+- USAGE / DESIGN / OPERATIONS / CLI / config 注释 / CHANGELOG 同步；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
+
 ## 未发布 · 长文档固定窗口 passage 检索（Rust API）
 
 来源：长文档被作为一个整篇 BM25 文档索引，只返回围绕命中词的 160 字符 `snippet`；查询到的文档再长，调用方也看不出来

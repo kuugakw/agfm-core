@@ -582,6 +582,28 @@ fn long_document_snippet_centers_on_match() {
     assert!(passage.byte_start > 0);
     assert!(passage.byte_end < doc.text.len());
     assert!((passage.score - passage.bm25_score * doc.trust_weight()).abs() < 1e-12);
+    // 重复查询走 passage LRU；新写入 / 删除必须让旧窗口结果失效。
+    assert_eq!(
+        hub.search_passages("关键线索", &passage_options, 100, 20)
+            .unwrap(),
+        passages
+    );
+    let fresh = hub
+        .remember(RememberRequest::new("关键线索", "other"))
+        .unwrap()
+        .doc
+        .unwrap();
+    let with_fresh = hub
+        .search_passages("关键线索", &passage_options, 100, 20)
+        .unwrap();
+    assert!(with_fresh.iter().any(|hit| hit.doc_id == fresh.doc_id));
+    assert_ne!(with_fresh, passages);
+    assert!(hub.remove_knowledge(&fresh.doc_id).unwrap());
+    assert!(hub
+        .search_passages("关键线索", &passage_options, 100, 20)
+        .unwrap()
+        .iter()
+        .all(|hit| hit.doc_id != fresh.doc_id));
     assert!(hub
         .search_passages("不存在的词", &passage_options, 100, 20)
         .unwrap()

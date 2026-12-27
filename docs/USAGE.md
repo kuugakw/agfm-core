@@ -180,8 +180,11 @@
   `overlap_chars` 个字符，每个窗口独立按 BM25 打分，返回 `PassageHit { doc_id, namespace, category, bm25_score,
   score, passage, byte_start, byte_end }`。`top_k` 限制窗口条数（同一文档可返回多个窗口），`passage` 可用
   `doc.text[byte_start..byte_end]` 与原文核对。它只支持 `mode = SearchMode::Bm25` 且不带 `query_vector`，
-  沿用 category / namespace / required_tags / include_archived 过滤，仅索引正文 `text`，**不进检索结果 LRU**；
-  受限 session 只返回令牌可读命名空间，且不提供 hidden 计数。默认 `search` 的整篇评分 / snippet 不变；目前尚未接入协议 / CLI。
+  沿用 category / namespace / required_tags / include_archived 过滤，仅索引正文 `text`；重复查询命中与整篇检索分开的
+  `search_cache_entries` passage LRU（默认 32，0 关闭，知识写入 / 删除 / 清空失效）；受限 session 只返回令牌可读
+  命名空间，且不提供 hidden 计数。CLI 为 `agfm recall <query> --passages --mode bm25 [--passage-chars N]
+  [--passage-overlap N]`（默认 400 / 80；`--json` 输出 `PassageHit` 数组，`--top-k` 限窗口数）；仍只支持 Rust / CLI，
+  尚未接入协议 / FFI。默认 `search` 的整篇评分 / snippet 不变。
 - **外部 embedding**：`RememberRequest::vector(vec![...])` 存的向量只与 `SearchOptions::query_vector(...)` 的查询在向量通道比较；没有 `query_vector` 时这些文档不参与向量通道。一个知识库只接受一种外部向量维度：写入维度不一致的第二个向量会返回 `InvalidInput`；查询向量也必须是同维度的非空有限数字列表（不比较部分维度）。同一空间内仍请使用同一模型；
 - 结果只保留分数 > 0 的文档，按 `score` 降序（同分按 `doc_id`）；空 / 纯标点查询返回空；`top_k` 默认取 `rag_top_k`，显式传 0 返回 `InvalidInput`；
   `hybrid_vector_weight = 0` 表示 hybrid 不启用向量通道，不会泄漏零分向量命中；

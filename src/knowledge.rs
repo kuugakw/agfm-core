@@ -1041,6 +1041,64 @@ impl SearchCache {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PassageSearchCacheKey {
+    query: String,
+    top_k: usize,
+    category: Option<String>,
+    namespace: Option<String>,
+    required_tags: Vec<String>,
+    include_archived: bool,
+    readable: Option<Vec<String>>,
+    passage_chars: usize,
+    overlap_chars: usize,
+}
+
+struct PassageSearchCache {
+    capacity: usize,
+    entries: VecDeque<(PassageSearchCacheKey, Vec<PassageHit>)>,
+}
+
+impl PassageSearchCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            entries: VecDeque::new(),
+        }
+    }
+
+    fn get(&mut self, key: &PassageSearchCacheKey) -> Option<Vec<PassageHit>> {
+        let position = self
+            .entries
+            .iter()
+            .position(|(cached_key, _)| cached_key == key)?;
+        let (cached_key, hits) = self
+            .entries
+            .remove(position)
+            .expect("position came from the same queue");
+        let cloned = hits.clone();
+        self.entries.push_back((cached_key, hits));
+        Some(cloned)
+    }
+
+    fn put(&mut self, key: PassageSearchCacheKey, hits: Vec<PassageHit>) {
+        if self.capacity == 0 {
+            return;
+        }
+        if let Some(position) = self
+            .entries
+            .iter()
+            .position(|(cached_key, _)| *cached_key == key)
+        {
+            self.entries.remove(position);
+        }
+        while self.entries.len() >= self.capacity {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((key, hits));
+    }
+}
+
 /// 知识存储 + 检索引擎。
 pub struct KnowledgeStore {
     dir: PathBuf,
@@ -1067,6 +1125,8 @@ pub struct KnowledgeStore {
     protected_paths: HashSet<String>,
     /// 有界 LRU 检索结果缓存；任何文档 / 索引变更都会清空，所有键含完整检索语义。
     search_cache: RefCell<SearchCache>,
+    /// 与整篇检索独立的 passage 结果 LRU；同样随文档 / 索引变更清空，不持久化。
+    passage_cache: RefCell<PassageSearchCache>,
     /// 当前 Store 实例内的变更代次；供上层跨 Store 的关联结果缓存失效，不持久化。
     generation: u64,
 }
@@ -1113,6 +1173,7 @@ impl KnowledgeStore {
             canonical_docs: HashMap::new(),
             protected_paths: HashSet::new(),
             search_cache: RefCell::new(SearchCache::new(search_cache_entries)),
+            passage_cache: RefCell::new(PassageSearchCache::new(search_cache_entries)),
             generation: 0,
         };
         store.load()?;
@@ -2005,6 +2066,7 @@ impl KnowledgeStore {
 
     fn invalidate_search_cache(&mut self) {
         self.search_cache.get_mut().entries.clear();
+        self.passage_cache.get_mut().entries.clear();
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -2247,6 +2309,20 @@ impl KnowledgeStore {
         if query_tokens.is_empty() {
             return Ok(Vec::new());
         }
+        let cache_key = PassageSearchCacheKey {
+            query: query.to_string(),
+            top_k,
+            category: options.category.clone(),
+            namespace: options.namespace.clone(),
+            required_tags: required_tags.clone(),
+            include_archived: options.include_archived,
+            readable: readable.map(|allowed| allowed.iter().cloned().collect()),
+            passage_chars,
+            overlap_chars,
+        };
+        if let Some(hits) = self.passage_cache.borrow_mut().get(&cache_key) {
+            return Ok(hits);
+        }
         let matches_filters = |doc: &KnowledgeDoc| {
             matches_search_filters(doc, options, &required_tags)
                 && readable.is_none_or(|allowed| allowed.contains(&doc.namespace))
@@ -2317,6 +2393,7 @@ impl KnowledgeStore {
                 .then_with(|| left.byte_start.cmp(&right.byte_start))
         });
         hits.truncate(top_k);
+        self.passage_cache.borrow_mut().put(cache_key, hits.clone());
         Ok(hits)
     }
 

@@ -44,7 +44,7 @@ Ok(())
 | `retention_days` | `7` | 流水文件保留天数；`full_cleanup` 按文件修改时间清理过期文件（跳过当前活动文件） |
 | `conflict_threshold` | `0.6` | 同分类相似文本冲突阈值（Jaccard），`0` 关闭相似度拦截（完全同文仍去重） |
 | `hybrid_vector_weight` | `0.5` | hybrid RRF 中向量通道权重，`[0, 1]` |
-| `search_cache_entries` | `32` | 知识、Episode 检索结果与图关联结果各自的内存 LRU 条目上限；`0` 关闭。各按完整参数 / 可读范围区分，对应数据写入 / 删除 / 撤回 / 更正 / 清空会失效，不持久化、不改响应 |
+| `search_cache_entries` | `32` | 知识整篇 / passage 检索、Episode 检索与图关联结果各自的内存 LRU 条目上限；`0` 关闭。各按完整参数 / 可读范围区分，对应数据写入 / 删除 / 撤回 / 更正 / 清空会失效，不持久化、不改响应 |
 | `quotas` | `QuotaPolicy::default()` | 0.8 写侧配额：知识 / Episode 每命名空间计数、单条与合计持久化字节、批量操作数；各项 `None` = 不限制，`Some(0)` 非法；也可用 `set_quota_policy` 在当前句柄运行时替换。语义见 [使用手册第 14 节](USAGE.md) |
 | `persist_quota_policy` | `false` | 启用后 `set_quota_policy` 原子写 `<workspace>/quota_policy.json`，下次同选项打开优先加载它（覆盖 `quotas`）；文件损坏为 `Corrupt`、限额非法为 `Config`。未启用时忽略该文件且不创建 / 改写它。builder `with_quota_policy_persistence(bool)` |
 

@@ -157,6 +157,15 @@ enum Command {
         /// 连已软归档的知识一起检索（默认只搜 Active）
         #[arg(long)]
         include_archived: bool,
+        /// 改做长文档窗口级检索（只支持 --mode bm25；--top-k 限制窗口条数）
+        #[arg(long)]
+        passages: bool,
+        /// passage 模式每窗 Unicode 字符数
+        #[arg(long)]
+        passage_chars: Option<usize>,
+        /// passage 模式相邻窗口重叠字符数
+        #[arg(long)]
+        passage_overlap: Option<usize>,
     },
     /// 查看 / 确认 / 删除知识
     Knowledge {
@@ -1371,6 +1380,9 @@ fn run(cli: Cli) -> CliResult {
             namespace,
             mode,
             include_archived,
+            passages,
+            passage_chars,
+            passage_overlap,
         } => {
             let mut options = SearchOptions::default().mode(mode);
             if include_archived {
@@ -1387,6 +1399,50 @@ fn run(cli: Cli) -> CliResult {
             }
             if let Some(namespace) = namespace {
                 options = options.namespace(namespace);
+            }
+            if passages {
+                if options.mode != SearchMode::Bm25 {
+                    return Err(Box::new(MemoryError::InvalidInput(
+                        "recall --passages 只支持 --mode bm25".into(),
+                    )));
+                }
+                let hits = if let Some(token) = &token {
+                    let mut session = hub.session(token)?;
+                    session.search_passages(
+                        &query,
+                        &options,
+                        passage_chars.unwrap_or(400),
+                        passage_overlap.unwrap_or(80),
+                    )?
+                } else {
+                    hub.search_passages(
+                        &query,
+                        &options,
+                        passage_chars.unwrap_or(400),
+                        passage_overlap.unwrap_or(80),
+                    )?
+                };
+                if as_json {
+                    return emit_json(&hits);
+                }
+                if hits.is_empty() {
+                    println!("没有命中的窗口。");
+                    return Ok(0);
+                }
+                for (index, hit) in hits.iter().enumerate() {
+                    println!(
+                        "{}. [{:.4}] {} · [{}] · [{}] · bytes {}..{}",
+                        index + 1,
+                        hit.score,
+                        hit.doc_id,
+                        hit.category,
+                        hit.namespace,
+                        hit.byte_start,
+                        hit.byte_end
+                    );
+                    println!("   {}", hit.passage.replace('\n', " ⏎ "));
+                }
+                return Ok(0);
             }
             let (hits, hidden) = if let Some(token) = &token {
                 let mut session = hub.session(token)?;

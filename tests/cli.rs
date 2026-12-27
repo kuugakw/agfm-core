@@ -99,6 +99,37 @@ fn cli_end_to_end_flow() {
     assert!(out.status.success(), "stderr={}", stderr_text(&out));
     assert!(stdout_json(&out).as_array().unwrap().is_empty());
 
+    // passage 模式返回窗口数组，顶层仍是普通 JSON 数组；默认 hybrid 必须被拒绝。
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "recall",
+        "项目负责人",
+        "--passages",
+        "--mode",
+        "bm25",
+        "--passage-chars",
+        "6",
+        "--passage-overlap",
+        "1",
+        "--top-k",
+        "5",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let passages = stdout_json(&out);
+    let passages = passages.as_array().unwrap();
+    assert!(!passages.is_empty());
+    assert_eq!(passages[0]["doc_id"], "owner");
+    assert!(passages[0]["passage"]
+        .as_str()
+        .unwrap()
+        .contains("项目负责人"));
+    assert_eq!(passages[0]["category"], "project_facts");
+    assert!(passages[0]["byte_end"].as_u64().unwrap() <= 27);
+    let out = agfm(&["-w", w, "--json", "recall", "项目负责人", "--passages"]);
+    assert!(!out.status.success(), "默认 hybrid 不能用于 passage 检索");
+
     // same doc_id with new text needs confirmation
     let out = agfm(&[
         "-w",
