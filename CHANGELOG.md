@@ -4,6 +4,29 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 可重复的检索冒烟基准
+
+来源：BM25 / 哈希向量已用 postings 缩小候选，但此前没有可重复的性能观测入口；剩余条目中的“大规模压测”
+仍不能由一次小规模合成测试替代。本次只新增非 CI 的基准示例与基准值，不改库语义。
+
+### 新增
+
+- 新增 [`examples/retrieval_bench.rs`](examples/retrieval_bench.rs)：在临时 workspace 生成确定性合成语料，
+  计时 BM25 / 向量 / hybrid 查询并打印 mean / p50 / p95。位置参数为 `docs`（默认 2000）、`queries`（100）、
+  `top_k`（10）；写入耗时单独打印，结束后删除临时 workspace。
+- 运行：`cargo run --release --example retrieval_bench -- [docs] [queries] [top_k]`。
+- 本机 Windows + Rust 1.100.1 release 的一次实测（非 SLA / 非 CI 阈值）：2000 文档写入 22.26s；
+  100 次查询、top_k=10：BM25 mean 10.16ms / p95 13.59ms，向量 mean 10.83ms / p95 15.15ms，
+  hybrid mean 12.67ms / p95 18.01ms。语料所有文档都含共享词，属于候选集偏重的合成数据。
+- 运行说明与 DESIGN 性能方向同步；不是万级 / 十万级吞吐压测，也不覆盖外部 embedding / 真实语料。
+  不改变版本、协议、命令数或测试总数（251）。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked`、`cargo test --workspace --locked`（251 项）通过。
+- `cargo run --release --example retrieval_bench --locked -- 200 20 5` 与默认 2000 / 100 / 10 均成功。
+
 ## 未发布 · 令牌作用域的 `write_batch` 支持概念图
 
 来源：协议 v6 已允许 `ScopedEngineMemory` 提交图 batch（由核心 `MemorySession::write_batch` 预检），但

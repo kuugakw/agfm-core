@@ -223,6 +223,22 @@ cargo run --example demo
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
 [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)。
 
+### 可重复的检索冒烟基准
+
+[`examples/retrieval_bench.rs`](../examples/retrieval_bench.rs) 在临时 workspace 生成确定性合成语料，
+分别计时 BM25 / 向量 / hybrid 查询延迟并打印 `mean / p50 / p95`。参数依次为
+`docs`（默认 2000）/ `queries`（100）/ `top_k`（10）：
+
+```bash
+cargo run --release --example retrieval_bench -- [docs] [queries] [top_k]
+```
+
+写入耗时单独打印，不计入查询延迟；结束后删除临时 workspace。它不是 CI 性能断言，也不是生产 SLA。
+默认规模在本机 Windows + Rust 1.100.1 release 的一次实测（合成语料所有文档都含共享词，属于偏重候选集；
+不同机器 / 负载不可直接比较）：2000 文档写入 22.26s；100 次查询、top_k=10 时 BM25 mean 10.16ms /
+p95 13.59ms，向量 mean 10.83ms / p95 15.15ms，hybrid mean 12.67ms / p95 18.01ms。
+这不是万级 / 十万级吞吐压测，也不代表外部 embedding 或真实语料。
+
 ---
 
 ## 6. 已知限制与后续方向
