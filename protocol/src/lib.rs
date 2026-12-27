@@ -1153,3 +1153,7 @@ fn decode_command(input: &str) -> Result<EngineCommand, EngineError> {
     serde_json::from_value(value)
         .map_err(|error| EngineError::new(ErrorCode::InvalidCommand, error.to_string()))
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../../docs/PROTOCOL.md")]
+pub struct ProtocolExamples;

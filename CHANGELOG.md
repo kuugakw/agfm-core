@@ -4,6 +4,33 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 文档 Rust 示例纳入自动编译校验
+
+来源：DESIGN §6 曾注明 README / USAGE 的较长代码块只靠人工检查、没有接进 `cargo test`。
+长时间补协议 / 配额 API 后，示例最容易悄悄引用旧名字或旧字段；本次把真实 Markdown 直接交给 rustdoc 编译。
+
+### 变更
+
+- `src/lib.rs` 增加 `#[cfg(doctest)]` 的文档项：用 `#[doc = include_str!(...)]` 嵌入真实 `README.md`、
+  `docs/OPERATIONS.md`、`docs/USAGE.md`；协议 crate 以同样方式嵌入 `docs/PROTOCOL.md`。
+  `cargo test --doc` 与 `cargo test` 现在会编译全部 Markdown Rust 代码块（README 1、OPERATIONS 1、PROTOCOL 2、USAGE 7，共 11 个）。
+- 这 11 个代码块均标为 `rust,no_run`：编译检查真实类型 / 方法与 `?` 使用，但不启动进程或写工作区；
+  原先 USAGE 的片段补上 `fn example(...) -> Result<(), MemoryError>` 外壳和缺失的 `use`，OPERATIONS 片段补上导入与
+  返回类型，PROTOCOL 的两个示例保持原有结构。示例只做文档展示的语义不变，行为与边界仍由单元 / 集成测试覆盖。
+- 保留 `src/lib.rs` 原有的 crate 级可运行 doctest；其余 Markdown 示例只编译，避免文档示例创建真实目录。
+
+### 兼容性
+
+- 不改运行时代码、公开 API、磁盘格式、核心 / 协议版本或依赖；新增项只在 `cfg(doctest)` 下存在。
+  核心仍为 0.2.1、磁盘 schema 6、协议 v3 / 0.3.0，未发版。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**234** 项（core 226 项：54 单元 + 162 集成 + 10 文档；
+  协议 crate 8 项：6 集成 + 2 文档）。`cargo test --doc --workspace --locked` 单独通过（10 + 2）。
+
 ## 未发布 · 运行时配额管理、用量观测与协议 v3（协议包 0.3.0，未发版）
 
 来源：0.8 配额覆盖审计的第二块——配额此前只在打开时由 Rust `Config.quotas` 固定，外部宿主既不能查看当前策略 /

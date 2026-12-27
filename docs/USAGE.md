@@ -173,7 +173,10 @@
 
 ### 6. 决策审查：正反合 + 结构闸门
 
-```rust
+```rust,no_run
+use agfm_core::{DecisionRequest, RiskLevel};
+
+fn example(hub: &mut agfm_core::MemoryHub) -> Result<(), agfm_core::MemoryError> {
 let review = hub.review_decision(
     DecisionRequest::new("删除全部项目数据", RiskLevel::High)
         .thesis("释放磁盘空间")
@@ -182,6 +185,8 @@ let review = hub.review_decision(
         .recoverable_via("从 before_config_change 快照回滚"),
 )?;
 assert!(review.approved);
+Ok(())
+}
 ```
 
 规则按顺序：
@@ -202,7 +207,10 @@ assert!(review.approved);
 
 ### 7. 行为三态
 
-```rust
+```rust,no_run
+use agfm_core::BehaviorStatus;
+
+fn example(hub: &mut agfm_core::MemoryHub) -> Result<(), agfm_core::MemoryError> {
 hub.register_behavior(
     "handle_timeout",
     "重试 3 次 → 记录错误 → 通知用户",
@@ -212,6 +220,8 @@ hub.register_behavior(
 hub.complete_behavior("handle_timeout")?;   // → done
 hub.activate_behavior("handle_timeout")?;   // → in_progress
 hub.retire_behavior("handle_timeout")?;     // → retired
+Ok(())
+}
 ```
 
 - 重新 `register` 同一 ID 会更新 `pattern / description / status`；
@@ -297,9 +307,10 @@ OS 的“页回收”：旧记忆要能退场，但不是删除。来源是游�
 
 **衰减与 TTL（显式逻辑时钟）**
 
-```rust
+```rust,no_run
 use agfm_core::{LifecyclePolicy, MemoryHub, RememberRequest, SearchOptions};
 
+fn example(hub: &mut MemoryHub) -> Result<(), agfm_core::MemoryError> {
 let doc = hub.remember(
     RememberRequest::new("临时结论", "project_facts")
         .doc_id("tmp_1")
@@ -314,6 +325,8 @@ let report = hub.sweep_lifecycle(25, &policy, true)?;   // 应用：逐条软归
 let archived = hub.search("临时结论", &SearchOptions::default())?; // 默认跳过 archived
 let all = hub.search("临时结论", &SearchOptions::default().include_archived(true))?; // 仍可查看
 let revived = hub.reinforce_knowledge("tmp_1", 25)?;    // 复活：importance+1、锚点刷新、TTL 续期
+Ok(())
+}
 ```
 
 - **衰减**：`steps = (now - last_reinforced_at) / stale_after`（向下取整；`now <= anchor` 或没有锚点则 0），
@@ -345,9 +358,10 @@ staging / archival 保存原始过程，knowledge 保存结论；**Episode 补�
 它同样是通用结构（不是游戏专属）：示例里的“部署窗口”“工单变更”与游戏里的“角色承诺”用的是同一套字段。来源是游戏线 `episode.rs`，
 core 把 `game_time` 改成宿主定义的逻辑时钟 `occurred_at: i64`，把 `scope` 改成 core 的 `namespace`。
 
-```rust
+```rust,no_run
 use agfm_core::{ConsolidationPolicy, EpisodeRequest, EpisodeRole, EpisodeSearchOptions};
 
+fn example(hub: &mut agfm_core::MemoryHub) -> Result<(), agfm_core::MemoryError> {
 let episode = hub.record_episode(
     EpisodeRequest::new(10, "用户把部署窗口改到周三")
         .episode_id("evt-1")
@@ -374,6 +388,8 @@ let correction = hub.correct_episode(
 let report = hub.consolidate_episodes(
     &ConsolidationPolicy::new("project_facts").min_importance(4).namespace("alpha"),
 )?;
+Ok(())
+}
 ```
 
 **Episode 卡片**（`episodes/<stem>_<hash>.json`，一条事件一个文件，原子写）：
@@ -441,9 +457,10 @@ let report = hub.consolidate_episodes(
 知识是结论，Episode 是事件；**概念关系图补“概念之间怎么联系”**：`Deploy` 是 `Server` 的什么、哪些知识提到了它们。
 它是宿主显式维护的概念 / 关系图——**不自动抽取实体、不调用 LLM 发现关系**，只做确定性的词面种子匹配、加权遍历与解释。
 
-```rust
+```rust,no_run
 use agfm_core::{AssociationOptions, ConceptRequest, RelationRequest};
 
+fn example(hub: &mut agfm_core::MemoryHub) -> Result<(), agfm_core::MemoryError> {
 hub.upsert_concept(ConceptRequest::new("deploy", "Deploy Service").alias("deploy"))?;
 hub.upsert_concept(ConceptRequest::new("server", "Server"))?;
 hub.relate(RelationRequest::new("deploy", "server", "runs_on").weight(0.8))?;
@@ -460,6 +477,8 @@ for hit in &result.concepts {
 for item in &result.knowledge {
     // 分数 = 文档引用的已到达同命名空间概念中的最高分
     println!("{} score={} matched={:?}", item.doc.doc_id, item.score, item.matched_concepts);
+}
+Ok(())
 }
 ```
 
@@ -528,9 +547,10 @@ for item in &result.knowledge {
 为了避免破坏已发布的快照 API / `snapshots/` 目录，本层使用独立的 `checkpoints/` 目录与
 `create_memory_checkpoint` / `restore_memory_checkpoint` 等名称。
 
-```rust
+```rust,no_run
 use agfm_core::{MemoryHub, MemoryRestoreOptions};
 
+fn example(hub: &mut MemoryHub) -> Result<(), agfm_core::MemoryError> {
 // hub: &mut MemoryHub
 let base = hub.create_memory_checkpoint("before_deploy", Some("部署前基线"))?;
 let checkpoints = hub.list_memory_checkpoints(); // 按创建序号升序
@@ -546,6 +566,8 @@ let fork = hub.restore_memory_checkpoint(
 )?;
 
 hub.delete_memory_checkpoint(&base.checkpoint_id)?; // 分支头或其它检查点的父节点会被拒绝
+Ok(())
+}
 ```
 
 - **完整边界**：包含 staging、archival、snapshots、knowledge、episodes、graph、workflow/behaviors、
@@ -583,9 +605,10 @@ hub.delete_memory_checkpoint(&base.checkpoint_id)?; // 分支头或其它检查�
 
 0.8 给写入侧加上显式上限与一个有限范围的批事务；全部是 opt-in，默认不限制，不改变磁盘 schema。
 
-```rust
+```rust,no_run
 use agfm_core::{BatchWrite, Config, EpisodeRequest, MemoryHub, QuotaPolicy, RememberRequest};
 
+fn example() -> Result<(), agfm_core::MemoryError> {
 let quotas = QuotaPolicy::new()
     .with_max_knowledge_docs_per_namespace(10_000)
     .with_max_episodes_per_namespace(50_000)
@@ -598,6 +621,8 @@ let report = hub.write_batch(vec![
     BatchWrite::Remember(RememberRequest::new("部署默认端口是 8080", "ops").doc_id("deploy_port")),
     BatchWrite::RecordEpisode(EpisodeRequest::new(10, "部署窗口改到周三").episode_id("deploy_window")),
 ])?;
+Ok(())
+}
 ```
 
 - **`QuotaPolicy`**（`Config.quotas`，默认所有字段 `None` = 不限制；builder `with_quota_policy`）：

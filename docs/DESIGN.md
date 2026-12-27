@@ -795,8 +795,11 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
   运行中改限额 / 取消 / 再收紧且 `quota_usage` 与文件一致、不重写记录；全部 `Some(0)` 非法策略被拒绝且不改变
   当前策略与用量；协议 v3 的 `get_quota` / `set_quota_policy`、非法策略和运行时批长度限制。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
-- 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README / USAGE 里的较长代码块目前由人工检查，
-  没有接进 `cargo test`。
+- 文档测试：`src/lib.rs` 的 crate 级最小例子保留可运行 doctest；另在 `#[cfg(doctest)]` 项上用
+  `#[doc = include_str!(...)]` 嵌入真实的 README、`docs/OPERATIONS.md`、`docs/USAGE.md`（core 共 10 个文档测试），
+  协议 crate 嵌入 `docs/PROTOCOL.md`（2 个），全部 Markdown Rust 代码块改为 `rust,no_run` 只编译不执行。
+  `cargo test --doc` / `cargo test` 会编译这些真实示例，API 改名或字段变化不再只靠人工检查文档；
+  `json` / `text` 等非 Rust 代码块不参与。示例仍不是端到端行为测试，语义由单元 / 集成测试负责。
 
 ## 7. 后续工作（开放问题）
 
@@ -804,4 +807,4 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 2. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 223 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 234 项测试 / demo；macOS 未验证。

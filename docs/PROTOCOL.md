@@ -36,7 +36,7 @@ MemoryHub（agfm-core）→ 原有 JSON / JSONL workspace
 
 ## 快速开始
 
-```rust
+```rust,no_run
 use agfm_core_protocol::EngineMemory;
 
 fn main() -> Result<(), agfm_core_protocol::EngineError> {
@@ -61,7 +61,7 @@ fn main() -> Result<(), agfm_core_protocol::EngineError> {
 
 类型化 Rust 调用不需要 `protocol_version` 字段（版本由 crate 的当前协议常量固定）：
 
-```rust
+```rust,no_run
 use agfm_core_protocol::{EngineCommand, EngineMemory, RecallParams};
 
 fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineError> {

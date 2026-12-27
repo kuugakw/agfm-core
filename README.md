@@ -74,7 +74,7 @@ agfm-core = "0.2.1"
 # agfm-core = { path = "../agfm-core" }
 ```
 
-```rust
+```rust,no_run
 use agfm_core::{MemoryHub, RememberRequest, SearchOptions};
 
 fn main() -> Result<(), agfm_core::MemoryError> {
@@ -95,7 +95,7 @@ fn main() -> Result<(), agfm_core::MemoryError> {
 ```
 
 - 完整可运行示例：`cargo run --example demo`
-- 各层字段、完整的 Rust API 与边界：[使用手册](docs/USAGE.md)（0.2.1 对应第 1–9 节；main 预览见第 10–13 节）
+- 各层字段、完整的 Rust API 与边界：[使用手册](docs/USAGE.md)（0.2.1 对应第 1–9 节；main 预览见第 10–14 节）
 
 ### 作为命令行工具使用
 
@@ -161,7 +161,7 @@ cargo test
 cargo run --example demo
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 223 项测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 234 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

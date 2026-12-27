@@ -11,7 +11,10 @@
 
 ## 1. 配置
 
-```rust
+```rust,no_run
+use agfm_core::{Config, MemoryHub, QuotaPolicy};
+
+fn example() -> Result<(), agfm_core::MemoryError> {
 let config = Config::new("my_workspace")
     .with_context_max_tokens(8_000)
     .with_context_eviction_ratio(0.5)
@@ -24,6 +27,8 @@ let config = Config::new("my_workspace")
     .with_hybrid_vector_weight(0.5)
     .with_quota_policy(QuotaPolicy::new().with_max_record_bytes(64 * 1024));
 let hub = MemoryHub::with_config(config)?;
+Ok(())
+}
 ```
 
 | 字段 | 默认值 | 说明 |
@@ -201,8 +206,10 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **223** 项测试：core 217 项（54 个单元测试 + 162 个集成测试 + 1 个文档测试）
-加独立协议 crate 6 项集成测试。各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
+当前 workspace 共 **234** 项测试：core 226 项（54 个单元测试 + 162 个集成测试 + 10 个文档编译测试）
+加独立协议 crate 8 项（6 个集成测试 + 2 个文档编译测试）。文档测试以 `no_run` 只编译不执行，
+嵌入的是真实 README / 协议 / 使用手册 / 运行数据 Markdown，避免示例与 API 漂移。
+各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
 [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)。
 

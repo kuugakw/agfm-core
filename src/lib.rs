@@ -122,3 +122,15 @@ pub use snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
 pub use staging::{
     CorruptLine, CurrentFileInfo, StageOptions, StagingLog, StagingRecord, StagingScan,
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeExamples;
+
+#[cfg(doctest)]
+#[doc = include_str!("../docs/OPERATIONS.md")]
+pub struct OperationsExamples;
+
+#[cfg(doctest)]
+#[doc = include_str!("../docs/USAGE.md")]
+pub struct UsageExamples;
