@@ -573,6 +573,35 @@ pub enum ConflictReason {
     SimilarText,
 }
 
+/// 结构化冲突中发生变化的取值类别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StructuredConflictKind {
+    /// ASCII 数字 / 小数点 / 百分号组成的数值（可带前导负号）。
+    Number,
+    /// `http://`、`https://` 或 `www.` 开头的 URL 文本。
+    Url,
+    /// 显式 `key=value` / `key:value` 的布尔开关；值可为
+    /// `true/false`、`on/off`、`yes/no`、`enabled/disabled`、`1/0` 或对应中文。
+    Switch,
+}
+
+/// 相似 / 覆盖冲突中检测到的一类结构化取值变化。
+///
+/// 这是附加的差异提示，不改变 `conflict_reason` 或确认闸门：仅当本次 `RememberResult`
+/// 已报告 `ExistingDocId` 或 `SimilarText` 冲突时，`structured_conflicts` 才可能非空。
+/// `before` / `after` 都是排序去重后的规范值；数字忽略正号、保留负号 / 小数点 / 尾随百分号，
+/// URL 保留规范化后的完整 token（去掉外围标点），开关统一为 `key=true` / `key=false`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StructuredConflict {
+    /// 变化类别。
+    pub kind: StructuredConflictKind,
+    /// 已有文档中的值（排序去重）。
+    pub before: Vec<String>,
+    /// 本次请求中的值（排序去重）。
+    pub after: Vec<String>,
+}
+
 /// [`KnowledgeStore::remember`] 的返回值。
 #[derive(Debug, Clone, Serialize)]
 pub struct RememberResult {
@@ -587,6 +616,9 @@ pub struct RememberResult {
     /// 需要确认的原因。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict_reason: Option<ConflictReason>,
+    /// 冲突双方的数值 / URL / 开关差异；没有上述冲突或没有检测到差异时为空。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub structured_conflicts: Vec<StructuredConflict>,
 }
 
 impl RememberResult {
@@ -597,6 +629,180 @@ impl RememberResult {
             RememberStatus::Created | RememberStatus::Updated
         )
     }
+}
+
+fn consume_number(chars: &[char], start: usize, digit_start: usize) -> (String, usize) {
+    let mut end = digit_start;
+    loop {
+        while end < chars.len() && chars[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end + 1 < chars.len() && chars[end] == '.' && chars[end + 1].is_ascii_digit() {
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    if end < chars.len() && chars[end] == '%' {
+        end += 1;
+    }
+    (chars[start..end].iter().collect(), end)
+}
+
+fn extract_numbers(normalized: &str) -> BTreeSet<String> {
+    let chars: Vec<char> = normalized.chars().collect();
+    let mut values = BTreeSet::new();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index].is_ascii_digit() {
+            let (value, end) = consume_number(&chars, index, index);
+            values.insert(value);
+            index = end;
+        } else if chars[index] == '-'
+            && index + 1 < chars.len()
+            && chars[index + 1].is_ascii_digit()
+            && (index == 0 || !chars[index - 1].is_alphanumeric())
+        {
+            let (value, end) = consume_number(&chars, index, index + 1);
+            values.insert(value);
+            index = end;
+        } else {
+            index += 1;
+        }
+    }
+    values
+}
+
+fn url_boundary_before(normalized: &str, start: usize) -> bool {
+    normalized[..start]
+        .chars()
+        .next_back()
+        .is_none_or(|ch| !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | '-'))
+}
+
+fn extract_urls(normalized: &str) -> BTreeSet<String> {
+    let mut values = BTreeSet::new();
+    for (start, _) in normalized.char_indices() {
+        let rest = &normalized[start..];
+        let scheme = ["https://", "http://", "www."]
+            .into_iter()
+            .find(|marker| rest.starts_with(marker));
+        let Some(scheme) = scheme else {
+            continue;
+        };
+        if !url_boundary_before(normalized, start)
+            || (scheme == "www." && normalized[..start].ends_with("//"))
+        {
+            continue;
+        }
+        let tail = &rest[scheme.len()..];
+        let end = scheme.len()
+            + tail
+                .char_indices()
+                .find_map(|(offset, ch)| {
+                    (ch.is_whitespace()
+                        || matches!(
+                            ch,
+                            '"' | '\''
+                                | '<'
+                                | '>'
+                                | '('
+                                | ')'
+                                | '['
+                                | ']'
+                                | '{'
+                                | '}'
+                                | '，'
+                                | '。'
+                                | '；'
+                                | '、'
+                                | '！'
+                                | '？'
+                        ))
+                    .then_some(offset)
+                })
+                .unwrap_or(tail.len());
+        let url = rest[..end].trim_end_matches(|ch: char| {
+            matches!(ch, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}')
+        });
+        if url.len() > scheme.len() {
+            values.insert(url.to_string());
+        }
+    }
+    values
+}
+
+fn switch_value(value: &str) -> Option<bool> {
+    match value {
+        "true" | "on" | "yes" | "enabled" | "enable" | "1" | "开启" | "启用" | "打开" | "是" => {
+            Some(true)
+        }
+        "false" | "off" | "no" | "disabled" | "disable" | "0" | "关闭" | "禁用" | "停用" | "否" => {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
+fn extract_switches(normalized: &str) -> BTreeSet<String> {
+    let compact = normalized
+        .replace(" =", "=")
+        .replace("= ", "=")
+        .replace(" :", ":")
+        .replace(": ", ":")
+        .replace('：', ":");
+    let mut values = BTreeSet::new();
+    for part in
+        compact.split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '，' | '；' | '。'))
+    {
+        if part.is_empty() || part.contains("://") || part.starts_with("www.") {
+            continue;
+        }
+        let Some((key, value)) = part.split_once('=').or_else(|| part.split_once(':')) else {
+            continue;
+        };
+        let key = key.trim_matches(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '-'));
+        let value = value.trim_matches(|ch: char| !ch.is_alphanumeric());
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(flag) = switch_value(value) {
+            values.insert(format!("{key}={flag}"));
+        }
+    }
+    values
+}
+
+fn detect_structured_conflicts(before: &str, after: &str) -> Vec<StructuredConflict> {
+    let before = text::normalize_text(before);
+    let after = text::normalize_text(after);
+    let mut conflicts = Vec::new();
+    for (kind, before_values, after_values) in [
+        (
+            StructuredConflictKind::Number,
+            extract_numbers(&before),
+            extract_numbers(&after),
+        ),
+        (
+            StructuredConflictKind::Url,
+            extract_urls(&before),
+            extract_urls(&after),
+        ),
+        (
+            StructuredConflictKind::Switch,
+            extract_switches(&before),
+            extract_switches(&after),
+        ),
+    ] {
+        if before_values != after_values {
+            conflicts.push(StructuredConflict {
+                kind,
+                before: before_values.into_iter().collect(),
+                after: after_values.into_iter().collect(),
+            });
+        }
+    }
+    conflicts
 }
 
 /// 知识检索选项。
@@ -1109,16 +1315,19 @@ impl KnowledgeStore {
                         doc: Some(existing),
                         similarity: Some(1.0),
                         conflict_reason: None,
+                        structured_conflicts: Vec::new(),
                     });
                 }
                 let similarity =
                     text::jaccard(&text::token_set(&existing.text), &text::token_set(&text));
+                let structured_conflicts = detect_structured_conflicts(&existing.text, &text);
                 if !req.confirm {
                     return Ok(RememberResult {
                         status: RememberStatus::NeedsConfirmation,
                         doc: Some(existing),
                         similarity: Some(round4(similarity)),
                         conflict_reason: Some(ConflictReason::ExistingDocId),
+                        structured_conflicts,
                     });
                 }
                 let updated = updated_doc(
@@ -1139,6 +1348,7 @@ impl KnowledgeStore {
                     doc: Some(updated),
                     similarity: Some(round4(similarity)),
                     conflict_reason: Some(ConflictReason::ExistingDocId),
+                    structured_conflicts,
                 });
             }
         }
@@ -1153,6 +1363,7 @@ impl KnowledgeStore {
                 doc: Some(existing.clone()),
                 similarity: Some(1.0),
                 conflict_reason: None,
+                structured_conflicts: Vec::new(),
             });
         }
 
@@ -1163,12 +1374,14 @@ impl KnowledgeStore {
                 self.best_similar_doc(&req.namespace, &category, &new_set, None)
             {
                 let existing = existing.clone();
+                let structured_conflicts = detect_structured_conflicts(&existing.text, &text);
                 if !req.confirm {
                     return Ok(RememberResult {
                         status: RememberStatus::NeedsConfirmation,
                         doc: Some(existing),
                         similarity: Some(round4(similarity)),
                         conflict_reason: Some(ConflictReason::SimilarText),
+                        structured_conflicts,
                     });
                 }
                 // 显式给了新的 doc_id：按调用方意图新建独立条目
@@ -1191,6 +1404,7 @@ impl KnowledgeStore {
                         doc: Some(updated),
                         similarity: Some(round4(similarity)),
                         conflict_reason: Some(ConflictReason::SimilarText),
+                        structured_conflicts,
                     });
                 }
             }
@@ -1234,6 +1448,7 @@ impl KnowledgeStore {
             doc: Some(doc),
             similarity: None,
             conflict_reason: None,
+            structured_conflicts: Vec::new(),
         })
     }
 

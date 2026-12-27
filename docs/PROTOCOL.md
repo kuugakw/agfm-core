@@ -159,6 +159,8 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 - 坏 JSON、非对象请求、未知 `op`、缺少 / 类型不正确的参数 → `invalid_command`。
 - 合法命令的业务失败（例如空正文、`top_k=0`、找不到检查点）保留核心错误语义，字段级冲突结果
   （`RememberResult.status = "needs_confirmation"`）或 `checkpoint_delete.deleted = false` 是成功的业务结果，不是错误。
+  `RememberResult` 在 `existing_doc_id` / `similar_text` 冲突时还可带可选的 `structured_conflicts`
+  （`kind = number|url|switch` 与 `before / after`）；空列表省略，是附加差异提示，不改变确认闸门或线版本。
 - 成功信封只有 `result`（非 null），失败信封只有 `error`；`parse_envelope` 严格校验这个形状，伪造的 `ok:true`
   或缺 `result` 返回 `invalid_response`，错误信封的 `code` 无法解析同样返回 `invalid_response`。
 

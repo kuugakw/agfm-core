@@ -2,7 +2,7 @@ mod common;
 
 use agfm_core::{
     ConflictReason, Evidence, KnowledgeUpdate, MemoryError, Provenance, RememberRequest,
-    RememberStatus, SearchMode, SearchOptions,
+    RememberStatus, SearchMode, SearchOptions, StructuredConflict, StructuredConflictKind,
 };
 
 use common::{open_hub, open_hub_with, temp_workspace};
@@ -161,6 +161,50 @@ fn similar_text_requires_confirmation_and_confirm_updates_with_history() {
     assert_eq!(blocked.status, RememberStatus::NeedsConfirmation);
     assert_eq!(blocked.conflict_reason, Some(ConflictReason::SimilarText));
     assert!(blocked.similarity.unwrap() >= 0.6);
+
+    // 相似冲突附带数值 / URL / 显式布尔开关的逐类差异；原有 reason / similarity 不变。
+    let structured_before = "deployment service uses port 8080 endpoint https://example.com/alpha and feature flag auto_sync=true for production traffic";
+    let structured_after = "deployment service uses port 8081 endpoint https://example.com/beta and feature flag auto_sync = false for production traffic";
+    let structured_original = hub
+        .remember(RememberRequest::new(
+            structured_before,
+            "structured_conflict",
+        ))
+        .unwrap();
+    assert_eq!(structured_original.status, RememberStatus::Created);
+    let structured_blocked = hub
+        .remember(RememberRequest::new(
+            structured_after,
+            "structured_conflict",
+        ))
+        .unwrap();
+    assert_eq!(structured_blocked.status, RememberStatus::NeedsConfirmation);
+    assert_eq!(
+        structured_blocked.conflict_reason,
+        Some(ConflictReason::SimilarText)
+    );
+    assert_eq!(
+        structured_blocked.structured_conflicts,
+        vec![
+            StructuredConflict {
+                kind: StructuredConflictKind::Number,
+                before: vec!["8080".to_string()],
+                after: vec!["8081".to_string()],
+            },
+            StructuredConflict {
+                kind: StructuredConflictKind::Url,
+                before: vec!["https://example.com/alpha".to_string()],
+                after: vec!["https://example.com/beta".to_string()],
+            },
+            StructuredConflict {
+                kind: StructuredConflictKind::Switch,
+                before: vec!["auto_sync=true".to_string()],
+                after: vec!["auto_sync=false".to_string()],
+            },
+        ]
+    );
+    assert!(baseline.structured_conflicts.is_empty());
+    assert!(blocked.structured_conflicts.is_empty());
 }
 
 #[test]

@@ -66,7 +66,7 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `stage <action\|screenshot\|decision\|error\|reasoning\|state\|unknown> <content>` | 追加一条临时流水（`--source/--risk/--verify/--metadata`） |
 | `log [--limit N]` | 查看最近的流水 |
 | `archive [--category C]` | 归档（幂等）；不带分类时按粗分类自动路由 |
-| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm` |
+| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm`；需要确认时 human 输出列出可检测的数值 / URL / 开关差异，`--json` 带可选 `structured_conflicts` |
 | `recall <query> [--top-k N] [--category C] [--mode hybrid\|bm25\|vector]` | 检索知识 |
 | `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`update` 显式更新元数据 |
 | `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |

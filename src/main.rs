@@ -1326,6 +1326,27 @@ fn run(cli: Cli) -> CliResult {
                     println!("需要确认：{}", reason);
                     println!("已有条目：{}", doc.doc_id);
                     println!("相似度：{:.4}", result.similarity.unwrap_or(0.0));
+                    if !result.structured_conflicts.is_empty() {
+                        println!("结构化取值差异：");
+                        for conflict in &result.structured_conflicts {
+                            let label = match conflict.kind {
+                                agfm_core::StructuredConflictKind::Number => "数值",
+                                agfm_core::StructuredConflictKind::Url => "URL",
+                                agfm_core::StructuredConflictKind::Switch => "开关",
+                            };
+                            let before = if conflict.before.is_empty() {
+                                "（无）".to_string()
+                            } else {
+                                conflict.before.join(", ")
+                            };
+                            let after = if conflict.after.is_empty() {
+                                "（无）".to_string()
+                            } else {
+                                conflict.after.join(", ")
+                            };
+                            println!("- {label}: {before} → {after}");
+                        }
+                    }
                     println!("已有正文：{}", doc.text);
                     println!("本次未写入。确认覆盖 / 更新请加 --confirm 重试。");
                 }

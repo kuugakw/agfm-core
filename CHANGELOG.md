@@ -4,6 +4,30 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 冲突结果附带数值 / URL / 开关差异
+
+来源：相似 / 显式覆盖冲突返回 `similarity` 与 `conflict_reason`，但调用方只能自行比较正文；插件已有的
+数值 / URL / 开关变化提示尚未进入核心结果。本次把它作为**附加诊断**加入确认结果，不改变任何拦截 / 确认规则。
+
+### 新增
+
+- 公开类型 `StructuredConflictKind { Number, Url, Switch }`、`StructuredConflict { kind, before, after }`；
+  `RememberResult` 新增 `structured_conflicts: Vec<StructuredConflict>`（空时序列化省略）。只有已返回
+  `ExistingDocId` 或 `SimilarText` 的结果才可能非空；`status / similarity / conflict_reason / doc` 与磁盘行为不变。
+- 提取口径：
+  - Number：规范化文本中的 ASCII 数字串，保留前导负号、小数点分段和尾随 `%`（`1.2.3` 保持整体）；
+  - Url：`http://`、`https://` 或 `www.` 开头的 token（`www.` 不重复抽取 URL 内部的那个），去掉外围标点；
+  - Switch：空白 / 逗号 / 分号分隔的显式 `key=value`、`key:value` 或中文冒号赋值，值映射
+    `true/false`、`on/off`、`yes/no`、`enabled/disabled`、`1/0` 及对应中文为 `key=true` / `key=false`；
+    无显式赋值的普通布尔词不算。before / after 各类均排序去重；仅在分类值集合不同时加入该 kind。
+- 局限：这是词面启发式，不是语义 diff；URL 中数字也可能同时进入 Number，单位变化 / 改写 / 无显式赋值的开关
+  可能检测不到。它不扩大或缩小 Jaccard 闸门，不自动确认、不写待确认队列；阈值 0 时也不会凭空做全量结构比较。
+- CLI `remember` 人类可读的 `needs_confirmation` 输出会逐项显示 `结构化取值差异：- 数值: 旧 → 新`；
+  `--json` / 协议 / FFI 直接透传新增的可选字段（协议版本与命令数不变）。核心 `lib.rs` 导出两个新类型。
+- 扩展现有 knowledge_search 测试（仍 253）：同一英文句仅改端口 8080→8081、URL `/alpha`→`/beta`、
+  `auto_sync=true→false`，断言三类 before / after 与 kind 顺序，同时原 `SimilarText` / 拦截行为保持；
+  普通无结构差异的相似返回该列表为空。fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
+
 ## 未发布 · Episode 检索也使用有界 LRU 结果缓存
 
 来源：`search_cache_entries` 上一轮只缓存知识检索；Episode 的 `search` / `search_scoped` 仍每次过滤、打分并

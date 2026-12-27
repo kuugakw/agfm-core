@@ -113,6 +113,7 @@ pub use hub::{
 pub use knowledge::{
     ConflictReason, Evidence, KnowledgeChange, KnowledgeDoc, KnowledgeStore, KnowledgeUpdate,
     RememberRequest, RememberResult, RememberStatus, SearchHit, SearchOptions, SearchOutcome,
+    StructuredConflict, StructuredConflictKind,
 };
 pub use lifecycle::{
     validate_importance, validate_ttl, LifecycleArchiveReason, LifecycleArchivedItem,
