@@ -10,6 +10,8 @@
   它们**不在 crates.io 0.2.1 / 该 GitHub Release 内**，核心 Cargo 版本只是为了开发仍保持 0.2.1。
 - **0.7 预览（未发布）**：独立宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.1.0，`protocol_version = 1`）不是新的存储层，
   不改变磁盘 schema；见 [协议参考](PROTOCOL.md)。
+- **0.8 预览（未发布）**：写侧资源配额、`knowledge + episodes` 的原子批量写事务与 poisoned 加固；见第 14 节。
+  不改变磁盘 schema（仍为 6）。
 
 | 能力 | 状态 | 章节 |
 |---|---|---|
@@ -19,6 +21,7 @@
 | 概念关系图与有界多跳联想 | 0.5，`main` 预览，未发布 | 第 12 节 |
 | 全量记忆检查点与时间线分支 | 0.6，`main` 预览，未发布 | 第 13 节 |
 | 宿主 JSON 命令协议 | 0.7，`main` 预览，未发布（独立 crate） | [协议参考](PROTOCOL.md) |
+| 资源配额、批量写事务与 poisoned 隔离 | 0.8，`main` 预览，未发布 | 第 14 节 |
 
 **目录**：已发布（0.2.1）— [1 临时流水](#1-临时流水-staging) · [2 分类归档](#2-分类归档-archival) ·
 [3 精确快照](#3-精确快照-snapshot) · [4 知识库与来源治理](#4-知识库与来源治理) · [5 本地检索](#5-本地检索) ·
@@ -28,7 +31,8 @@
 `main` 预览（未发布）— [10 生命周期与回收](#10-生命周期与回收03main-上未发布) ·
 [11 通用事件记忆](#11-通用事件记忆-episode-与显式巩固04main-上未发布) ·
 [12 概念关系图](#12-概念关系图与有界多跳联想05main-上未发布) ·
-[13 检查点与分支](#13-全量记忆检查点与时间线分支06main-上未发布)
+[13 检查点与分支](#13-全量记忆检查点与时间线分支06main-上未发布) ·
+[14 配额与批写](#14-资源配额批量写与-poisoned-隔离08main-上未发布)
 
 ---
 
@@ -574,5 +578,57 @@ hub.delete_memory_checkpoint(&base.checkpoint_id)?; // 分支头或其它检查�
   `hub.stats()` 新增 `memory_checkpoints / memory_branches / memory_branch`，`full_cleanup` 报告新增 `memory_checkpoints`。
 - **边界**：单 workspace 内使用，不是迁移包或备份压缩格式；全量恢复替换活动状态，没有跨分支合并或真实并发。
   CLI 用法见 [CLI 参考](CLI.md)。
+
+### 14. 资源配额、批量写与 poisoned 隔离（0.8，`main` 上未发布）
+
+0.8 给写入侧加上显式上限与一个有限范围的批事务；全部是 opt-in，默认不限制，不改变磁盘 schema。
+
+```rust
+use agfm_core::{BatchWrite, Config, EpisodeRequest, MemoryHub, QuotaPolicy, RememberRequest};
+
+let quotas = QuotaPolicy::new()
+    .with_max_knowledge_docs_per_namespace(10_000)
+    .with_max_episodes_per_namespace(50_000)
+    .with_max_record_bytes(64 * 1024)
+    .with_max_batch_operations(256);
+let mut hub = MemoryHub::with_config(Config::new("project_memory").with_quota_policy(quotas))?;
+
+let report = hub.write_batch(vec![
+    BatchWrite::Remember(RememberRequest::new("部署默认端口是 8080", "ops").doc_id("deploy_port")),
+    BatchWrite::RecordEpisode(EpisodeRequest::new(10, "部署窗口改到周三").episode_id("deploy_window")),
+])?;
+```
+
+- **`QuotaPolicy`**（`Config.quotas`，默认所有字段 `None` = 不限制；builder `with_quota_policy`）：
+
+| 字段 | 含义 |
+|---|---|
+| `max_knowledge_docs_per_namespace` | 每个命名空间最多保存的知识文档数（含软归档）；只在**新建文档**时计数，达到上限拒绝新文档；更新 / 确认覆盖已有文档不增加计数 |
+| `max_episodes_per_namespace` | 每个命名空间最多保存的 Episode 数（含已撤回 / 已被更正的旧事件）；新建事件（含更正产生的替代事件）计数，更新已有事件不增加计数 |
+| `max_record_bytes` | 单条知识或 Episode 的**持久化 JSON 文件字节数**上限（与 `write_json_atomic` 写出内容一致）；新建与更新都检查 |
+| `max_batch_operations` | 单次 `write_batch` 的操作数上限；在准备工作前检查 |
+
+- 上限为 `Some(0)` 是 `Config` 错误；`None` 表示不限制。**超限返回 `MemoryError::QuotaExceeded`**（展示为“超出配额: …”），
+  在写入前拒绝，内存与磁盘都不改变。配额是写边界：已有 workspace 即使超过新配置的上限仍可 `open`、读取、检索、导出、
+  删除与缩小；只有新的写入 / 更新后的大小超限才拒绝。查询 / 检索 / 删除 / 确认等不产生新记录的操作不消耗计数。
+- **范围边界**：配额只覆盖知识文档与 Episode 的上述四项；不是整个 workspace 的磁盘配额 / 速率限制 / 租户计费，
+  也不限制 staging、archival、snapshots、graph、workflow、上下文、checkpoint、访问日志或外部向量。已有检查点 / 旧数据
+  不会因新配额被迁移或删除。CLI 没有配额参数；用 Rust `Config`（或 `EngineMemory::open_with_config`）设置。
+  0.7 协议 v1 的 `invalid_input` 也承载核心 `QuotaExceeded`（协议 v1 不单独暴露 `quota_exceeded`；需要类型化区分请用原生 API）。
+- **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
+  `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest)}`，批内按顺序执行，结果 `BatchReport.outcomes`
+  与输入同序（`BatchOutcome::Remembered { result }` / `EpisodeRecorded { episode }`）。每条都走核心的冲突闸门、
+  命名空间、因果校验与配额；`needs_confirmation` / `unchanged` 等业务状态是成功结果，不自动确认。
+- **原子提交 / 回滚**：批前把 `knowledge/` 与 `episodes/` 完整复制到 `.agfm-batch-tx/<id>/backup`，写 `preparing` 清单后
+  才改 live；任一条返回错误（包括批内后续触发的 `QuotaExceeded`）都会恢复两个目录、重建这两个 Store，再返回原错误，
+  调用方看不到部分写入。全部成功后写 `committed` 清单并清理备份。它保证**恢复后只看到批前或批后状态**（不是单次
+  文件系统写入）：若进程在批中退出，下次 `open` 在加载 Store 前按清单回滚 `preparing` 或清理 `committed` 备份。
+  `doctor` 把 `.agfm-batch-tx` 残留报告为 `transactions` 问题。回滚 / 重载失败时 hub 进入 poisoned。
+- **批事务边界**：只包含知识写入与 Episode 记录，不包含上下文、归档、访问审计、快照、图、决策、行为、检查点或
+  其它 Store；空批是成功的空报告且不落盘；`max_batch_operations` 在准备事务前检查。批前备份是明文完整目录副本，
+  大 workspace 上批量写会有与涉及目录同量级的额外 I/O / 空间成本，不是批量 WAL / 增量日志。
+- **poisoned 加固**：0.6 起恢复 / 清空事务回滚失败会使 hub 隔离；0.8 把 `close` 也纳入 `ensure_usable` 检查。
+  poisoned 后所有改变状态的 API（stage、remember、更新 / 删除、记录、上下文、批写、检查点、clear_all、close 等）
+  返回 `Io` 错误并保留原因；读取 / 统计 / `doctor` 仍可诊断。必须 drop 当前句柄后重新 `open`（重新打开会恢复未完成事务）。
 
 ---

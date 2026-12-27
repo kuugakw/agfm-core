@@ -4,6 +4,53 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 0.8 写侧配额、批量写事务与 poisoned 加固（`main` 预览，未随 0.2.1 发布）
+
+来源：路线图 0.8（游戏线有界状态 / 恢复隔离经验在 core 的通用化）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.16，
+使用说明见 [`docs/USAGE.md`](docs/USAGE.md) 第 14 节。
+
+### 新增
+
+- `src/quota.rs`：`QuotaPolicy`（`lib.rs` 重新导出），通过 `Config.quotas` / `Config::with_quota_policy` 设置；
+  默认四个字段全部 `None`（不限制），`Some(0)` 被 `Config::validate` 拒绝：
+  `max_knowledge_docs_per_namespace / max_episodes_per_namespace / max_record_bytes / max_batch_operations`。
+- 配额在 `KnowledgeStore::upsert_doc` 与 `EpisodeStore::upsert_episode` 的 `write_json_atomic` 之前检查：
+  新建知识 / Episode 时按同命名空间计数（含软归档 / 已撤回 / 已被更正的旧记录），更新已有记录不增加计数；
+  单条字节上限按实际持久化 JSON 文件内容（pretty JSON + 换行）检查新建与更新；批量长度在准备事务前检查。
+  超限新增 `MemoryError::QuotaExceeded`（“超出配额: …”），拒绝时不写盘、不改内存。已有超限旧状态仍可 `open` /
+  读取 / 检索 / 删除；配额只覆盖知识与 Episode，不是全局 workspace 磁盘 / 速率 / 租户配额。
+- `src/batch.rs`：`BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest)}`、
+  `BatchOutcome::{Remembered { result }, EpisodeRecorded { episode }}`、`BatchReport { outcomes }`；
+  `lib.rs` 重新导出 `BatchWrite / BatchOutcome / BatchReport`。
+- `MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`：批内按输入顺序调用核心 remember / Episode 记录语义
+  （命名空间、冲突闸门、因果校验、配额全部保留），结果与输入同序；空批返回空报告且不落盘。
+- 批量写事务 `.agfm-batch-tx`：批前把 `knowledge/` 与 `episodes/` 完整复制到 `<id>/backup`，备份完成后才原子写
+  `preparing` 清单；任一条失败（含批内后续触发 `QuotaExceeded`）恢复两个目录并重建这两个 Store，返回原始错误，
+  不暴露部分写入；全部成功后写 `committed` 清单再清理备份。下次 `open` 在加载 Store 前回滚 `preparing` 或保留
+  `committed` 结果并清备份；`doctor` 将 `.agfm-batch-tx` 残留报告为 `transactions`。回滚 / 重建 Store 失败时进入 poisoned。
+  该事务只覆盖这两个 Store 的知识 / Episode 写入，不是全 workspace WAL 或任意操作事务。
+- poisoned 加固：`close()` 也经过 `ensure_usable`；连同既有所有公开变更入口，poisoned 后 stage、remember、更新 / 删除、
+  上下文、批写、检查点、clear_all 与 close 都返回错误，必须 drop 后重新 open；读取 / 统计 / doctor 仍可诊断。
+- 0.7 协议 v1 不增加命令或错误枚举值：`QuotaExceeded` 在协议层映射为已有 `invalid_input`（消息保留“超出配额”文本），
+  `PROTOCOL_VERSION` 仍为 1。`EngineMemory::open_with_config` 会把 `Config.quotas` 交给核心，协议命令同样受限。
+
+### 兼容性 / 迁移
+
+- 不改变磁盘格式：`SCHEMA_VERSION` 仍为 **6**；核心 Cargo 版本仍为 **0.2.1**；协议 crate 仍是 0.1.0 / protocol v1。
+  不新增持久目录（`.agfm-batch-tx` 只是运行时事务目录，恢复后清理）。
+- 新增公开字段 `Config.quotas`、新增 `MemoryError::QuotaExceeded`、新增 `quota` / `batch` 模块与导出类型；
+  `Config` 的 struct literal 下游需要补字段（推荐继续用 builder）。默认配额不限制，旧行为不变。
+- 批量写只支持知识与 Episode；上下文、访问审计、归档、快照、图、决策、行为与检查点不在批事务内。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**215** 项（core 211 项：54 单元 + 156 集成 + 1 文档；协议 crate 4 项集成）。
+  本轮新增 9 项：`quota` 单元 1、`batch` 单元 2（preparing / committed 恢复）、`tests/quota_batch.rs` 6
+  （计数与隔离、超限旧数据可读可删、单条字节与更新拒绝、批成功 / 失败回滚、批长度 / 配额回滚后继续使用、doctor 报告）；
+  `hub::poison_tests` 扩展到 close / clear_all / write_batch。
+
 ## 未发布 · 0.7 版本化宿主协议（`main` 预览，未随 0.2.1 发布）
 
 来源：游戏线 `bridge` 的 `EngineEnvelope` / 命令适配器经验在 core 的通用化（路线图 0.7）。
@@ -319,7 +366,7 @@
 
 ## agfm-core 0.2.1 — 2026-12-27 · 共同底座对齐：从游戏线回灌通用加固
 
-> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.7 开发内容不包含在本发布内。
+> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.8 开发内容不包含在本发布内。
 
 `agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块。本轮逐文件对账游戏线 `df075b2`（0.8.1 之后）
 与 core 0.2.0 的共享模块，把**不带游戏语义**的通用修复回灌 core。共享模块清单、回灌约定与未跟进差异见

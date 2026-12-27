@@ -6,6 +6,8 @@
 **状态**：独立的 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml)（包版本 `0.1.0`，`publish = false`，未发布），
 当前线协议 **`protocol_version = 1`**。这是 0.7 的 `main` 预览，不属于 crates.io 0.2.1 发布；
 核心包 `agfm-core` 的 Cargo 版本仍为 `0.2.1`。
+0.8 的 `QuotaPolicy` / `write_batch` / poisoned 加固不新增本协议命令，也不提升线协议版本；核心配额超限在本协议中
+映射为 `invalid_input`（见错误码表）。`EngineMemory::open_with_config` 传入的 `Config.quotas` 同样生效。
 
 ## 定位与边界
 
@@ -190,7 +192,7 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 | `io` | 核心底层 I/O 失败 |
 | `json` | 核心 JSON 错误 |
 | `config` | 核心配置不合法 |
-| `invalid_input` | 核心语义校验失败（空正文、非法权重、删除受保护检查点等） |
+| `invalid_input` | 核心语义校验失败（空正文、非法权重、删除受保护检查点等），以及 0.8 的核心 `QuotaExceeded`（协议 v1 不单独暴露 `quota_exceeded`；需要类型化区分请用原生 API） |
 | `locked` | workspace 已被另一个 `EngineMemory` / `MemoryHub` 实例独占锁定 |
 | `not_found` | 找不到目标对象、检查点或分支目标 |
 | `permission_denied` | 核心权限不足（全量 `EngineMemory` 通常不会返回；令牌 API 使用原生接口） |
@@ -214,4 +216,6 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 
 概念图管理 / 联想、生命周期清扫、显式知识元数据更新 / 删除、Episode 撤回 / 更正 / 显式巩固、决策审查、行为三态、
 普通快照 CRUD、能力令牌签发 / 撤销 / 审计、命名空间查询、doctor 等不在这 18 个命令内。这些能力继续使用
-`agfm-core` 的 Rust API 或 `agfm` CLI；需要新的线协议能力时按上面的版本规则扩展，而不是向现有命令塞未声明字段。
+`agfm-core` 的 Rust API 或 `agfm` CLI；0.8 的 `write_batch` 同样没有协议命令，`QuotaPolicy` 只能通过 Rust
+`EngineMemory::open_with_config` 设置（超限映射为 `invalid_input`）。需要新的线协议能力时按上面的版本规则扩展，
+而不是向现有命令塞未声明字段。

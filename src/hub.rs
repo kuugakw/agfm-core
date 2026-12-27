@@ -29,6 +29,7 @@ use crate::access::{
     NamespaceInfo,
 };
 use crate::archival::{ArchivalStats, ArchivalStore};
+use crate::batch::{self, BatchOutcome, BatchReport, BatchTransaction, BatchWrite};
 use crate::behavior::{Behavior, BehaviorStore};
 use crate::checkpoint::{
     self, MemoryBranch, MemoryCheckpoint, MemoryCheckpointStore, MemoryRestoreOptions,
@@ -353,8 +354,14 @@ impl LoadedStores {
                 config.rag_top_k,
                 config.conflict_threshold,
                 config.hybrid_vector_weight,
+                config.quotas.max_knowledge_docs_per_namespace,
+                config.quotas.max_record_bytes,
             )?,
-            episodes: EpisodeStore::new(workspace)?,
+            episodes: EpisodeStore::new(
+                workspace,
+                config.quotas.max_episodes_per_namespace,
+                config.quotas.max_record_bytes,
+            )?,
             graph: GraphStore::new(workspace)?,
             decisions: DecisionStore::new(workspace, config.review_high_risk_only)?,
             behaviors: BehaviorStore::new(workspace)?,
@@ -426,9 +433,10 @@ impl MemoryHub {
             Err(err) => return Err(err.into()),
         }
 
-        // 必须在加载各 Store 之前完成中断的恢复 / clear_all 事务。
+        // 必须在加载各 Store 之前完成中断的恢复 / clear_all / 批量写事务。
         checkpoint::recover_restore_transactions(&workspace)?;
         recover_clear_transactions(&workspace)?;
+        batch::recover_batch_transactions(&workspace)?;
 
         let loaded = LoadedStores::load(&config, &workspace)?;
         let checkpoints = MemoryCheckpointStore::new(&workspace)?;
@@ -1314,6 +1322,99 @@ impl MemoryHub {
     }
 
     // ------------------------------------------------------------------
+    // 资源配额与批量写（0.8）
+    // ------------------------------------------------------------------
+
+    /// 在一个事务中顺序执行多条知识写入 / Episode 记录。
+    ///
+    /// 批内每条写仍走核心的命名空间、冲突闸门、因果校验与配额检查。全部成功后才写入事务
+    /// `committed` 清单并返回与输入顺序一致的结果；任何一条返回错误（包括 [`MemoryError::QuotaExceeded`]）
+    /// 都会把 `knowledge/` 与 `episodes/` 恢复到批前并重建这两个 Store，调用方看不到部分写入。
+    /// 批前把这两个目录完整复制到 `.agfm-batch-tx`；中断后下次 `open` 自动回滚未提交事务或清理已提交事务。
+    ///
+    /// 这是**知识 + Episode** 的批事务，不是所有 Store 的通用事务：不包含上下文、访问审计、
+    /// 归档、快照、图、决策、行为与检查点。`max_batch_operations` 在准备事务前检查；空批不落盘。
+    pub fn write_batch(&mut self, writes: Vec<BatchWrite>) -> Result<BatchReport> {
+        self.ensure_usable()?;
+        if let Some(limit) = self.config.quotas.max_batch_operations {
+            if writes.len() > limit {
+                return Err(MemoryError::QuotaExceeded(format!(
+                    "批量写操作数 {} 超过 max_batch_operations={limit}",
+                    writes.len()
+                )));
+            }
+        }
+        if writes.is_empty() {
+            return Ok(BatchReport::default());
+        }
+        let mut transaction = BatchTransaction::prepare(&self.workspace)?;
+        let result = (|| -> Result<Vec<BatchOutcome>> {
+            let mut outcomes = Vec::with_capacity(writes.len());
+            for write in writes {
+                let outcome = match write {
+                    BatchWrite::Remember(request) => BatchOutcome::Remembered {
+                        result: self.remember(request)?,
+                    },
+                    BatchWrite::RecordEpisode(request) => BatchOutcome::EpisodeRecorded {
+                        episode: self.record_episode(request)?,
+                    },
+                };
+                outcomes.push(outcome);
+            }
+            Ok(outcomes)
+        })();
+        let outcomes = match result {
+            Ok(outcomes) => outcomes,
+            Err(error) => return Err(self.rollback_write_batch(transaction, error)),
+        };
+        if let Err(error) = transaction.mark_committed() {
+            return Err(self.rollback_write_batch(transaction, error));
+        }
+        transaction.cleanup_after_commit();
+        Ok(BatchReport { outcomes })
+    }
+
+    fn rollback_write_batch(
+        &mut self,
+        mut transaction: BatchTransaction,
+        original: MemoryError,
+    ) -> MemoryError {
+        if let Err(rollback_error) = transaction.rollback(&self.workspace) {
+            let message = format!(
+                "批量写失败（{original}），回滚也失败（{rollback_error}）；下次打开 workspace 会继续恢复事务"
+            );
+            return self.poison(message);
+        }
+        if let Err(reload_error) = self.reload_write_batch_stores() {
+            let message = format!(
+                "批量写失败（{original}），文件已回滚但重建 Store 失败（{reload_error}）；必须重新打开 workspace"
+            );
+            return self.poison(message);
+        }
+        original
+    }
+
+    fn reload_write_batch_stores(&mut self) -> Result<()> {
+        let quotas = &self.config.quotas;
+        let knowledge = KnowledgeStore::new(
+            &self.workspace,
+            self.config.rag_top_k,
+            self.config.conflict_threshold,
+            self.config.hybrid_vector_weight,
+            quotas.max_knowledge_docs_per_namespace,
+            quotas.max_record_bytes,
+        )?;
+        let episodes = EpisodeStore::new(
+            &self.workspace,
+            quotas.max_episodes_per_namespace,
+            quotas.max_record_bytes,
+        )?;
+        self.knowledge = knowledge;
+        self.episodes = episodes;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
     // 访问控制：命名空间、能力令牌、会话（OS 方向的保护域）
     // ------------------------------------------------------------------
 
@@ -1727,6 +1828,7 @@ impl MemoryHub {
 
     /// 显式关闭：刷新流水文件句柄。之后可继续使用该实例（会自动重新打开）。
     pub fn close(&mut self) -> Result<()> {
+        self.ensure_usable()?;
         self.staging.close()
     }
 }
@@ -1818,8 +1920,18 @@ mod poison_tests {
             hub.create_memory_checkpoint("must-not-create", None),
             Err(MemoryError::Io(_))
         ));
+        assert!(matches!(
+            hub.write_batch(Vec::new()),
+            Err(MemoryError::Io(_))
+        ));
+        assert!(matches!(hub.clear_all(), Err(MemoryError::Io(_))));
+        assert!(matches!(
+            hub.stage_action("不应写入", StageOptions::default()),
+            Err(MemoryError::Io(_))
+        ));
         assert_eq!(hub.get_knowledge("keep").unwrap().text, "恢复前已存在");
-        hub.close().unwrap();
+        assert!(matches!(hub.close(), Err(MemoryError::Io(_))));
+        // poisoned 后必须 drop 释放文件锁，不能靠 close() 继续使用。
         drop(hub);
 
         let reopened = MemoryHub::open(dir.path()).unwrap();

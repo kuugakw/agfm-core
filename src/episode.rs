@@ -502,6 +502,8 @@ struct EpisodeIndex {
 /// Episode 存储 + 内存 BM25 索引。
 pub struct EpisodeStore {
     dir: PathBuf,
+    max_docs_per_namespace: Option<usize>,
+    max_record_bytes: Option<usize>,
     episodes: BTreeMap<String, Episode>,
     index: HashMap<String, EpisodeIndex>,
     /// 已存在但不能当作正常事件加载的文件（JSON 损坏、episode_id / 文件名不匹配、重复 ID）。
@@ -511,11 +513,17 @@ pub struct EpisodeStore {
 
 impl EpisodeStore {
     /// 打开（或创建）`<workspace>/episodes/` 并加载全部事件、重建内存索引。
-    pub(crate) fn new(workspace: &Path) -> Result<Self> {
+    pub(crate) fn new(
+        workspace: &Path,
+        max_docs_per_namespace: Option<usize>,
+        max_record_bytes: Option<usize>,
+    ) -> Result<Self> {
         let dir = workspace.join("episodes");
         fs::create_dir_all(&dir)?;
         let mut store = Self {
             dir,
+            max_docs_per_namespace,
+            max_record_bytes,
             episodes: BTreeMap::new(),
             index: HashMap::new(),
             protected_paths: HashSet::new(),
@@ -581,6 +589,32 @@ impl EpisodeStore {
     }
 
     fn upsert_episode(&mut self, episode: Episode) -> Result<()> {
+        if let Some(limit) = self.max_record_bytes {
+            let mut bytes = serde_json::to_vec_pretty(&episode)?;
+            bytes.push(b'\n');
+            let bytes = bytes.len();
+            if bytes > limit {
+                return Err(MemoryError::QuotaExceeded(format!(
+                    "Episode `{}` 的持久化 JSON 为 {bytes} 字节，超过 max_record_bytes={limit}",
+                    episode.episode_id
+                )));
+            }
+        }
+        if !self.episodes.contains_key(&episode.episode_id) {
+            if let Some(limit) = self.max_docs_per_namespace {
+                let count = self
+                    .episodes
+                    .values()
+                    .filter(|existing| existing.namespace == episode.namespace)
+                    .count();
+                if count >= limit {
+                    return Err(MemoryError::QuotaExceeded(format!(
+                        "命名空间 `{}` 的 Episode 数已达 max_episodes_per_namespace={limit}，拒绝新建 `{}`",
+                        episode.namespace, episode.episode_id
+                    )));
+                }
+            }
+        }
         let path = self.episode_path(&episode.episode_id);
         let identity = util::path_identity(&path);
         let occupied_by_other = self.episodes.keys().any(|id| {

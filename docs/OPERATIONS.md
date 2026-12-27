@@ -6,7 +6,8 @@
 
 **版本范围**：0.2.1 已发布（schema 2）。以下包含 `main` 上未发布的 0.3–0.6 预览字段与 schema 6；
 它们不在 crates.io 0.2.1 内。0.7 的独立协议 crate `agfm-core-protocol` 也不在 0.2.1 内，
-但它不新增磁盘目录、不改变 schema；见 [协议参考](PROTOCOL.md)。
+但它不新增磁盘目录、不改变 schema；见 [协议参考](PROTOCOL.md)。0.8 的配额、批事务与 poisoned 加固同样只存在于
+`main` 预览，不改变 schema（仍为 6）。
 
 ## 1. 配置
 
@@ -20,7 +21,8 @@ let config = Config::new("my_workspace")
     .with_snapshot_on_context_clear(true)
     .with_retention_days(7)
     .with_conflict_threshold(0.6)
-    .with_hybrid_vector_weight(0.5);
+    .with_hybrid_vector_weight(0.5)
+    .with_quota_policy(QuotaPolicy::new().with_max_record_bytes(64 * 1024));
 let hub = MemoryHub::with_config(config)?;
 ```
 
@@ -36,6 +38,7 @@ let hub = MemoryHub::with_config(config)?;
 | `retention_days` | `7` | 流水文件保留天数；`full_cleanup` 按文件修改时间清理过期文件（跳过当前活动文件） |
 | `conflict_threshold` | `0.6` | 同分类相似文本冲突阈值（Jaccard），`0` 关闭相似度拦截（完全同文仍去重） |
 | `hybrid_vector_weight` | `0.5` | hybrid RRF 中向量通道权重，`[0, 1]` |
+| `quotas` | `QuotaPolicy::default()` | 0.8 写侧配额：知识 / Episode 每命名空间计数、单条持久化字节、批量操作数；各项 `None` = 不限制，`Some(0)` 非法。语义见 [使用手册第 14 节](USAGE.md) |
 
 `MemoryHub::with_config` 会先 `validate()`；非法配置返回 `MemoryError::Config`，不会创建半个 hub 或残留锁。
 
@@ -72,6 +75,7 @@ my_workspace/
 │   └── ckpt_<seq>_<hex>/
 │       ├── manifest.json        # 检查点元数据 + 每个业务文件的大小 / SHA-256
 │       └── data/                # 完整业务副本；不含 access/、meta 与锁
+├── .agfm-batch-tx/              # 0.8（未发布）批量写事务：仅运行中存在；残留会由 doctor 报告
 └── workflow/
     ├── behaviors/<stem>_<hash>.json
     ├── reviews/decision_<16hex>.json
@@ -99,10 +103,21 @@ my_workspace/
   构建全部新 Store、写分支注册表和 `committed` 后才替换内存。普通失败回滚文件 / 注册表 / 旧内存；回滚也失败时 `MemoryHub` 被 poisoned
   （`poisoned_reason()`，后续变更被拒绝，必须 drop 后重新 open），下次 open 按事务状态完成回滚或清理。
   `checkpoints/` 纳入 `clear_all`；`access/` 保护域、`meta.json`、锁**不在**检查点内，恢复不会回滚命名空间 / 令牌 / 审计。
+- 写侧配额（0.8，未发布）在写入前检查：知识 / Episode 的每命名空间计数（新建时计数）、单条持久化 JSON 字节数（新建与更新）
+  与 `write_batch` 操作数。超限返回 `MemoryError::QuotaExceeded`，不写盘、不改内存；已有超限状态仍可打开、读取、检索与删除。
+  配额只覆盖知识和 Episode，不是全局磁盘配额 / 速率限制；默认 `QuotaPolicy` 全为 `None`（不限制）。
+- 批量写（0.8，未发布）`MemoryHub::write_batch` 只接受知识写入与 Episode 记录：批前把 `knowledge/` 与 `episodes/` 完整复制到
+  `.agfm-batch-tx/<id>/backup`，写 `preparing` 清单后再改 live；全部成功写 `committed` 并清备份，任一条失败则恢复两个目录并重建
+  这两个 Store，返回原错误且不暴露部分写入。进程中途退出时，下次 `open` 在加载 Store 前回滚 `preparing` 或清理 `committed`；
+  回滚 / 重载失败会让 `MemoryHub` 进入 poisoned。`doctor` 把 `.agfm-batch-tx` 残留报告为 `transactions` 问题。
+  这个事务不覆盖上下文、归档、审计、快照、图、决策、行为、检查点或其它 Store；每次批写复制涉及目录，成本与目录大小同量级。
+- poisoned（0.6 引入、0.8 补齐 `close`）：恢复 / 清空 / 批量事务回滚失败后，所有改变状态的 API 都返回错误直到 drop 后重新 `open`；
+  只读查询、统计与 `doctor` 仍可用于诊断。`close()` 在 poisoned 状态下也返回错误，不应用它代替重新打开。
 
 ### 不保证
 
-- 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
+- 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；`write_batch` 是只覆盖
+  `knowledge/` + `episodes/` 的有限批事务，不是全 workspace WAL / 任意操作的事务；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
 - 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提：上层 Store 的构造器仅 crate 内部可见，外部统一通过 `MemoryHub` 使用，且其写 API 要求 `&mut self`（`&self` 方法只读）；
 - 访问控制覆盖**知识层、Episode 事件层与概念关系图**的命名空间与能力令牌：令牌是宿主签发的句柄而不是用户身份认证，不能防宿主自己拿
   `MemoryHub` 越权；staging / 上下文 / 快照 / 决策 / 行为仍是宿主私有。没有数据加密 / 脱敏；数据目录里可能是完整用户对话；
@@ -117,7 +132,7 @@ agfm -w project_001_memory doctor
 `diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
 knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、episodes（`episode_id` ↔ 文件名绑定、重复 ID、越界 `importance` / 非法 `namespace`）、access（命名空间 / 能力 / 审计）、graph（概念键 / 名称 / namespace、规范 relation_id、权重、端点存在与同命名空间）、memory_checkpoints（分支注册表、manifest、每个副本的大小 / SHA-256）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
 `DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
-`.agfm-restore-tx` 与 `.agfm-clear-tx` 中尚未完成的恢复 / 清理事务会作为 `transactions` 问题报告；
+`.agfm-restore-tx`、`.agfm-clear-tx` 与 `.agfm-batch-tx` 中尚未完成的恢复 / 清理 / 批写事务会作为 `transactions` 问题报告；
 `access/namespaces.json` 或 `access/capabilities.json` 语义非法 / 损坏时 `MemoryHub::open` fail-closed 返回 `Corrupt`。
 诊断不构造 `MemoryHub`、不创建目录或文件，也不会写文件内容，因此在 `meta.json` 或 `context_state.json` 已损坏时
 仍能给出报告；目录枚举失败也会成为 issue。发现损坏时 CLI 退出码为 2。
@@ -181,7 +196,7 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **206** 项测试：core 202 项（51 个单元测试 + 150 个集成测试 + 1 个文档测试）
+当前 workspace 共 **215** 项测试：core 211 项（54 个单元测试 + 156 个集成测试 + 1 个文档测试）
 加独立协议 crate 4 项集成测试。各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
 [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)。
@@ -199,7 +214,8 @@ cargo run --example demo
 5. 没有多写者 / 分布式 / 加密 / 事务 WAL / 大规模（百万级文档）性能验证；
 6. token 是启发式估算，不是任何模型的真实 tokenizer；
 7. 命名空间 / 能力令牌覆盖**知识层、Episode 事件层与概念关系图**（0.2.0 知识层，0.4 扩展到 Episode，0.5 扩展到图）：令牌是宿主签发的句柄，不是用户身份认证；宿主持有 `MemoryHub` 即全权；
-   没有速率限制、配额、加密；审计是旁路尽力记录，不是防篡改日志；命名空间不可删除、`doc_id` / `episode_id` / `concept_id` 全 workspace 唯一。
+没有速率限制、全局磁盘配额或加密；0.8 只有知识和 Episode 的显式写侧配额（不是所有 Store / 租户计费 / 全局磁盘配额）；
+审计是旁路尽力记录，不是防篡改日志；命名空间不可删除、`doc_id` / `episode_id` / `concept_id` 全 workspace 唯一。
 8. 生命周期是**逻辑回收**，不是后台 GC：不自动按墙钟运行、不自动删除；`ttl` / 衰减都依赖宿主传入的 `now` 与 `last_reinforced_at` 锚点
    （没有锚点就不衰减、TTL 不生效）；TTL 不按重要度自动缩放；归档文档仍参与同命名空间 + 同分类的冲突闸门。
 9. Episode 目前没有知识那样的 `pinned / archived / ttl` 生命周期清扫（`importance` 只参与排序与巩固阈值）；撤回 / 更正是事实性退场、不是软归档。
@@ -213,7 +229,7 @@ cargo run --example demo
 
 **后续方向**统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md#6-路线图与落地状态)（OS 职责顺序与来源）与
 [DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。0.2.0–0.2.1 已发布；
-0.3–0.7 已落地于 `main` 但未发布；0.8 之后仍为路线图。
+0.3–0.8 已落地于 `main` 但未发布；当前 OS 路线图（0.2.0–0.8）的阶段项均已实现，后续开放问题见 DESIGN §7。
 
 相关文档：[使用手册](USAGE.md) · [CLI 参考](CLI.md) · [设计说明](DESIGN.md) · [共同底座](SHARED_CORE.md) ·
 [更新记录](../CHANGELOG.md) · [文档索引](README.md)。

@@ -6,6 +6,8 @@
 
 **状态约定**：未标注的命令和参数属于已发布的 **0.2.1**；标有 **0.3 / 0.4 / 0.5 / 0.6 预览**的内容只在 `main` 上，
 未随 crates.io 0.2.1 或 GitHub Release `agfm-core-v0.2.1` 发布。
+0.7 的独立协议包见 [协议参考](PROTOCOL.md)；0.8 的 `QuotaPolicy`、`write_batch` 与 poisoned 加固是 Rust API，
+不新增 CLI 参数或命令（CLI 超配额时仍以普通错误退出并显示“超出配额”）。
 
 ## 安装
 

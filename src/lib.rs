@@ -15,6 +15,8 @@
 //!   知识文档用 `concepts` 引用概念（见 [`graph`]）；
 //! - 0.6 起加入**全量记忆检查点与时间线分支**：保存 / 恢复全部业务层，命名分支保留独立检查点头
 //!   （见 [`checkpoint`]；不包含 `access/` 保护域、`meta.json` 与锁）；
+//! - 0.8 起加入**写侧资源配额与有限批量写事务**：[`QuotaPolicy`]、[`BatchWrite`]、
+//!   [`BatchReport`] 与 [`MemoryHub::write_batch`]；poisoned 的拒绝范围覆盖 `close`；
 //! - 文档总索引见 `docs/README.md`；使用手册 `docs/USAGE.md`，CLI `docs/CLI.md`，设计说明 `docs/DESIGN.md`。
 //!
 //! ```
@@ -47,6 +49,7 @@
 
 pub mod access;
 pub mod archival;
+pub mod batch;
 pub mod behavior;
 pub mod checkpoint;
 pub mod config;
@@ -62,6 +65,7 @@ pub mod knowledge;
 pub mod lifecycle;
 mod lock;
 pub mod model;
+pub mod quota;
 pub mod snapshot;
 pub mod staging;
 pub mod text;
@@ -73,6 +77,7 @@ pub use access::{
     MAX_NAMESPACE_LEN,
 };
 pub use archival::{ArchivalStats, ArchivalStore};
+pub use batch::{BatchOutcome, BatchReport, BatchWrite};
 pub use behavior::{Behavior, BehaviorStore, BehaviorTransition};
 pub use checkpoint::{
     MemoryBranch, MemoryCheckpoint, MemoryCheckpointStore, MemoryRestoreOptions,
@@ -112,6 +117,7 @@ pub use model::{
     ArchiveCategory, BehaviorStatus, CoarseType, Provenance, ReviewOutcome, RiskLevel, SearchMode,
     VerifyStatus,
 };
+pub use quota::QuotaPolicy;
 pub use snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
 pub use staging::{
     CorruptLine, CurrentFileInfo, StageOptions, StagingLog, StagingRecord, StagingScan,

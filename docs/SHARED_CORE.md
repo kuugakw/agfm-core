@@ -90,15 +90,17 @@ core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）
 - `config.rs` 的默认值调参（游戏线把 `context_max_tokens` 调成 60_000、`conflict_threshold` 0.55、`hybrid_vector_weight` 0.1，
   来自与插件的对照）**没有跟进**：它会改变 0.2.0 用户的检索 / 上下文默认行为，留作单独的调参决定。
 - 游戏线的 `poisoned` 状态机在 0.6 的全量检查点恢复事务中按 core 的需要落地：回滚失败后拒绝后续变更，必须 drop 后重新 open；
-  清空事务回滚失败也进入同一保护。游戏线完整的配额 / 批量事务等其它 0.8 机制仍在路线图上。
+  清空事务回滚失败也进入同一保护。0.8 预览按 core 的方式补齐：写侧 `QuotaPolicy`（知识 / Episode 每命名空间计数与
+  单条持久化字节）、`write_batch` 的 `.agfm-batch-tx` 批事务，并把 `close` 纳入 poisoned 检查。
+  这些不是游戏线 `GameMemory` 的 32 MiB 整状态 / pending 1024 / 单批 256 预算，也不限制其它 Store 或全局磁盘。
 - 游戏线的 `chrono → jiff` 迁移没有做：`util::now_local()` 的公开返回类型会变，属于后续破坏性变更候选（0.3 生命周期未包含）
   （游戏线给出的动因是 chrono 不再维护，RUSTSEC-2026-0543 为 INFO，不是漏洞）。
 - `scope / holder / perspective / uncertainty / valid_from / valid_until`、`GameMemory` **尚未通用化**（不是判定它们只属于游戏）：
   这些结构需要先设计通用时间 / 作用域 / 可见性，不能直接照搬游戏字段。
 - `lifecycle` 已在 0.3、`episode.rs` 与 `consolidation.rs` 已在 0.4、`graph.rs` 已在 0.5、`checkpoint.rs` 已在 0.6 通用化
   （均未发布：`src/lifecycle.rs`、`src/episode.rs`、`src/consolidation.rs`、`src/graph.rs`、`src/checkpoint.rs`）；
-0.7 的独立 `agfm-core-protocol` 已落地于 `main`（`protocol/`，未发布；不改变共享模块清单）。
-顺序见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6（0.3–0.7 已落地于 `main` → 0.8 配额 / poisoned）；
+  0.7 的独立 `agfm-core-protocol` 与 0.8 的配额 / 批事务 / poisoned 加固已落地于 `main`（均未发布；不改变共享模块清单）；
+  顺序见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6（0.3–0.8 均已落地于 `main` 预览）；
   `GameMemory` 等具体游戏接入形态留在游戏线。
 
 ## 3. 回灌约定（以后怎么保持同步）

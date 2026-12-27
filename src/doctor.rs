@@ -225,7 +225,7 @@ fn check_bound_json_files<T: DeserializeOwned>(
 
 /// 报告尚未被 `open` 恢复 / 清理的事务目录（只读诊断不会动它们）。
 fn check_transactions(root: &Path, checked: &mut usize, issues: &mut Vec<HealthIssue>) {
-    for dir_name in [".agfm-restore-tx", ".agfm-clear-tx"] {
+    for dir_name in [".agfm-restore-tx", ".agfm-clear-tx", ".agfm-batch-tx"] {
         let tx_root = root.join(dir_name);
         let entries = match fs::read_dir(&tx_root) {
             Ok(entries) => entries,

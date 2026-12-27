@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::error::{MemoryError, Result};
+use crate::quota::QuotaPolicy;
 
 /// 记忆引擎配置。
 ///
@@ -29,6 +30,8 @@ pub struct Config {
     pub conflict_threshold: f64,
     /// hybrid 检索中向量通道在 RRF 融合里的权重（BM25 通道固定为 1.0）。
     pub hybrid_vector_weight: f64,
+    /// 0.8 的显式写侧配额；默认全部不限制。
+    pub quotas: QuotaPolicy,
 }
 
 impl Default for Config {
@@ -44,6 +47,7 @@ impl Default for Config {
             retention_days: 7,
             conflict_threshold: 0.6,
             hybrid_vector_weight: 0.5,
+            quotas: QuotaPolicy::default(),
         }
     }
 }
@@ -97,6 +101,7 @@ impl Config {
                 "hybrid_vector_weight 必须在 [0.0, 1.0] 范围内".into(),
             ));
         }
+        self.quotas.validate()?;
         Ok(())
     }
 
@@ -153,6 +158,12 @@ impl Config {
         self.hybrid_vector_weight = value;
         self
     }
+
+    /// 设置 0.8 写侧配额（知识 / Episode 计数、单条大小与批量操作数）。
+    pub fn with_quota_policy(mut self, quotas: QuotaPolicy) -> Self {
+        self.quotas = quotas;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +192,7 @@ mod tests {
             Config::new("w").with_retention_days(0),
             Config::new("w").with_conflict_threshold(1.1),
             Config::new("w").with_hybrid_vector_weight(-0.1),
+            Config::new("w").with_quota_policy(QuotaPolicy::new().with_max_record_bytes(0)),
         ];
         for config in bad {
             match config.validate() {
@@ -201,12 +213,14 @@ mod tests {
             .with_snapshot_on_context_clear(false)
             .with_retention_days(2)
             .with_conflict_threshold(0.0)
-            .with_hybrid_vector_weight(0.3);
+            .with_hybrid_vector_weight(0.3)
+            .with_quota_policy(QuotaPolicy::new().with_max_batch_operations(8));
         assert!(config.validate().is_ok());
         assert_eq!(config.workspace, PathBuf::from("data"));
         assert_eq!(config.context_max_tokens, 100);
         assert_eq!(config.staging_roll_hours, 6);
         assert!(!config.review_high_risk_only);
         assert_eq!(config.conflict_threshold, 0.0);
+        assert_eq!(config.quotas.max_batch_operations, Some(8));
     }
 }

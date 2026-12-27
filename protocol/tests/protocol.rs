@@ -552,6 +552,24 @@ fn typed_execute_and_wire_encoding_share_the_same_contract() {
     };
     assert!(report.safety_checkpoint.is_none());
     assert_eq!(report.branch, "main");
+
+    // 0.8 的核心配额拒绝在冻结的协议 v1 里仍使用已有 invalid_input 码。
+    let limited_config = agfm_core::Config::new(dir.path().join("limited"))
+        .with_quota_policy(agfm_core::QuotaPolicy::new().with_max_record_bytes(64));
+    let mut limited = EngineMemory::open_with_config(limited_config).unwrap();
+    let reply = call(
+        &mut limited,
+        json!({
+            "protocol_version": 1, "op": "remember",
+            "params": {"text": "这条知识会超过很小的单条字节配额"}
+        }),
+    );
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["error"]["code"], "invalid_input");
+    assert!(reply["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("超出配额"));
 }
 
 #[test]

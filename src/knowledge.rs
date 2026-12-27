@@ -728,6 +728,8 @@ pub struct KnowledgeStore {
     top_k: usize,
     conflict_threshold: f64,
     hybrid_vector_weight: f64,
+    max_docs_per_namespace: Option<usize>,
+    max_record_bytes: Option<usize>,
     docs: BTreeMap<String, KnowledgeDoc>,
     index: HashMap<String, DocIndex>,
     /// 已存在但不能当作正常文档加载的文件（JSON 损坏、doc_id / 文件名不匹配、重复 ID）。
@@ -742,6 +744,8 @@ impl KnowledgeStore {
         top_k: usize,
         conflict_threshold: f64,
         hybrid_vector_weight: f64,
+        max_docs_per_namespace: Option<usize>,
+        max_record_bytes: Option<usize>,
     ) -> Result<Self> {
         if top_k == 0 {
             return Err(MemoryError::Config("rag_top_k 必须大于 0".into()));
@@ -763,6 +767,8 @@ impl KnowledgeStore {
             top_k,
             conflict_threshold,
             hybrid_vector_weight,
+            max_docs_per_namespace,
+            max_record_bytes,
             docs: BTreeMap::new(),
             index: HashMap::new(),
             protected_paths: HashSet::new(),
@@ -818,6 +824,32 @@ impl KnowledgeStore {
     }
 
     fn upsert_doc(&mut self, doc: KnowledgeDoc) -> Result<()> {
+        if let Some(limit) = self.max_record_bytes {
+            let mut bytes = serde_json::to_vec_pretty(&doc)?;
+            bytes.push(b'\n');
+            let bytes = bytes.len();
+            if bytes > limit {
+                return Err(MemoryError::QuotaExceeded(format!(
+                    "知识文档 `{}` 的持久化 JSON 为 {bytes} 字节，超过 max_record_bytes={limit}",
+                    doc.doc_id
+                )));
+            }
+        }
+        if !self.docs.contains_key(&doc.doc_id) {
+            if let Some(limit) = self.max_docs_per_namespace {
+                let count = self
+                    .docs
+                    .values()
+                    .filter(|existing| existing.namespace == doc.namespace)
+                    .count();
+                if count >= limit {
+                    return Err(MemoryError::QuotaExceeded(format!(
+                        "命名空间 `{}` 的知识文档数已达 max_knowledge_docs_per_namespace={limit}，拒绝新建 `{}`",
+                        doc.namespace, doc.doc_id
+                    )));
+                }
+            }
+        }
         let path = self.doc_path(&doc.doc_id);
         let identity = util::path_identity(&path);
         let occupied_by_other = self

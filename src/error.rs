@@ -42,6 +42,10 @@ pub enum MemoryError {
     /// 工作区使用了当前版本不支持的新格式。
     #[error("不支持的数据格式: {0}")]
     UnsupportedFormat(String),
+
+    /// 0.8 配额：新写入或更新会超过显式资源上限，已拒绝且未写入。
+    #[error("超出配额: {0}")]
+    QuotaExceeded(String),
 }
 
 /// 库的 `Result` 别名。

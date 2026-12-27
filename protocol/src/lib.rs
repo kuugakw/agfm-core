@@ -124,6 +124,9 @@ impl From<MemoryError> for EngineError {
             MemoryError::PermissionDenied(_) => ErrorCode::PermissionDenied,
             MemoryError::Corrupt(_) => ErrorCode::Corrupt,
             MemoryError::UnsupportedFormat(_) => ErrorCode::UnsupportedFormat,
+            // v1 的线错误码已冻结；0.8 的配额拒绝属于核心语义输入拒绝。
+            // 需要把配额与其他非法输入区分开的 Rust 宿主可直接使用原生 MemoryHub API。
+            MemoryError::QuotaExceeded(_) => ErrorCode::InvalidInput,
         };
         Self::new(code, error.to_string())
     }
