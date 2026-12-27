@@ -196,8 +196,8 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **215** 项测试：core 211 项（54 个单元测试 + 156 个集成测试 + 1 个文档测试）
-加独立协议 crate 4 项集成测试。各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
+当前 workspace 共 **216** 项测试：core 211 项（54 个单元测试 + 156 个集成测试 + 1 个文档测试）
+加独立协议 crate 5 项集成测试。各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
 [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)。
 

@@ -1,13 +1,14 @@
-# AGFM Core 协议参考（0.7，`main` 预览）
+# AGFM Core 协议参考（v2，`main` 预览）
 
 > 面向宿主 / 语言桥的接入者。文档总索引见 [docs/README](README.md)；
 > 功能语义见 [使用手册](USAGE.md)，CLI 见 [CLI 参考](CLI.md)。
 
-**状态**：独立的 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml)（包版本 `0.1.0`，`publish = false`，未发布），
-当前线协议 **`protocol_version = 1`**。这是 0.7 的 `main` 预览，不属于 crates.io 0.2.1 发布；
+**状态**：独立的 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml)（包版本 `0.2.0`，`publish = false`，未发布），
+当前线协议 **`protocol_version = 2`**。这是 `main` 预览，不属于 crates.io 0.2.1 发布；
 核心包 `agfm-core` 的 Cargo 版本仍为 `0.2.1`。
-0.8 的 `QuotaPolicy` / `write_batch` / poisoned 加固不新增本协议命令，也不提升线协议版本；核心配额超限在本协议中
-映射为 `invalid_input`（见错误码表）。`EngineMemory::open_with_config` 传入的 `Config.quotas` 同样生效。
+0.7 引入协议 v1（18 个命令）；当前 v2 增加 `write_batch` 与 `quota_exceeded`（共 19 个命令），v1 请求 / 响应被明确拒绝。
+0.8 的 `QuotaPolicy` / poisoned 加固不改变协议的命令集合；`QuotaPolicy` 通过原生 Rust 配置，`EngineMemory::open_with_config`
+传入的 `Config.quotas` 同样生效，超限返回协议的 `quota_exceeded`。
 
 ## 定位与边界
 
@@ -30,7 +31,7 @@ MemoryHub（agfm-core）→ 原有 JSON / JSONL workspace
   协议不提供线程安全保证，句柄方法要求 `&mut self`，互斥 / 线程调度由宿主负责。
 - **不是安全沙箱**。`EngineMemory` 持有宿主全权 `MemoryHub`；当前协议没有能力令牌作用域，不要把整个句柄暴露给
   只应拿到某张令牌 / 某个命名空间的不可信模型。需要最小授权时继续使用原生 `MemorySession` 或宿主侧隔离。
-- **不是完整 API 镜像**。v1 只覆盖“写入 → 检索 → 保护检查点”的宿主闭环；高级能力仍用原生 Rust API。
+- **不是完整 API 镜像**。当前 v2 只覆盖“写入 → 检索 → 保护检查点 / 批量写”的宿主闭环；高级能力仍用原生 Rust API。
 
 ## 快速开始
 
@@ -40,9 +41,9 @@ use agfm_core_protocol::EngineMemory;
 fn main() -> Result<(), agfm_core_protocol::EngineError> {
     let mut engine = EngineMemory::open("project_memory")?;
 
-    // JSON 线协议：请求必须带当前的 protocol_version（当前为 1）
+    // JSON 线协议：请求必须带当前的 protocol_version（当前为 2）
     let reply = engine.execute_json(r#"{
-        "protocol_version": 1,
+        "protocol_version": 2,
         "op": "remember",
         "params": {"text": "项目默认端口是 8080", "category": "project_facts"}
     }"#);
@@ -74,7 +75,7 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
             include_archived: false,
         },
     })?;
-    assert!(wire.contains(r#""protocol_version":1"#));
+    assert!(wire.contains(r#""protocol_version":2"#));
     let _reply = engine.execute_json(&wire);
     Ok(())
 }
@@ -89,7 +90,7 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 
 ```json
 {
-  "protocol_version": 1,
+  "protocol_version": 2,
   "op": "remember",
   "params": {
     "text": "项目默认端口是 8080",
@@ -103,7 +104,7 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 
 ```json
 {
-  "protocol_version": 1,
+  "protocol_version": 2,
   "ok": true,
   "result": {"kind": "remembered", "result": {"status": "created", "doc": {}}}
 }
@@ -113,7 +114,7 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 
 ```json
 {
-  "protocol_version": 1,
+  "protocol_version": 2,
   "ok": false,
   "error": {"code": "invalid_input", "message": "输入无效: top_k 必须大于 0"}
 }
@@ -129,7 +130,7 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 
 ## 命令一览
 
-下表是 `op` 的完整 v1 集合（18 个）。参数与结果字段名均为 JSON 的 snake_case；`?` 表示可选。
+下表是 `op` 的完整 v2 集合（19 个）。参数与结果字段名均为 JSON 的 snake_case；`?` 表示可选。
 Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注释就是线格式说明。
 
 | `op` | `params` | 成功 `result.kind` 与字段 |
@@ -145,6 +146,7 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 | `create_namespace` | `{ name }` | `namespace_created { namespace }` |
 | `record_episode` | `RecordEpisodeParams` | `episode_recorded { episode }` |
 | `search_episodes` | `SearchEpisodesParams` | `episodes_searched { hits }`：`EpisodeHit` 数组 |
+| `write_batch`（v2） | `{ writes: BatchWriteParams[] }` | `batch_written { report }`：`BatchReport { outcomes }`，与 `writes` 同序 |
 | `context_add` | `{ text, source? }` | `context_added { added, info }` |
 | `context_clear` | `{ snapshot?: bool }`（可省略） | `context_cleared { tokens_cleared, info }` |
 | `checkpoint_create` | `{ name, message? }` | `checkpoint_created { checkpoint }` |
@@ -170,6 +172,13 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 - **`search_episodes`**：`query` 可省略（空串为按发生时间倒序浏览）；`top_k? / namespace? / participants? /
   participant_roles? / location? / kind? / from_occurred_at? / to_occurred_at? / min_importance? /
   include_withdrawn?`（默认 `false`）。过滤条件全部 AND；检索是词面 BM25，不是语义检索。
+- **`write_batch`**（v2 新增）：`params.writes` 必填，按顺序执行（可为空数组，成功返回空 `outcomes` 且不落盘）。
+  每一项是内部标签 `op` 的对象：`{"op":"remember","params":{...}}`（参数同 `remember`）或
+  `{"op":"record_episode","params":{...}}`（参数同 `record_episode`）。
+  整批调用核心 `MemoryHub::write_batch`：每项仍走冲突闸门、命名空间、因果校验与配额；受 `Config.quotas.max_batch_operations`
+  限制。任何一项失败（包括 `quota_exceeded` / `invalid_input`）整批回滚并返回普通错误信封；全部成功才返回
+  `batch_written.report.outcomes`，元素 `kind` 为 `remembered`（含 `result`）或 `episode_recorded`（含 `episode`）。
+  它只覆盖知识与 Episode 写入（`.agfm-batch-tx` 有限批事务），不是全 workspace 事务。
 - **`context_add`**：`text` 必填；`source` 缺省空字符串；空文本是成功的 `added:false`。
 - **`context_clear`**：`snapshot` 用于强制创建 / 不创建清空前快照；省略时遵循核心配置（默认创建）。
 - **`checkpoint_create`**：`name` 必填；`message?`。名称可重复，按名称查找取最新序号。
@@ -192,7 +201,8 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 | `io` | 核心底层 I/O 失败 |
 | `json` | 核心 JSON 错误 |
 | `config` | 核心配置不合法 |
-| `invalid_input` | 核心语义校验失败（空正文、非法权重、删除受保护检查点等），以及 0.8 的核心 `QuotaExceeded`（协议 v1 不单独暴露 `quota_exceeded`；需要类型化区分请用原生 API） |
+| `invalid_input` | 核心语义校验失败（空正文、非法权重、删除受保护检查点等） |
+| `quota_exceeded` | 0.8 的核心写侧配额超限（v2 新增；知识 / Episode 每命名空间计数、单条持久化字节或批量长度）；整批写时仍整批回滚 |
 | `locked` | workspace 已被另一个 `EngineMemory` / `MemoryHub` 实例独占锁定 |
 | `not_found` | 找不到目标对象、检查点或分支目标 |
 | `permission_denied` | 核心权限不足（全量 `EngineMemory` 通常不会返回；令牌 API 使用原生接口） |
@@ -204,18 +214,20 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 
 ## 版本与兼容约定
 
-- 当前 `PROTOCOL_VERSION = 1`。会改变线格式或命令语义的修改必须提升协议版本；旧版本请求 / 响应继续被拒绝，
-  不会悄悄按新语义执行。响应的 `protocol_version` 和 `op` / `kind` / `params` / 结果字段名一起构成契约。
-- 协议 crate 的包版本（当前 `0.1.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
+- 当前 `PROTOCOL_VERSION = 2`。会改变线格式或命令语义的修改必须提升协议版本；旧版本请求 / 响应继续被拒绝，
+  不会悄悄按新语义执行。v2 相对 v1：新增 `write_batch` 与 `quota_exceeded`（v1 的 18 个命令与字段仍保留其含义）；
+  v1 请求 / 响应现在因版本不匹配被拒绝，不提供多版本协商。响应的 `protocol_version` 和 `op` / `kind` / `params` /
+  结果字段名一起构成契约。
+- 协议 crate 的包版本（当前 `0.2.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
 - 向现有命令集合新增命令、字段或枚举值都是线协议变更，需提升 `PROTOCOL_VERSION` 并同步更新本文件与测试；
   在发布前可调整实现细节，但不得悄悄改变已记录的字段 / 错误码含义。
 - `encode_command` 是规范请求编码器（总会加入 `protocol_version`）；`parse_envelope` 只返回成功信封的 `result`，
   且拒绝版本不匹配或形状伪造的响应。二者都不取代调用方对原始响应的版本检查。
 
-## v1 不覆盖（继续用原生 API）
+## v2 不覆盖（继续用原生 API）
 
 概念图管理 / 联想、生命周期清扫、显式知识元数据更新 / 删除、Episode 撤回 / 更正 / 显式巩固、决策审查、行为三态、
-普通快照 CRUD、能力令牌签发 / 撤销 / 审计、命名空间查询、doctor 等不在这 18 个命令内。这些能力继续使用
-`agfm-core` 的 Rust API 或 `agfm` CLI；0.8 的 `write_batch` 同样没有协议命令，`QuotaPolicy` 只能通过 Rust
-`EngineMemory::open_with_config` 设置（超限映射为 `invalid_input`）。需要新的线协议能力时按上面的版本规则扩展，
+普通快照 CRUD、能力令牌签发 / 撤销 / 审计、命名空间查询、doctor 等不在这 19 个命令内。这些能力继续使用
+`agfm-core` 的 Rust API 或 `agfm` CLI；`QuotaPolicy` 只能通过 Rust `EngineMemory::open_with_config` 设置
+（超限返回 `quota_exceeded`）。需要新的线协议能力时按上面的版本规则扩展，
 而不是向现有命令塞未声明字段。

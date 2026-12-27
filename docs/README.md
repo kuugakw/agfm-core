@@ -24,10 +24,11 @@
   GitHub Release [`agfm-core-v0.2.1`](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1)
   与提交 `d2b3ee0`，磁盘 schema 为 **2**。使用手册第 1–9 节适用。
 - **`main` 预览：0.3 生命周期 / 0.4 Episode / 0.5 概念关系图 / 0.6 全量记忆检查点与时间线分支**，磁盘 schema 为 **6**。
-  这些内容已写进 `main` 与 [使用手册](USAGE.md) 第 10–13 节，但**未随 0.2.1 发布**，核心 Cargo 版本仍保持 0.2.1。
+  这些内容已写进 `main` 与 [使用手册](USAGE.md) 第 10–14 节，但**未随 0.2.1 发布**，核心 Cargo 版本仍保持 0.2.1。
   0.2.x 二进制不能读写 schema 6 workspace；升级前请备份。
-- **0.7 预览：独立宿主协议 crate `agfm-core-protocol` 0.1.0**（`publish = false`），线协议 `protocol_version = 1`；
-  它不是核心 crate 的依赖，也不改变磁盘 schema。见 [协议参考](PROTOCOL.md)。
+- **0.7 引入、当前 v2 的独立宿主协议 crate `agfm-core-protocol` 0.2.0**（`publish = false`），线协议 `protocol_version = 2`；
+  它不是核心 crate 的依赖，也不改变磁盘 schema。v2 在 v1 的 18 个命令上加 `write_batch` 与 `quota_exceeded`；
+  见 [协议参考](PROTOCOL.md)。
 - **0.8 预览：写侧配额、批量写事务与 poisoned 加固**：显式 `QuotaPolicy`（知识 / Episode 每命名空间计数、
   单条持久化 JSON 字节、批量操作数）、`write_batch` 的 `.agfm-batch-tx` 原子事务、poisoned 后 `close` 也拒绝。
   不改变磁盘 schema（仍为 6）。见 [使用手册第 14 节](USAGE.md)。
@@ -42,7 +43,7 @@
 | [根 README](../README.md) | 定位、当前状态、安装、最小示例、文档入口 | 所有人 | 已发布 + 预览概览 |
 | [使用手册](USAGE.md) | 13 层能力的行为、字段与 Rust API + 0.8 资源边界 | 使用者 / 集成者 | 第 1–9 节 0.2.1；第 10–14 节预览 |
 | [CLI 参考](CLI.md) | `agfm` 安装、全局约定、命令、参数与退出码 | CLI 使用者 | 0.2.1 + 预览命令 |
-| [协议参考](PROTOCOL.md) | 独立 `agfm-core-protocol`：18 个命令、JSON envelope、稳定错误码与版本约定 | 宿主 / 语言桥接入者 | 0.7 预览（`protocol_version=1`） |
+| [协议参考](PROTOCOL.md) | 独立 `agfm-core-protocol`：19 个命令、JSON envelope、稳定错误码与版本约定 | 宿主 / 语言桥接入者 | v2 预览（`protocol_version=2`；crate 0.2.0） |
 | [运行与数据](OPERATIONS.md) | 配置、目录布局、持久化保证、体检、兼容、测试、限制 | 部署者 / 维护者 | 0.2.1 + 预览差异 |
 | [设计说明](DESIGN.md) | 架构、关键设计决策、不变量、测试策略与开放问题 | 维护者 | `main`（版本处已标注） |
 | [OS 方向](OS_DIRECTION.md) | 插件线 / 游戏线的反哺依据、版本排序与路线图 | 维护者 | 0.2.0–0.8 落地状态（0.3–0.8 未发布） |

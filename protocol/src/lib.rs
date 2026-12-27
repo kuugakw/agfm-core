@@ -13,19 +13,20 @@ use std::fmt;
 use std::path::Path;
 
 use agfm_core::{
-    ArchivalStats, ArchiveCategory, CoarseType, Config, ContextInfo, Episode, EpisodeHit,
-    EpisodeParticipantRole, EpisodeRequest, EpisodeSearchOptions, Evidence, KnowledgeDoc,
-    MemoryBranch, MemoryCheckpoint, MemoryError, MemoryHub, MemoryRestoreOptions,
+    ArchivalStats, ArchiveCategory, BatchReport, BatchWrite, CoarseType, Config, ContextInfo,
+    Episode, EpisodeHit, EpisodeParticipantRole, EpisodeRequest, EpisodeSearchOptions, Evidence,
+    KnowledgeDoc, MemoryBranch, MemoryCheckpoint, MemoryError, MemoryHub, MemoryRestoreOptions,
     MemoryRestoreReport, NamespaceInfo, Provenance, RememberRequest, RememberResult, RiskLevel,
     SearchHit, SearchMode, SearchOptions, StageOptions, StagingRecord, VerifyStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前 JSON 线协议版本。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
+/// 当前 JSON 线协议版本（v2）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
 ///
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
-pub const PROTOCOL_VERSION: u32 = 1;
+/// v2 相对于 v1 新增 `write_batch` 命令与 `quota_exceeded` 错误码；v1 请求被明确拒绝。
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// 引擎边界的稳定错误码；适合程序分支。`message` 只供日志 / 人读，不保证跨版本稳定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -39,6 +40,8 @@ pub enum ErrorCode {
     Config,
     /// 调用方传入了不合法的参数。
     InvalidInput,
+    /// 0.8 的显式配额拒绝（仅 v2 起单独暴露；v1 中不存在此码）。
+    QuotaExceeded,
     /// workspace 已被另一个实例锁定。
     Locked,
     /// 找不到目标对象、检查点或分支。
@@ -67,6 +70,7 @@ impl ErrorCode {
             Self::Json => "json",
             Self::Config => "config",
             Self::InvalidInput => "invalid_input",
+            Self::QuotaExceeded => "quota_exceeded",
             Self::Locked => "locked",
             Self::NotFound => "not_found",
             Self::PermissionDenied => "permission_denied",
@@ -124,9 +128,7 @@ impl From<MemoryError> for EngineError {
             MemoryError::PermissionDenied(_) => ErrorCode::PermissionDenied,
             MemoryError::Corrupt(_) => ErrorCode::Corrupt,
             MemoryError::UnsupportedFormat(_) => ErrorCode::UnsupportedFormat,
-            // v1 的线错误码已冻结；0.8 的配额拒绝属于核心语义输入拒绝。
-            // 需要把配额与其他非法输入区分开的 Rust 宿主可直接使用原生 MemoryHub API。
-            MemoryError::QuotaExceeded(_) => ErrorCode::InvalidInput,
+            MemoryError::QuotaExceeded(_) => ErrorCode::QuotaExceeded,
         };
         Self::new(code, error.to_string())
     }
@@ -448,6 +450,46 @@ impl RecordEpisodeParams {
     }
 }
 
+/// `write_batch` 中的一条操作；JSON 使用内部标签 `op`（`remember` / `record_episode`）。
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum BatchWriteParams {
+    /// 一条知识写入，走核心 remember 的冲突 / 配额语义。
+    Remember {
+        /// 与独立 `remember` 命令相同的参数。
+        params: RememberParams,
+    },
+    /// 一条 Episode 记录，走核心因果 / 配额语义。
+    RecordEpisode {
+        /// 与独立 `record_episode` 命令相同的参数。
+        params: RecordEpisodeParams,
+    },
+}
+
+/// `write_batch` 的参数（v2 新增）；`writes` 必填，可以是空数组（不落盘）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WriteBatchParams {
+    /// 按顺序执行的批量写操作。
+    pub writes: Vec<BatchWriteParams>,
+}
+
+impl WriteBatchParams {
+    fn into_writes(self) -> Vec<BatchWrite> {
+        self.writes
+            .into_iter()
+            .map(|write| match write {
+                BatchWriteParams::Remember { params } => {
+                    BatchWrite::Remember(params.into_request())
+                }
+                BatchWriteParams::RecordEpisode { params } => {
+                    BatchWrite::RecordEpisode(params.into_request())
+                }
+            })
+            .collect()
+    }
+}
+
 /// `search_episodes` 的参数；所有过滤条件同时生效（AND）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SearchEpisodesParams {
@@ -636,6 +678,11 @@ pub enum EngineCommand {
         /// 事件检索参数。
         params: SearchEpisodesParams,
     },
+    /// 以单个核心事务顺序执行多条知识写入 / Episode 记录（v2 新增）。
+    WriteBatch {
+        /// 批量写参数。
+        params: WriteBatchParams,
+    },
     /// 往上下文窗口追加一条内容。
     ContextAdd {
         /// 上下文追加参数。
@@ -728,6 +775,11 @@ pub enum EngineReply {
     EpisodesSearched {
         /// 命中列表。
         hits: Vec<EpisodeHit>,
+    },
+    /// v2 的批量写结果；只在整批核心提交成功后返回。
+    BatchWritten {
+        /// 与输入同序的批量写报告。
+        report: BatchReport,
     },
     /// 上下文条目已追加。
     ContextAdded {
@@ -879,6 +931,10 @@ impl EngineMemory {
                 let (query, options) = params.into_parts();
                 let hits = self.hub.search_episodes(&query, &options)?;
                 EngineReply::EpisodesSearched { hits }
+            }
+            EngineCommand::WriteBatch { params } => {
+                let report = self.hub.write_batch(params.into_writes())?;
+                EngineReply::BatchWritten { report }
             }
             EngineCommand::ContextAdd { params } => {
                 let added = self.hub.add_to_context(&params.text, &params.source)?;

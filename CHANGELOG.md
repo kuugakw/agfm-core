@@ -4,6 +4,42 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 协议 v2：批量写与 quota_exceeded（协议包 0.2.0，未发版）
+
+来源：0.8 完成后的覆盖审计——协议 v1 只有 18 个命令，既不能调用 `write_batch`，又把核心配额拒绝藏在
+`invalid_input` 中。按协议自身的版本规则提升 ABI；这是协议包的变更，核心 `agfm-core` 实现、Cargo 版本与磁盘
+schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.15 / §3.16。
+
+### ABI 变更
+
+- `PROTOCOL_VERSION` 1 → **2**；协议包 `agfm-core-protocol` 0.1.0 → **0.2.0**（仍 `publish = false`，未发版）。
+  v1 请求 / 响应被明确拒绝（`unsupported_protocol_version`）；不提供多版本协商，不静默按新语义执行。
+- 新命令 `write_batch`：`params.writes` 为按序执行的操作数组，每项 JSON 为
+  `{"op":"remember","params":{...}}`（同 `remember` 参数）或 `{"op":"record_episode","params":{...}}`（同 `record_episode` 参数）。
+  公开类型 `WriteBatchParams` / `BatchWriteParams`；成功 `result.kind = "batch_written"`，带 `report: BatchReport { outcomes }`
+  （`remembered { result }` / `episode_recorded { episode }`，与输入同序）。空 `writes` 成功返回空 `outcomes` 且不落盘。
+  命令直接调用核心 `MemoryHub::write_batch`：单条仍走冲突闸门 / 命名空间 / 因果校验 / 配额；失败（含配额）整批回滚并返回普通错误信封；
+  受 `Config.quotas.max_batch_operations` 限制；只覆盖知识 / Episode，不是全 workspace 事务。
+- 新错误码 `ErrorCode::QuotaExceeded` → `"quota_exceeded"`；`MemoryError::QuotaExceeded` 在协议层现在单独映射到该码
+  （之前 v1 映射到 `invalid_input`），并覆盖批量写中的配额拒绝。`ErrorCode` 新增该枚举值。
+- 协议 v2 的命令数从 18 增至 **19**；其余 18 个命令、字段与语义不变。`EngineMemory::open_with_config` 仍把
+  `Config.quotas` 交给核心；`QuotaPolicy` 的修改本身仍通过 Rust 配置（协议不新增配额配置命令）。
+
+### 兼容性 / 迁移
+
+- **线协议破坏性升级**：协议 v1 客户端必须把 `protocol_version` 改为 2，并处理新增的 `quota_exceeded` 错误码；
+  不升级的 v1 请求会被拒绝。核心 `SCHEMA_VERSION` 仍为 6、核心 Cargo 版本仍为 0.2.1，未发布 0.2.1 不受影响。
+- 0.7 / 0.8 的历史 CHANGELOG 条目描述当时的状态（v1 18 个命令、配额映射 `invalid_input`）；当前契约以本条目与
+  [协议参考](docs/PROTOCOL.md) 为准。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**216** 项（core 211 项不变 + 协议 crate **5** 项集成测试；core 含 1 个文档测试）。
+  `protocol/tests/protocol.rs` 新增 v2 `write_batch` 测试：成功顺序结果、失败整批回滚、空批、缺 `writes` 的
+  `invalid_command`、v1 拒绝、配额 `quota_exceeded`；其余协议测试更新到 `protocol_version=2`。
+
 ## 未发布 · 0.8 写侧配额、批量写事务与 poisoned 加固（`main` 预览，未随 0.2.1 发布）
 
 来源：路线图 0.8（游戏线有界状态 / 恢复隔离经验在 core 的通用化）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.16，
@@ -366,7 +402,7 @@
 
 ## agfm-core 0.2.1 — 2026-12-27 · 共同底座对齐：从游戏线回灌通用加固
 
-> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.8 开发内容不包含在本发布内。
+> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.8 及协议 v2 开发内容不包含在本发布内。
 
 `agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块。本轮逐文件对账游戏线 `df075b2`（0.8.1 之后）
 与 core 0.2.0 的共享模块，把**不带游戏语义**的通用修复回灌 core。共享模块清单、回灌约定与未跟进差异见
