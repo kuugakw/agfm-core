@@ -925,8 +925,9 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 2. **性能**：索引仍全量内存；全语料 df / total_len 已增量缓存，BM25 / 哈希向量候选已由 postings 缩小（0.8 补齐），
-   并补了可重复的 2000 文档检索冒烟基准（`examples/retrieval_bench.rs`，见运行说明）；但外部向量仍全量候选、
-   每个候选仍逐篇打分；分块 / LRU / 万级与十万级吞吐压测仍未做；
+   并补了可重复的 2000 文档检索冒烟基准（`examples/retrieval_bench.rs`，见运行说明），另做过一次 10000 文档 /
+   50 查询的查询延迟冒烟（建库约 360s，BM25 平均约 22ms）；但外部向量仍全量候选、每个候选仍逐篇打分；
+   逐条 remember 的冲突闸门仍全量扫描已有文本 / 词集合，建库成本呈非线性；分块 / LRU / 十万级与稳定吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 251 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
