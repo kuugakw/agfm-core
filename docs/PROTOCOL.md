@@ -3,7 +3,7 @@
 > 面向宿主 / 语言桥的接入者。文档总索引见 [docs/README](README.md)；
 > 功能语义见 [使用手册](USAGE.md)，CLI 见 [CLI 参考](CLI.md)。
 
-**状态**：独立的 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml)（包版本 `0.6.0`，`publish = false`，未发布），
+**状态**：独立的 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml)（包版本 `0.7.0`，`publish = false`，未发布），
 当前线协议 **`protocol_version = 5`**。这是 `main` 预览，不属于 crates.io 0.2.1 发布；
 核心包 `agfm-core` 的 Cargo 版本仍为 `0.2.1`。
 0.7 引入协议 v1（18 个命令）；v2 增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 增加
@@ -93,14 +93,20 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 `MemoryHub::session(token)` 验证令牌可以创建会话，之后每条 `execute` / `execute_json` 都重新经核心
 `MemorySession` 校验当前权利、命名空间与撤销状态；令牌撤销 / 过期后后续命令被拒绝。同一 workspace 仍只有一个持有者。
 
-该句柄不暴露 `hub()`，只接受令牌可授权范围内的知识与 Episode 单条命令：
-`remember`、`recall`、`get_knowledge`、`list_knowledge`、`confirm_knowledge`、`record_episode`、`search_episodes`。
+该句柄不暴露 `hub()`，只接受令牌可授权范围内的知识与 Episode 单条命令及 `write_batch`：
+`remember`、`recall`、`get_knowledge`、`list_knowledge`、`confirm_knowledge`、`record_episode`、`search_episodes`、`write_batch`。
 每次调用都会走核心的权限检查与访问审计：越权命名空间 / 文档返回 `permission_denied`；`recall` / `search_episodes`
 只返回令牌可读的 `hits`，协议结果不携带核心 `SearchOutcome.hidden`，因此不会把未授权命中的数量回给调用方。
 读写 / 确认仍取决于令牌的 `AccessRight`；缺少 `Write` / `Confirm` 时对应命令被核心拒绝。
 
 宿主管理命令（`status`、配额读写、`get_workspace_usage`、`stage`、`archive`、`create_namespace`、`context_*`、
-`checkpoint_*`）以及 `write_batch` 在此句柄下一律返回 `permission_denied`（批次暂不能按令牌逐项授权）。
+`checkpoint_*`）在此句柄下仍一律返回 `permission_denied`。
+
+`write_batch` 在受限句柄下先由核心 `MemorySession` **逐项预检**后才调用同一个核心批事务：`remember` / `record_episode`
+按目标命名空间与 ID 检查 `write` 并要求命名空间存在；删除一项时，若目标在批开始前存在则按其实际命名空间检查 `write`，
+不存在则与单条删除一样是成功的 `removed:false`、不要求权限。任何一项越权都在写盘前整批返回 `permission_denied`，
+不会留下部分写入；全部预检通过后仍受核心的冲突闸门、因果校验、`max_batch_operations`、配额、`.agfm-batch-tx`
+回滚 / 恢复约束，outcome 与全权 `write_batch` 相同。`write` 权利包含删除，不需要 `confirm`；批次仍只覆盖知识与 Episode。
 线格式与 `protocol_version = 5` 没有新增字段或命令；只是 Rust API 的可选最小授权入口。
 `execute_json` / `encode_command` 的版本、信封与错误规则和 `EngineMemory` 相同。该边界不阻止宿主的其它代码或
 同一进程内其它 API 持有完整 `MemoryHub`，也不提供操作系统沙箱 / 线程安全 / C ABI。
@@ -266,7 +272,7 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
   （21 → 22 个命令）；v5 相对 v4 为 `write_batch` 增加 `remove_knowledge` / `remove_episode` 操作与对应 outcome
   （命令数仍 22）。v1 / v2 / v3 / v4 请求 / 响应现在因版本不匹配被拒绝，
   不提供多版本协商。响应的 `protocol_version` 和 `op` / `kind` / `params` / 结果字段名一起构成契约。
-- 协议 crate 的包版本（当前 `0.6.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
+- 协议 crate 的包版本（当前 `0.7.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
 - 向现有命令集合新增命令、字段或枚举值都是线协议变更，需提升 `PROTOCOL_VERSION` 并同步更新本文件与测试；
   在发布前可调整实现细节，但不得悄悄改变已记录的字段 / 错误码含义。
 - `encode_command` 是规范请求编码器（总会加入 `protocol_version`）；`parse_envelope` 只返回成功信封的 `result`，

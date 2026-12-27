@@ -5,8 +5,9 @@ mod common;
 use std::fs;
 
 use agfm_core::{
-    AccessAuditKind, AccessRight, GrantRequest, MemoryError, RememberRequest, RememberStatus,
-    SearchOptions, SearchOutcome, DEFAULT_NAMESPACE, SCHEMA_VERSION,
+    AccessAuditKind, AccessRight, BatchWrite, EpisodeRequest, GrantRequest, MemoryError,
+    RememberRequest, RememberStatus, SearchOptions, SearchOutcome, DEFAULT_NAMESPACE,
+    SCHEMA_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -780,4 +781,109 @@ fn legacy_schema_v1_workspace_is_migrated_to_default_namespace() {
     drop(hub);
     let report = agfm_core::diagnose_workspace(dir.path());
     assert!(report.healthy, "{:?}", report.issues);
+}
+
+#[test]
+fn session_write_batch_preflights_every_operation_before_committing() {
+    let dir = temp_workspace();
+    let token = {
+        let mut hub = open_hub(&dir);
+        hub.create_namespace("alpha").unwrap();
+        hub.create_namespace("beta").unwrap();
+        hub.remember(
+            RememberRequest::new("alpha 原有知识", "facts")
+                .doc_id("alpha_old")
+                .namespace("alpha"),
+        )
+        .unwrap();
+        hub.remember(
+            RememberRequest::new("beta 保护知识", "facts")
+                .doc_id("beta_old")
+                .namespace("beta"),
+        )
+        .unwrap();
+        hub.grant_capability(
+            GrantRequest::new("batch-writer")
+                .right(AccessRight::Write)
+                .namespace("alpha"),
+        )
+        .unwrap()
+        .token
+    };
+    let mut hub = open_hub(&dir);
+    let mut session = hub.session(&token).unwrap();
+    let report = session
+        .write_batch(vec![
+            BatchWrite::Remember(
+                RememberRequest::new("权限内批写", "facts")
+                    .doc_id("alpha_new")
+                    .namespace("alpha"),
+            ),
+            BatchWrite::RecordEpisode(
+                EpisodeRequest::new(10, "权限内事件")
+                    .episode_id("alpha_event")
+                    .namespace("alpha"),
+            ),
+            BatchWrite::RemoveKnowledge {
+                doc_id: "alpha_old".to_string(),
+            },
+            BatchWrite::RemoveKnowledge {
+                doc_id: "missing_k".to_string(),
+            },
+            BatchWrite::RemoveEpisode {
+                episode_id: "missing_e".to_string(),
+            },
+        ])
+        .unwrap();
+    assert_eq!(report.outcomes.len(), 5);
+    assert!(matches!(
+        &report.outcomes[0],
+        agfm_core::BatchOutcome::Remembered { .. }
+    ));
+    assert!(matches!(
+        &report.outcomes[1],
+        agfm_core::BatchOutcome::EpisodeRecorded { .. }
+    ));
+    assert!(matches!(
+        &report.outcomes[2],
+        agfm_core::BatchOutcome::KnowledgeRemoved { removed: true, .. }
+    ));
+    assert!(matches!(
+        &report.outcomes[3],
+        agfm_core::BatchOutcome::KnowledgeRemoved { removed: false, .. }
+    ));
+    assert!(matches!(
+        &report.outcomes[4],
+        agfm_core::BatchOutcome::EpisodeRemoved { removed: false, .. }
+    ));
+
+    // 第一项允许、第二项删除 beta 被拒绝：预检在任何写盘前失败，第一项不得落盘。
+    let denied = session.write_batch(vec![
+        BatchWrite::Remember(
+            RememberRequest::new("不应落盘", "facts")
+                .doc_id("alpha_rollback")
+                .namespace("alpha"),
+        ),
+        BatchWrite::RemoveKnowledge {
+            doc_id: "beta_old".to_string(),
+        },
+    ]);
+    assert!(matches!(denied, Err(MemoryError::PermissionDenied(_))));
+    drop(session);
+    assert!(hub.get_knowledge("alpha_rollback").is_none());
+    assert!(hub.get_knowledge("beta_old").is_some());
+    assert!(hub.get_knowledge("alpha_new").is_some());
+    assert!(hub.get_knowledge("alpha_old").is_none());
+    assert!(hub.get_episode("alpha_event").is_some());
+
+    // alpha 的写令牌也不能向 beta 批写。
+    let mut session = hub.session(&token).unwrap();
+    let denied_beta = session.write_batch(vec![BatchWrite::Remember(
+        RememberRequest::new("越权批写", "facts")
+            .doc_id("beta_new")
+            .namespace("beta"),
+    )]);
+    assert!(matches!(denied_beta, Err(MemoryError::PermissionDenied(_))));
+    drop(session);
+    assert!(hub.get_knowledge("beta_new").is_none());
 }

@@ -33,6 +33,7 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::batch::{BatchReport, BatchWrite};
 use crate::episode::{
     Episode, EpisodeCorrection, EpisodeRequest, EpisodeSearchOptions, EpisodeSearchOutcome,
 };
@@ -1064,6 +1065,59 @@ impl<'a> MemorySession<'a> {
         };
         self.check(AccessRight::Write, &episode.namespace, Some(episode_id))?;
         self.hub.episodes.remove(episode_id)
+    }
+
+    /// 在一个核心批事务中写入 / 删除知识或 Episode，并先逐项校验令牌的 `write` 权利。
+    ///
+    /// 预检覆盖每一项目标：`Remember` / `RecordEpisode` 按请求的命名空间与 ID 检查 `write` 并要求命名空间存在；
+    /// `RemoveKnowledge` / `RemoveEpisode` 对“批开始前已存在”的目标按其实际命名空间检查，目标不存在时与单条
+    /// `remove*` 一样是成功的 `removed:false`，不要求权限。只有全部预检通过才会调用核心 [`MemoryHub::write_batch`]，
+    /// 因此权限拒绝不会产生部分写入；之后仍享受整批回滚、配额与长度限制。`max_batch_operations` 等核心校验在
+    /// 预检之后由 `write_batch` 执行。空批不检查任何权限并返回空报告。
+    ///
+    /// 这是知识 + Episode 的有限批事务，不覆盖其它层；`write` 权利包含删除，不需要 `confirm`。
+    pub fn write_batch(&mut self, writes: Vec<BatchWrite>) -> Result<BatchReport> {
+        for write in &writes {
+            match write {
+                BatchWrite::Remember(request) => {
+                    self.check(
+                        AccessRight::Write,
+                        &request.namespace,
+                        request.doc_id.as_deref(),
+                    )?;
+                    self.hub.access.require_namespace(&request.namespace)?;
+                }
+                BatchWrite::RecordEpisode(request) => {
+                    self.check(
+                        AccessRight::Write,
+                        &request.namespace,
+                        request.episode_id.as_deref(),
+                    )?;
+                    self.hub.access.require_namespace(&request.namespace)?;
+                }
+                BatchWrite::RemoveKnowledge { doc_id } => {
+                    let namespace = self
+                        .hub
+                        .knowledge
+                        .get(doc_id)
+                        .map(|doc| doc.namespace.clone());
+                    if let Some(namespace) = namespace {
+                        self.check(AccessRight::Write, &namespace, Some(doc_id))?;
+                    }
+                }
+                BatchWrite::RemoveEpisode { episode_id } => {
+                    let namespace = self
+                        .hub
+                        .episodes
+                        .get(episode_id)
+                        .map(|episode| episode.namespace.clone());
+                    if let Some(namespace) = namespace {
+                        self.check(AccessRight::Write, &namespace, Some(episode_id))?;
+                    }
+                }
+            }
+        }
+        self.hub.write_batch(writes)
     }
 
     /// 创建或更新一个概念；需要目标命名空间的 `write` 权利。

@@ -1065,7 +1065,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
         &mut scoped,
         json!({
             "protocol_version": 5, "op": "remember",
-            "params": {"text": "权限内新知识", "category": "lore", "doc_id": "alpha_new", "namespace": "alpha"}
+            "params": {"text": "苹果香蕉樱桃", "category": "lore", "doc_id": "alpha_new", "namespace": "alpha"}
         }),
     );
     assert_eq!(allowed_write["ok"], true, "remember={allowed_write}");
@@ -1101,12 +1101,70 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
             "{op}: {denied}"
         );
     }
-    let denied_batch = scoped_call(
+    let empty_batch = scoped_call(
         &mut scoped,
         json!({"protocol_version": 5, "op": "write_batch", "params": {"writes": []}}),
     );
+    assert_eq!(empty_batch["ok"], true, "empty batch={empty_batch}");
+    assert_eq!(
+        empty_batch["result"]["report"]["outcomes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let allowed_batch = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 5, "op": "write_batch",
+            "params": {"writes": [
+                {"op": "remember", "params": {"text": "量子纠缠实验", "category": "lore", "doc_id": "alpha_batch", "namespace": "alpha"}},
+                {"op": "remove_knowledge", "params": {"doc_id": "alpha_doc"}},
+                {"op": "remove_episode", "params": {"episode_id": "alpha_event"}},
+                {"op": "remove_knowledge", "params": {"doc_id": "missing_k"}}
+            ]}
+        }),
+    );
+    assert_eq!(allowed_batch["ok"], true, "batch={allowed_batch}");
+    let outcomes = allowed_batch["result"]["report"]["outcomes"]
+        .as_array()
+        .unwrap();
+    assert_eq!(outcomes.len(), 4);
+    assert_eq!(outcomes[0]["kind"], "remembered");
+    assert_eq!(outcomes[1]["kind"], "knowledge_removed");
+    assert_eq!(outcomes[1]["removed"], true);
+    assert_eq!(outcomes[2]["kind"], "episode_removed");
+    assert_eq!(outcomes[2]["removed"], true);
+    assert_eq!(outcomes[3]["kind"], "knowledge_removed");
+    assert_eq!(outcomes[3]["removed"], false);
+
+    // 第一项本来允许，第二项删除 beta 被拒绝：整批在预检阶段拒绝，第一项也不得写入。
+    let denied_batch = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 5, "op": "write_batch",
+            "params": {"writes": [
+                {"op": "remember", "params": {"text": "不应落盘", "category": "lore", "doc_id": "alpha_rollback", "namespace": "alpha"}},
+                {"op": "remove_knowledge", "params": {"doc_id": "beta_doc"}}
+            ]}
+        }),
+    );
     assert_eq!(denied_batch["ok"], false);
     assert_eq!(denied_batch["error"]["code"], "permission_denied");
+    let listed_after = scoped_call(
+        &mut scoped,
+        json!({"protocol_version": 5, "op": "list_knowledge"}),
+    );
+    let docs_after = listed_after["result"]["docs"].as_array().unwrap();
+    assert_eq!(docs_after.len(), 2, "list={listed_after}");
+    let ids: Vec<&str> = docs_after
+        .iter()
+        .map(|doc| doc["doc_id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"alpha_new"));
+    assert!(ids.contains(&"alpha_batch"));
+    assert!(!ids.contains(&"alpha_rollback"));
 
     let bad_version: Value =
         serde_json::from_str(&scoped.execute_json(r#"{"protocol_version":4,"op":"status"}"#))

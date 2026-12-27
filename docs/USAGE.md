@@ -8,9 +8,9 @@
 - **0.2.1（已发布）**：crates.io 与 GitHub Release `agfm-core-v0.2.1`（发布提交 `d2b3ee0`，磁盘 schema 2）。见第 1–9 节。
 - **`main` 预览（未发布）**：0.3 生命周期、0.4 Episode、0.5 概念关系图、0.6 全量记忆检查点与时间线分支（schema 6）。见第 10–13 节。
   它们**不在 crates.io 0.2.1 / 该 GitHub Release 内**，核心 Cargo 版本只是为了开发仍保持 0.2.1。
-- **0.7 引入、当前 v5 的宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.6.0，`protocol_version = 5`）** 不是新的存储层，
-  不改变磁盘 schema；仅持能力令牌时用 Rust 侧 `ScopedEngineMemory`（不暴露 `MemoryHub`，只开放权限内的知识与
-  Episode 单条命令，管理命令与 `write_batch` 拒绝；不是操作系统沙箱）；见 [协议参考](PROTOCOL.md)。
+- **0.7 引入、当前 v5 的宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.7.0，`protocol_version = 5`）** 不是新的存储层，
+  不改变磁盘 schema；仅持能力令牌时用 Rust 侧 `ScopedEngineMemory`（不暴露 `MemoryHub`，开放权限内的知识与
+  Episode 单条命令及逐项预检的 `write_batch`，宿主管理命令拒绝；不是操作系统沙箱）；见 [协议参考](PROTOCOL.md)。
 - **0.8 预览（未发布）**：写侧资源配额、`knowledge + episodes` 的原子批量写 / 删事务与 poisoned 加固；见第 14 节。
   不改变磁盘 schema（仍为 6）。
 
@@ -268,6 +268,10 @@ Ok(())
   `session.get(doc_id)` 读到未授权命名空间的文档返回 `PermissionDenied`（不存在的 doc 仍是 `Ok(None)`）；
   `session.list(...)` 只列出可读命名空间。越权的 `remember / confirm / update_metadata / remove` 返回
   `MemoryError::PermissionDenied`（退出码 1），磁盘不变。`SearchOptions::namespace(...)` 指向未授权命名空间同样拒绝。
+  `session.write_batch(writes)` 先对批内每项做 `write` 预检：写入按目标命名空间与 ID，删除按批开始前已存在目标的
+  实际命名空间（不存在与单条删除同为 `Ok(removed:false)`、不要求权限）；任一项越权就在写盘前整批返回
+  `PermissionDenied`，不产生部分写入；全部通过后调用同一个 `MemoryHub::write_batch` 事务，仍受配额、长度、冲突、
+  因果与回滚 / 恢复约束。`write` 已包含删除，空批不检查权限并返回空报告。
 - **审计**：`access/audit.log` 追加 JSONL，`hub.access_audit()` 可读。
   `kind` 为 `namespace_created / capability_granted / capability_revoked / denied`；`denied` 记录令牌公开 ID、标签、
   尝试的权利、目标命名空间（若已知）与 `detail`（`right_not_granted / namespace_not_granted / invalid_token / revoked / expired`）。
@@ -685,6 +689,8 @@ Ok(())
   协议 v5 的 `write_batch` 命令调用同一个核心事务（受当前策略的 `max_batch_operations` 与写侧配额约束）：
   `BatchWriteParams` 支持 `remember` / `record_episode` / `remove_knowledge` / `remove_episode`，删除结果分别返回
   `knowledge_removed { doc_id, removed }` / `episode_removed { episode_id, removed }`；不存在是成功的 `removed:false`。
+  Rust 侧 `ScopedEngineMemory` 也开放 `write_batch`：经 `MemorySession::write_batch` 逐项预检，越权整批拒绝，
+  通过后走同一个核心事务；宿主管理命令仍不接受能力令牌。
 - **批事务边界**：只包含知识 / Episode 的写入与删除，不包含上下文、归档、访问审计、快照、图、决策、行为、检查点或
   其它 Store；空批是成功的空报告且不落盘；`max_batch_operations` 按输入条数在准备事务前检查（删除也计数）。
   批前备份是明文完整目录副本，大 workspace 上批量操作会有与涉及目录同量级的额外 I/O / 空间成本，不是批量 WAL / 增量日志。

@@ -1171,14 +1171,15 @@ impl EngineMemory {
 
 /// 带能力令牌作用域的协议句柄（0.8 补齐）。
 ///
-/// 与 [`EngineMemory`] 不同，它不暴露底层 [`MemoryHub`]，只允许令牌权限内的知识与 Episode 单条命令：
+/// 与 [`EngineMemory`] 不同，它不暴露底层 [`MemoryHub`]，只允许令牌权限内的知识与 Episode 操作：
 /// `remember` / `recall` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` /
-/// `record_episode` / `search_episodes`。每次执行都通过核心 [`agfm_core::MemorySession`] 重新校验权利与命名空间，
-/// 保留核心的审计与隐藏计数语义；协议结果只返回允许的命中，不暴露 `hidden`。
+/// `record_episode` / `search_episodes`，以及逐项预检的 `write_batch`。每次执行都通过核心
+/// [`agfm_core::MemorySession`] 重新校验权利与命名空间，保留核心的审计与隐藏计数语义；协议结果只返回允许的
+/// 命中，不暴露 `hidden`。批次预检覆盖每项写入 / 删除，整批预检失败时不会进入核心事务或产生部分写入。
 ///
 /// 这是**协议命令层的权限边界**，不是操作系统沙箱 / 进程隔离：令牌字符串由宿主持有，句柄仍独占 workspace 锁。
-/// 宿主管理命令（`status` / 配额 / workspace 占用 / `stage` / `archive` / 命名空间 / 上下文 / 检查点等）与
-/// `write_batch` 在此句柄下一律返回 `permission_denied`；需要完整能力时使用 [`EngineMemory`] 或原生 Rust API。
+/// 宿主管理命令（`status` / 配额 / workspace 占用 / `stage` / `archive` / 命名空间 / 上下文 / 检查点等）在此句柄下
+/// 一律返回 `permission_denied`；需要完整能力时使用 [`EngineMemory`] 或原生 Rust API。
 pub struct ScopedEngineMemory {
     engine: EngineMemory,
     token: String,
@@ -1210,7 +1211,7 @@ impl ScopedEngineMemory {
             .map_err(EngineError::from)
     }
 
-    /// 执行一条类型化命令；只接受令牌作用域内的知识与 Episode 单条命令。
+    /// 执行一条类型化命令；只接受令牌作用域内的知识与 Episode 单条命令及 `write_batch`。
     pub fn execute(&mut self, command: EngineCommand) -> Result<EngineReply, EngineError> {
         let reply = match command {
             EngineCommand::Remember { params } => {
@@ -1255,10 +1256,15 @@ impl ScopedEngineMemory {
                 let outcome = session.search_episodes(&query, &options)?;
                 EngineReply::EpisodesSearched { hits: outcome.hits }
             }
+            EngineCommand::WriteBatch { params } => {
+                let mut session = self.session()?;
+                let report = session.write_batch(params.into_writes())?;
+                EngineReply::BatchWritten { report }
+            }
             _ => {
                 return Err(EngineError::new(
                     ErrorCode::PermissionDenied,
-                    "令牌作用域协议句柄只允许知识与 Episode 单条命令；管理命令、其它层与 write_batch 不接受能力令牌"
+                    "令牌作用域协议句柄只允许权限内的知识与 Episode 单条命令及 write_batch；管理命令与其它层不接受能力令牌"
                         .to_string(),
                 ));
             }

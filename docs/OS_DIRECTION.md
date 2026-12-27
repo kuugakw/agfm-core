@@ -76,7 +76,7 @@
 | 旧数据零迁移兼容：缺省字段用 `#[serde(default)]`，旧请求 / 旧文件照常读 | core 已经有一份 v1 数据 | 0.2.0：旧知识 JSON 无 `namespace` → `default`；已写回归测试 |
 | 状态与审计不能只信内存；重启后不变量仍成立 | OS 的持久状态要经得起崩溃和重开 | 0.2.0：令牌、命名空间、审计全部落盘；重开仍校验；`doctor` 新增 `access` 层检查并 fail-closed |
 | 资源有上限，失败要有隔离（32 MiB / pending 1024 / poisoned 状态） | 防止模型驱动的小写入打爆内存 / 半恢复状态被继续写 | 0.6 预览的检查点恢复事务引入 poisoned；0.8 预览加入知识 / Episode 写侧配额（`QuotaPolicy`）、`write_batch` 有限写 / 删批事务并补齐 poisoned 的 `close` 检查；不是全局磁盘配额 |
-| 引擎无关的版本化命令协议（游戏线独立包 `agfm-engine-bridge`） | 通用内核需要给非 Rust 宿主一个稳定的 ABI | 0.7 引入、当前 v5 预览：独立 crate `agfm-core-protocol` 0.6.0（`publish=false`），`protocol_version=5`、稳定错误 `code`、22 个命令（含 `write_batch` 写入与删除、`quota_exceeded`、配额读写与 workspace 占用观测）；另有只开放权限内知识与 Episode 单条命令的 `ScopedEngineMemory` 令牌作用域句柄（不暴露 `MemoryHub`）；核心不依赖它。见 [PROTOCOL](PROTOCOL.md) |
+| 引擎无关的版本化命令协议（游戏线独立包 `agfm-engine-bridge`） | 通用内核需要给非 Rust 宿主一个稳定的 ABI | 0.7 引入、当前 v5 预览：独立 crate `agfm-core-protocol` 0.7.0（`publish=false`），`protocol_version=5`、稳定错误 `code`、22 个命令（含 `write_batch` 写入与删除、`quota_exceeded`、配额读写与 workspace 占用观测）；另有开放权限内知识与 Episode 单条命令及逐项预检 `write_batch` 的 `ScopedEngineMemory` 令牌作用域句柄（不暴露 `MemoryHub`）；核心不依赖它。见 [PROTOCOL](PROTOCOL.md) |
 | 生命周期、Episode、关系图、检查点、共同模块加固 | 这些机制不依赖游戏角色 / 回合等宿主语义 | 0.2.1 已回灌共享底座加固；0.3 生命周期、0.4 Episode、0.5 关系图、0.6 检查点已落地于 `main`（均未发布），详见 §6 |
 
 **没有进内核的是游戏领域接入，不是“因为来自游戏就不通用”**：具体角色卡、阵营声望、地点图数据、叙事摘要文本、回合提交与 `GameMemory` 存档包等是游戏宿主自己的领域层与整合方式；它们背后的通用机制（Episode、关系、检查点、生命周期、有界状态…）都在通用路线图上，其中 0.3–0.6 已落地于 `main` 预览（0.7 协议、0.8 资源边界见 §6）。

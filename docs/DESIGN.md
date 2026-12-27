@@ -576,7 +576,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 ### 3.15 版本化宿主命令协议（0.7 引入，当前 v5；`main` 上未发布）
 
 - **为什么独立包**：非 Rust 宿主需要一个稳定 ABI，但核心不应为适配层增加依赖。新 workspace 成员
-  `protocol/`（`agfm-core-protocol` 0.6.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
+  `protocol/`（`agfm-core-protocol` 0.7.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
   `exclude = ["protocol"]` 隔离发布物，workspace 默认成员包含两个包以便一起测试。没有第二套存储或业务校验。
 - **句柄**：`EngineMemory` 拥有 `MemoryHub` 与 workspace 独占锁；`open` / `open_with_config` 建立句柄，`hub()` 只读访问底层
   Hub。`execute(EngineCommand) -> Result<EngineReply, EngineError>` 是类型化入口；`execute_json` / `encode_command`
@@ -585,15 +585,19 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   不暴露 `hub()`。`open` 用 `MemoryHub::session(token)` 验证令牌可创建会话；之后每条 `execute` / `execute_json`
   重新借用核心 `MemorySession`，因此当前权利、命名空间、撤销 / 过期状态与访问审计都由核心逐条判定。
   它只接受 `remember` / `recall` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` / `record_episode` /
-  `search_episodes`；越权命名空间或文档返回 `permission_denied`，`recall` / `search_episodes` 的协议结果只含可读
-  `hits`、不携带核心的 `hidden` 计数。`status`、配额 / workspace 观测、`stage` / `archive`、命名空间、上下文、检查点等
-  宿主管理命令以及 `write_batch` 在此句柄下一律 `permission_denied`（批次暂不能逐项按令牌授权）。
-  协议包 0.6.0 是新增 Rust API 的次版本变化，`protocol_version` 仍为 5、22 个线命令与字段不变。
+  `search_episodes` / `write_batch`；越权命名空间或文档返回 `permission_denied`，`recall` / `search_episodes` 的
+  协议结果只含可读 `hits`、不携带核心的 `hidden` 计数。`status`、配额 / workspace 观测、`stage` / `archive`、
+  命名空间、上下文、检查点等宿主管理命令仍一律 `permission_denied`。
+  `MemorySession::write_batch` 先对批内每项做 `write` 预检：写入按目标命名空间与 ID，删除按批开始前已存在目标的
+  实际命名空间（不存在与单条删除同为成功 `removed:false`、不要求权限）；任何一项失败在写盘前整批返回
+  `permission_denied`，无部分写入。全部通过后调用同一个核心 `MemoryHub::write_batch` 事务，仍受冲突、因果、配额、
+  `max_batch_operations` 与回滚 / 恢复约束，outcome 与全权批次一致。协议包 0.7.0 是新增 Rust API / 能力的作用域
+  次版本变化，`protocol_version` 仍为 5、22 个线命令与字段不变。
 - **线模型**：请求对象显式包含 `protocol_version`、`op`（snake_case）和按需的 `params` 对象；无参数命令省略 `params`。
   响应是 `EngineEnvelope { protocol_version, ok, result?, error? }`；成功 `result` 用内部 `kind` 区分，参数与结果字段均为
   snake_case。线格式与字段契约统一在 [协议参考](PROTOCOL.md) 记录；Rust 类型是 `EngineCommand`、`EngineReply`、
   `EngineError`、`ErrorCode` 及 `*Params`。
-- **版本边界**：`PROTOCOL_VERSION = 5` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.2.1`、协议包版本 `0.6.0` 各自独立。
+- **版本边界**：`PROTOCOL_VERSION = 5` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.2.1`、协议包版本 `0.7.0` 各自独立。
   在反序列化业务命令 / 执行前先检查请求版本：缺失 / 非整数是 `invalid_command`，不同版本是
   `unsupported_protocol_version`；响应（包括错误响应）总回报当前版本。任何线格式或语义变化都提升协议版本；
   不允许在同一版本下悄悄改字段含义。v2 相对 v1 新增 `write_batch` 命令与 `quota_exceeded` 错误码；
@@ -628,7 +632,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   与 `quota_exceeded`，v3 `get_quota` / `set_quota_policy` 的策略回读、用量、运行时限制与非法策略不生效，
   v4 `get_workspace_usage` 的初始总占用、13 个区域、写入 / 检查点后字节增长与旧版本拒绝，以及
   v5 `write_batch` 的 `remove_knowledge` / `remove_episode`、缺失 ID `removed:false`、先删后失败整批恢复与 v4 拒绝，
-  以及 `ScopedEngineMemory` 的读写权利、命名空间隔离、隐藏命中不泄露、管理命令 / `write_batch` 拒绝与版本错误。
+  以及 `ScopedEngineMemory` 的读写权利、命名空间隔离、隐藏命中不泄露、权限内 `write_batch`、越权批次预检
+  不产生部分写入、管理命令拒绝与版本错误。
 
 ### 3.16 写侧配额、批量写 / 删事务与 poisoned 加固（0.8，`main` 上未发布）
 
@@ -693,7 +698,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `QuotaExceeded` 映射为独立 `quota_exceeded`；v3 再增加 `get_quota` / `set_quota_policy`；v4 再增加
   `get_workspace_usage`（0.8 的只读全 workspace 占用观测）；v5 为 `write_batch` 增加
   `remove_knowledge` / `remove_episode`，对应 outcome 为 `knowledge_removed` / `episode_removed`。
-  当前 `PROTOCOL_VERSION = 5`、协议包 0.6.0；v1 / v2 / v3 / v4 请求被拒绝（`unsupported_protocol_version`）。
+  当前 `PROTOCOL_VERSION = 5`、协议包 0.7.0；v1 / v2 / v3 / v4 请求被拒绝（`unsupported_protocol_version`）。
   `EngineMemory::open_with_config` 仍把传入的 `Config.quotas` 原样交给核心；v5 的运行时替换默认只作用于当前句柄、
   不写磁盘，重新打开以 `Config.quotas` 为准。若该原生配置启用 `Config.persist_quota_policy`，则运行时策略按上述
   `quota_policy.json` 规则持久化；持久化没有新增或改变配额命令的 JSON 字段。
@@ -756,8 +761,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 29. 依赖方向固定为 `agfm-core-protocol → agfm-core`；根包不依赖协议 crate，协议不拥有 Store、不新增磁盘格式。
     协议包版本、`PROTOCOL_VERSION`、核心包版本与磁盘 `SCHEMA_VERSION` 各自独立。
 30. `EngineMemory` 是宿主全权入口，不是安全沙箱；仅持令牌时使用 `ScopedEngineMemory`，它不暴露 `MemoryHub`，
-    只开放核心 `MemorySession` 已授权的知识与 Episode 单条命令，管理命令与 `write_batch` 一律拒绝。二者都不声称
-    C ABI / 线程安全 / 完整 API 覆盖，均不是操作系统沙箱或进程隔离。
+    只开放核心 `MemorySession` 已授权的知识与 Episode 单条命令及逐项预检的 `write_batch`，管理命令一律拒绝。
+    二者都不声称 C ABI / 线程安全 / 完整 API 覆盖，均不是操作系统沙箱或进程隔离。
 31. 配额在写入前检查：新知识 / Episode 的命名空间计数、单条与知识 + Episode 合计持久化 JSON 字节、批量操作数超限均为
     `MemoryError::QuotaExceeded` 且不改写磁盘 / 内存；默认 `QuotaPolicy` 全为 `None`，`Some(0)` 是非法配置。
 32. 配额不回写历史：已有超限 workspace 仍可打开、读取、检索、导出和删除；只有产生新记录或更新后的大小超限的写入会被拒绝。
@@ -816,10 +821,11 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
   还包括清空失败时自动快照回滚、同批重复 dedup 只归档一次、决策 ID 的 64 位格式检查、元数据更新 API 的
   设置 / 清空 / 无变化 / 非法输入、CLI `knowledge update`、活跃写者下独立 doctor 的 busy 状态，
   以及旧 workspace 标识仍可读写且体检健康。
-- 访问控制（0.2.0 新增 `tests/access_control.rs` 13 项 + `tests/cli_access.rs` 1 项）：命名空间校验 / 持久化 / 计数、
+- 访问控制（0.2.0 新增 `tests/access_control.rs` 13 项 + `tests/cli_access.rs` 1 项；0.8 为批量会话补 1 项）：命名空间校验 / 持久化 / 计数、
   跨命名空间冲突隔离与 `doc_id` 全局唯一、权利分离与蕴含、令牌校验 / 撤销 / 过期 / 篡改、重开保留与 secret 不落盘、
   审计、`clear_all` 保留保护配置、doctor 的 `access` 层与 fail-closed、v1 → v2 迁移、CLI 的 namespace / capability /
-  `--token` / `--namespace` / `hidden` JSON。
+  `--token` / `--namespace` / `hidden` JSON；`MemorySession::write_batch` 的权限内批写 / 批删、缺失目标
+  `removed:false`、越权批次在写盘前整体 `permission_denied`（第一项允许也不得落盘）与越权命名空间批写拒绝。
 - 共同底座回灌（0.2.1 新增 `tests/shared_core_regressions.rs` 12 项 + `util` / `staging` 单元 4 项）：损坏 / 错绑 / 碰撞文件拒绝覆盖、
   确认覆盖改自己的向量维度、检索选项先校验、超限上下文规范化、证据合并、doctor 的 ID↔文件名绑定与事务目录、只读锁文件、
   长文件名有界、快照绝对时间排序、改分类相似闸门。详见 [`SHARED_CORE.md`](SHARED_CORE.md)。
@@ -853,7 +859,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
   与旧版本请求被拒绝、v3 `get_quota` / `set_quota_policy` 的策略与用量回读、运行时限额和非法策略不生效，
   v4 `get_workspace_usage` 的初始占用、13 个区域、写入 / 检查点后的增长，以及 v4 请求被拒绝，
   v5 `write_batch` 的 `remove_knowledge` / `remove_episode`、缺失 ID `removed:false`、先删后失败整批恢复与 v4 拒绝，
-  以及 `ScopedEngineMemory` 的权限内读写、越权命名空间 / 文档拒绝、隐藏命中不泄露、宿主命令与 `write_batch` 拒绝。
+  以及 `ScopedEngineMemory` 的权限内读写、越权命名空间 / 文档拒绝、隐藏命中不泄露、权限内 `write_batch` 与
+  越权批次预检不产生部分写入、宿主管理命令拒绝。
 - 配额 / 批事务 / poisoned（0.8，未发布；新增 9 项）：`quota` 单元 1 + `batch` 单元 2 + `tests/quota_batch.rs` 6——
   每命名空间知识 / Episode 计数与隔离、达标后更新仍可用、超限旧数据可读可删、单条持久化字节上限与更新拒绝、
   批成功结果与失败整批回滚（含批内配额失败）、`max_batch_operations` 预检、回滚/重载后继续使用、preparing / committed
@@ -890,9 +897,9 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 2. **性能**：索引仍全量内存；全语料 df / total_len 已增量缓存，BM25 / 哈希向量候选已由 postings 缩小（0.8 补齐），
    但外部向量仍全量候选、每个候选仍逐篇打分；分块 / LRU / 万级与十万级吞吐压测仍未做；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 247 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 248 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
    尚无独立的残留清理 / 告警策略。
-5. **协议边界**：`ScopedEngineMemory` 目前只开放知识与 Episode 单条命令，尚不支持按令牌授权的 `write_batch`、
-   其它层或管理只读命令；没有 C ABI / 独立进程隔离 / 操作系统级安全沙箱。
+5. **协议边界**：`ScopedEngineMemory` 目前只开放知识与 Episode 单条命令及 `write_batch`，尚不支持其它层或
+   管理只读命令；没有 C ABI / 独立进程隔离 / 操作系统级安全沙箱。

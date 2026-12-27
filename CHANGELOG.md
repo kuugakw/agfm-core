@@ -4,6 +4,47 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · `MemorySession::write_batch`：令牌作用域内的原子批写 / 删
+
+来源：`ScopedEngineMemory` 刚开放时明确拒绝 `write_batch`，只给全权 `EngineMemory` 使用；只持能力令牌的调用方无法
+在同一原子批次里写 / 删知识与 Episode。本次在核心受限会话上补预检，并为协议受限句柄接通同一个批事务。
+
+### 新增
+
+- `MemorySession::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`（核心公开受限 API）：
+  - 批内每项先按令牌 `write` 权利预检：`Remember` / `RecordEpisode` 检查请求的命名空间与 ID 并要求命名空间存在；
+    `RemoveKnowledge` / `RemoveEpisode` 对批开始前已存在目标按其**实际命名空间**检查。
+  - 删除不存在的目标与单条 `remove*` 一样是 `Ok(removed:false)`，不要求权限；`write` 已包含删除，不需要 `confirm`。
+  - 任何一项越权都在写盘前整批返回 `MemoryError::PermissionDenied`，**不产生部分写入**；空批不检查权限并返回空报告。
+  - 全部预检通过后才调用核心 `MemoryHub::write_batch`，仍受冲突闸门、因果校验、`max_batch_operations`、写侧配额、
+    `.agfm-batch-tx` 整批回滚 / 恢复约束，`BatchReport.outcomes` 与全权批次一致。
+- 协议 `ScopedEngineMemory` 的 `execute` / `execute_json` 现在接受 `write_batch`：经 `MemorySession::write_batch`
+  逐项预检后调用同一个核心事务；返回结果仍是 v5 的 `batch_written { report }`。
+  宿主管理命令（`status`、配额读写、`get_workspace_usage`、`stage`、`archive`、命名空间、上下文、检查点等）
+  仍一律 `permission_denied`。
+- 协议 crate `0.6.0` → **`0.7.0`**（`Cargo.lock` 同步）；线协议 `protocol_version` 仍为 **5**，22 个命令 / 字段不变。
+  核心包 `0.2.1`、磁盘 schema `6` 不变。
+- 新增核心集成测试 `session_write_batch_preflights_every_operation_before_committing`：
+  权限内批写知识 / 记录 Episode / 删除已有知识与缺失目标（`removed:false`）、第一项允许但第二项删除 beta 被拒时
+  第一项也不落盘、以及向 beta 越权批写被拒。
+- 扩展协议已有 `scoped_handle_enforces_token_rights_and_rejects_host_commands`：空批成功、权限内批写 / 批量删除
+  知识 / Episode 的 outcomes、第一项允许但第二项越权的批次整批 `permission_denied` 且允许写入不落盘；管理命令仍拒绝。
+- 同步更新协议 / 使用 / 设计文档与测试计数。
+
+### 边界
+
+- 令牌作用域批次仍只覆盖知识 + Episode，不扩展到图、上下文、检查点等其它层；仍不提供按令牌授权的其它层或管理只读命令。
+- 预检按批开始前的知识 / Episode 状态取已有目标的命名空间；已有的 `MemorySession` 单条权限规则不变。批次仍不是
+  全 workspace 事务或操作系统沙箱。
+- 无新增线字段、命令或错误码；协议 v5 客户端不受影响。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**248** 项（core 237 项：55 单元 + 172 集成 + 10 文档；协议 crate 11 项：
+  9 集成 + 2 文档）。
+
 ## 未发布 · 协议 crate 新增 `ScopedEngineMemory` 能力令牌作用域句柄
 
 来源：`EngineMemory` 持有宿主全权的 `MemoryHub`，不能交给只应持有某个命名空间令牌的调用方；协议此前没有令牌
