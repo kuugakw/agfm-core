@@ -11,6 +11,8 @@
 //!   `sweep_lifecycle` 预览与应用、`reinforce_knowledge` 强化与复活（见 [`lifecycle`]）；
 //! - 0.4 起加入**通用事件记忆**：[`Episode`]、参与者角色、直接因果、撤回 / 更正、
 //!   显式巩固为知识（见 [`episode`] / [`consolidation`]）；
+//! - 0.5 起加入**概念关系图**：[`Concept`] / [`Relation`] / [`AssociationOptions`] 的有界多跳联想，
+//!   知识文档用 `concepts` 引用概念（见 [`graph`]）；
 //! - 完整文档见仓库 README、`docs/DESIGN.md` 与 `docs/OS_DIRECTION.md`。
 //!
 //! ```
@@ -51,6 +53,7 @@ pub mod decision;
 pub mod doctor;
 pub mod episode;
 pub mod error;
+pub mod graph;
 pub mod hub;
 pub mod knowledge;
 pub mod lifecycle;
@@ -82,6 +85,10 @@ pub use episode::{
     MIN_EPISODE_IMPORTANCE,
 };
 pub use error::{MemoryError, Result};
+pub use graph::{
+    AssociatedKnowledge, AssociationOptions, AssociationResult, Concept, ConceptHit,
+    ConceptRequest, GraphAssociation, GraphStore, Relation, RelationRequest,
+};
 pub use hub::{
     CleanupReport, HubStats, MemoryHub, FORMAT_NAME, LEGACY_FORMAT_NAME, SCHEMA_VERSION,
 };

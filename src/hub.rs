@@ -6,6 +6,7 @@
 //! - [`SnapshotStore`] 精确状态快照
 //! - [`KnowledgeStore`] 知识库 + 本地检索
 //! - [`EpisodeStore`] 通用事件记忆（0.4）
+//! - [`GraphStore`] 概念关系图与有界多跳联想（0.5）
 //! - [`DecisionStore`] 决策审查
 //! - [`BehaviorStore`] 行为三态
 //! - [`ContextWindow`] 有上界的上下文窗口
@@ -14,7 +15,7 @@
 //! 打开 workspace 时会获取操作系统级独占文件锁；同一个 workspace 只允许一个
 //! `MemoryHub` 实例（同进程 / 跨进程都会得到 [`MemoryError::Locked`]）。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -39,6 +40,10 @@ use crate::episode::{
     Episode, EpisodeCorrection, EpisodeHit, EpisodeRequest, EpisodeSearchOptions, EpisodeStore,
 };
 use crate::error::{MemoryError, Result};
+use crate::graph::{
+    AssociatedKnowledge, AssociationOptions, AssociationResult, Concept, ConceptRequest,
+    GraphStore, Relation, RelationRequest,
+};
 use crate::knowledge::{
     KnowledgeDoc, KnowledgeStore, KnowledgeUpdate, RememberRequest, RememberResult, RememberStatus,
     SearchHit, SearchOptions,
@@ -59,7 +64,8 @@ use crate::util;
 /// v3 起知识文档带生命周期字段（`importance / pinned / status / reinforcement_count /
 /// last_reinforced_at / ttl`）；旧二进制不识别它们，打开 v2 workspace 会先升级 meta 再读取。
 /// v4 起新增 `episodes/` 事件目录（通用事件记忆）；旧二进制不识别它，打开 v3 workspace 会先升级 meta。
-pub const SCHEMA_VERSION: u64 = 4;
+/// v5 起新增 `graph/` 概念关系图与知识文档的 `concepts` 引用字段；旧二进制不识别它们，打开 v4 会先升级 meta。
+pub const SCHEMA_VERSION: u64 = 5;
 /// 当前磁盘格式的标识名。
 pub const FORMAT_NAME: &str = "agfm-core";
 /// 更名前的磁盘格式标识。已有 workspace 继续可读，不需要手工改 `meta.json`。
@@ -69,12 +75,13 @@ const CLEAR_TX_DIR: &str = ".agfm-clear-tx";
 const CLEAR_TX_FORMAT: &str = "agfm-clear-transaction";
 const CLEAR_TX_VERSION: u32 = 1;
 /// clear_all 纳入同一事务的路径（相对 workspace）。meta.json 与文件锁不在其中。
-const CLEAR_TARGETS: [&str; 9] = [
+const CLEAR_TARGETS: [&str; 10] = [
     "staging",
     "archival",
     "snapshots",
     "knowledge",
     "episodes",
+    "graph",
     "workflow/behaviors",
     "workflow/reviews",
     "workflow/transitions.log",
@@ -269,6 +276,12 @@ pub struct HubStats {
     pub episodes: usize,
     /// 各命名空间的 Episode 数量。
     pub episodes_by_namespace: BTreeMap<String, usize>,
+    /// 概念节点总数。
+    pub concepts: usize,
+    /// 关系总数。
+    pub relations: usize,
+    /// 各命名空间的概念数量。
+    pub concepts_by_namespace: BTreeMap<String, usize>,
     /// 行为模式数量。
     pub behaviors: usize,
     /// 上下文窗口信息。
@@ -291,6 +304,7 @@ pub struct MemoryHub {
     snapshots: SnapshotStore,
     pub(crate) knowledge: KnowledgeStore,
     pub(crate) episodes: EpisodeStore,
+    pub(crate) graph: GraphStore,
     decisions: DecisionStore,
     behaviors: BehaviorStore,
     context: ContextWindow,
@@ -375,6 +389,7 @@ impl MemoryHub {
             config.hybrid_vector_weight,
         )?;
         let episodes = EpisodeStore::new(&workspace)?;
+        let graph = GraphStore::new(&workspace)?;
         let decisions = DecisionStore::new(&workspace, config.review_high_risk_only)?;
         let behaviors = BehaviorStore::new(&workspace)?;
         let context = ContextWindow::open(
@@ -392,6 +407,7 @@ impl MemoryHub {
             snapshots,
             knowledge,
             episodes,
+            graph,
             decisions,
             behaviors,
             context,
@@ -667,6 +683,139 @@ impl MemoryHub {
     /// 各知识分类的文档数。
     pub fn knowledge_stats(&self) -> BTreeMap<String, usize> {
         self.knowledge.category_stats()
+    }
+
+    // ------------------------------------------------------------------
+    // 概念关系图（0.5）：概念节点、有类型 / 权重关系、有界多跳联想
+    // ------------------------------------------------------------------
+
+    /// 创建或完整替换一个概念（保留 `created_at`）；目标命名空间必须已创建。
+    /// 同一 `concept_id` 不能跨命名空间复用 / 移动。
+    pub fn upsert_concept(&mut self, request: ConceptRequest) -> Result<Concept> {
+        self.access.require_namespace(&request.namespace)?;
+        self.graph.upsert_concept(request)
+    }
+
+    /// 按 ID 获取概念。
+    pub fn get_concept(&self, concept_id: &str) -> Option<&Concept> {
+        self.graph.get_concept(concept_id)
+    }
+
+    /// 列出概念（可按命名空间过滤），按概念 ID 排序。
+    pub fn list_concepts(&self, namespace: Option<&str>) -> Vec<Concept> {
+        self.graph.list_concepts(namespace)
+    }
+
+    /// 删除概念并级联删除所有引用它的关系；知识文档上的字符串引用保持不变（变为不可达）。
+    /// 返回是否确实删除了。
+    pub fn remove_concept(&mut self, concept_id: &str) -> Result<bool> {
+        self.graph.remove_concept(concept_id)
+    }
+
+    /// 新增关系，或更新同一 `(from, kind, to)` 三元组的权重 / 备注。两端必须在同一命名空间。
+    pub fn relate(&mut self, request: RelationRequest) -> Result<Relation> {
+        self.graph.relate(request)
+    }
+
+    /// 按精确 relation_id 删除关系。
+    pub fn unrelate(&mut self, relation_id: &str) -> Result<bool> {
+        self.graph.unrelate(relation_id)
+    }
+
+    /// 按 ID 获取关系。
+    pub fn get_relation(&self, relation_id: &str) -> Option<&Relation> {
+        self.graph.get_relation(relation_id)
+    }
+
+    /// 列出关系（可按命名空间过滤），按 relation_id 排序。
+    pub fn list_relations(&self, namespace: Option<&str>) -> Vec<Relation> {
+        self.graph.list_relations(namespace)
+    }
+
+    /// 概念节点总数。
+    pub fn concept_count(&self) -> usize {
+        self.graph.concept_count()
+    }
+
+    /// 关系总数。
+    pub fn relation_count(&self) -> usize {
+        self.graph.relation_count()
+    }
+
+    /// 各命名空间的概念数量。
+    pub fn concept_stats(&self) -> BTreeMap<String, usize> {
+        self.graph.namespace_stats()
+    }
+
+    /// 从查询文本（概念名 / ID / 别名 / 描述）或显式种子出发，沿关系做有界多跳联想。
+    ///
+    /// 只返回 `max_hops` 内有路径的概念（带最佳路径解释）；最终知识按
+    /// `AssociationOptions::namespace` 与生命周期状态（默认只要 Active）过滤，
+    /// 且只匹配与知识文档**同一命名空间**的概念引用。知识分数 = 命中概念的最高路径分。
+    pub fn associate(
+        &self,
+        query: &str,
+        options: &AssociationOptions,
+    ) -> Result<AssociationResult> {
+        self.associate_scoped(query, options, None)
+    }
+
+    /// 带令牌命名空间可见性集合的联想实现（`readable = None` 表示宿主全权）。
+    pub(crate) fn associate_scoped(
+        &self,
+        query: &str,
+        options: &AssociationOptions,
+        readable: Option<&BTreeSet<String>>,
+    ) -> Result<AssociationResult> {
+        let graph = self.graph.associate_scoped(query, options, readable)?;
+        let mut knowledge = Vec::new();
+        for doc in self.knowledge.list(None) {
+            if !crate::graph::knowledge_visible(&doc, options, readable) {
+                continue;
+            }
+            let mut matched: Vec<(String, f64)> = doc
+                .concepts
+                .iter()
+                .filter_map(|concept_id| {
+                    graph
+                        .concepts
+                        .iter()
+                        .find(|hit| {
+                            hit.concept.concept_id == *concept_id
+                                && hit.concept.namespace == doc.namespace
+                        })
+                        .map(|hit| (concept_id.clone(), hit.score))
+                })
+                .collect();
+            if matched.is_empty() {
+                continue;
+            }
+            matched.sort_by(|left, right| {
+                right
+                    .1
+                    .total_cmp(&left.1)
+                    .then_with(|| left.0.cmp(&right.0))
+            });
+            let score = matched[0].1;
+            knowledge.push(AssociatedKnowledge {
+                doc,
+                score,
+                matched_concepts: matched.into_iter().map(|(id, _)| id).collect(),
+            });
+        }
+        knowledge.sort_by(|left, right| {
+            right
+                .score
+                .total_cmp(&left.score)
+                .then_with(|| left.doc.doc_id.cmp(&right.doc.doc_id))
+        });
+        knowledge.truncate(options.top_k);
+        Ok(AssociationResult {
+            query: graph.query,
+            seed_concepts: graph.seed_concepts,
+            concepts: graph.concepts,
+            knowledge,
+        })
     }
 
     // ------------------------------------------------------------------
@@ -1223,6 +1372,7 @@ impl MemoryHub {
         self.archival.reset_after_clear();
         self.knowledge.reset_after_clear();
         self.episodes.reset_after_clear();
+        self.graph.reset_after_clear();
         self.behaviors.reset_after_clear();
         self.context.reset_after_clear();
         for dir in [
@@ -1231,6 +1381,7 @@ impl MemoryHub {
             "snapshots",
             "knowledge",
             "episodes",
+            "graph",
             "workflow/behaviors",
             "workflow/reviews",
         ] {
@@ -1255,6 +1406,9 @@ impl MemoryHub {
         let knowledge_docs = knowledge_by_category.values().sum();
         let episodes_by_namespace = self.episode_stats();
         let episodes = episodes_by_namespace.values().sum();
+        let concepts_by_namespace = self.concept_stats();
+        let concepts = concepts_by_namespace.values().sum();
+        let relations = self.relation_count();
         let behaviors = self.behaviors.list(None).len();
         let active_staging_file = self
             .staging
@@ -1270,6 +1424,9 @@ impl MemoryHub {
             knowledge_by_category,
             episodes,
             episodes_by_namespace,
+            concepts,
+            relations,
+            concepts_by_namespace,
             behaviors,
             context: self.context_info(),
             active_staging_file,

@@ -4,7 +4,8 @@
 >
 > 本文回答两个问题：**另外两条线（DSH 插件、游戏）已经验证过什么，值得搬进通用的 agfm-core？**
 > 以及 **“OS 方向”具体指什么、按什么顺序落地？** 0.2.0 落地的第一块是保护域：命名空间、能力令牌与访问审计；
-> 0.3（`main` 上未发布）落地第二块：生命周期与回收；0.4（同样未发布）落地第三块：通用事件记忆 Episode 与显式巩固。后续顺序见 §6。
+> 0.3（`main` 上未发布）落地第二块：生命周期与回收；0.4（同样未发布）落地第三块：通用事件记忆 Episode 与显式巩固；
+> 0.5（同样未发布）落地第四块：概念关系图与有界多跳联想。后续顺序见 §6。
 >
 > **本质上仍是通用记忆内核。** “OS 方向”是当前的**选题与排序方式**：按操作系统那层被长期验证的职责（隔离、回收、持久化、恢复、审计、稳定接口）来确定先做什么、把广度铺开；
 > 它不是新的领域定位，也不表示只为某类“OS 宿主”服务。正因为 OS 的覆盖面足够宽，**OS 需要的，插件、游戏、Agent、本地服务同样需要**。
@@ -30,7 +31,7 @@
 | 审计日志 | `access/audit.log`：签发、撤销、拒绝访问 | **0.2.0 已落地** |
 | 页回收 / 生命周期 | 重要度、强化、衰减、TTL、软归档（不删除） | 0.3 已落地（`main`，未发布） |
 | 进程记账 / 事件日志 | 通用 Episode：参与者、因果前置、更正与撤回、证据链巩固 | 0.4 已落地（`main`，未发布） |
-| 对象命名空间 / 符号链接 | 概念关系图：有类型关系与有界多跳联想 | 路线图 0.5 |
+| 对象命名空间 / 符号链接 | 概念关系图：有类型 / 权重关系、知识概念引用与有界多跳联想 | 0.5 已落地（`main`，未发布） |
 | 休眠 / 检查点 / fork | 全量记忆检查点、恢复、时间线分支 | 路线图 0.6 |
 | 系统调用 ABI | 引擎无关的**版本化 JSON 命令协议**（独立包，不进核心依赖） | 路线图 0.7 |
 | 资源配额与内核 panic | 每命名空间配额、批事务、回滚失败后的 poisoned 状态 | 路线图 0.8 |
@@ -146,10 +147,33 @@
 - 本次**没有做**：Episode 的知识式生命周期清扫（pinned / TTL / archived）、跨 Episode 因果闭包 / 图查询、自动巩固或 LLM 摘要、
   撤回 / 更正对已巩固知识的自动级联。设计见 [`DESIGN.md`](DESIGN.md) §3.12，用户文档见 README §11。
 
-### 0.5 — 概念关系图（来源：游戏线 `graph` 与插件关系图）
+### 0.5 — 概念关系图（已落地于 `main`，未发布；来源：游戏线 `graph` 与插件关系图）
 
 - 概念节点 + 有类型 / 权重关系 + 知识引用；有界多跳联想（带路径解释）；
 - 按命名空间可见性与生命周期状态过滤最终知识；不自动抽实体 / 不 LLM 发现。
+
+**落地结果（0.5，`main` 上未发布）**：
+
+- `src/graph.rs`：`Concept { concept_id, namespace, name, aliases, description, created_at, updated_at }`、
+  `ConceptRequest`（`.namespace / alias(es) / description`）；概念 ID 全 workspace 唯一、不能跨命名空间移动；
+  `Relation { relation_id, namespace, from, to, kind, weight, note, created_at, updated_at }` + `RelationRequest`；
+  有类型 / 权重 / 有向边，两端必须同命名空间、非自环、权重 `(0,1]`；同一 `(from, kind, to)` 更新、kind / 方向不同是另一条边；
+  `relation_id = rel_<sha256(namespace\nfrom\nkind\nto)[..24]>`；删除概念级联删除关系；
+- `graph/graph.json` 单文件原子写；`open` 对格式 / 版本 / 概念键 / 规范 relation_id / 端点 / 同命名空间校验 fail-closed（`Corrupt`）；
+  `doctor` 的 `graph` 层；`clear_all` 纳入 `graph/`；`HubStats` 新增 `concepts / relations / concepts_by_namespace`；schema 升为 **5**；
+- 知识引用概念：`KnowledgeDoc.concepts: Vec<String>`、`RememberRequest::{concept, concepts}`、`KnowledgeUpdate::{concepts, clear_concepts}`；
+  确认覆盖按完整写入语义重置 concepts；未知 / 跨命名空间引用不参与联想；
+- 有界多跳联想：`AssociationOptions { max_hops 默认 2（1..=8）, top_k 默认 10, hop_decay 默认 0.5, min_score 默认 0.05,
+  relation_kinds, seeds, namespace, include_archived }` → `GraphAssociation` / `AssociationResult`（`ConceptHit { concept, score, hops, path }`、
+  `AssociatedKnowledge { doc, score, matched_concepts }`）。文本种子按概念名 / ID / 别名 / 描述做词面匹配（1.0 / 0.9 / 0.75），显式种子 1.0；
+  边双向遍历、分数 = 种子分 × Π(边权 × hop_decay)、低于 `min_score` 剪枝、最多 `max_hops` 跳，同节点保留最高分路径；
+  最终知识只匹配与文档**同命名空间**且已到达的概念，按 `options.namespace`、`include_archived`（默认只要 Active）过滤，取最高分、`top_k` 截断；
+- 保护域扩展到图：`MemorySession::{upsert_concept, get_concept, list_concepts, remove_concept, relate, unrelate,
+  get_relation, list_relations, associate}`；概念 / 关系按自身 namespace 检查 read / write；受限 `associate` 只在令牌可读命名空间内播种 / 遍历 / 返回知识，
+  范围外显式种子与不存在同为 `NotFound`；不提供 hidden 计数；跨命名空间关系被拒绝；
+- CLI：`agfm graph concept upsert|get|list|remove`、`graph relation add|get|list|remove`、`graph associate <query>`（全部选项），
+  `remember --concept`、`knowledge update --concept / --clear-concepts`；`--token` 同样适用于 graph 命令；
+- 本次**没有做**：自动抽实体 / LLM 发现关系、通用图查询 / 最短路径 / 传递闭包、关系生命周期与历史、把 Episode 自动建成图。设计见 [`DESIGN.md`](DESIGN.md) §3.13，用户文档见 README §12。
 
 ### 0.6 — 全量检查点与分支（来源：游戏线 `checkpoint`）
 

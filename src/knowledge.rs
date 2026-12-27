@@ -94,6 +94,9 @@ pub struct KnowledgeDoc {
     /// 标签（也参与检索）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// 引用的概念 ID（概念关系图的联想入口；跨命名空间或未知的引用不参与联想）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub concepts: Vec<String>,
     /// 证据链。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
@@ -219,6 +222,8 @@ pub struct RememberRequest {
     pub confidence: Option<f64>,
     /// 标签。
     pub tags: Vec<String>,
+    /// 引用的概念 ID（不要求此刻已存在，未知 / 跨命名空间的引用不会参与联想）。
+    pub concepts: Vec<String>,
     /// 证据链。
     pub evidence: Vec<Evidence>,
     /// 可选外部 embedding；提供后该文档的向量通道只与传入 `query_vector` 的查询比较。
@@ -248,6 +253,7 @@ impl RememberRequest {
             verified: false,
             confidence: None,
             tags: Vec::new(),
+            concepts: Vec::new(),
             evidence: Vec::new(),
             vector: None,
             importance: DEFAULT_MEMORY_IMPORTANCE,
@@ -297,6 +303,22 @@ impl RememberRequest {
     /// 追加一个标签。
     pub fn tag(mut self, tag: impl Into<String>) -> Self {
         self.tags.push(tag.into());
+        self
+    }
+
+    /// 追加一个概念引用。
+    pub fn concept(mut self, concept_id: impl Into<String>) -> Self {
+        self.concepts.push(concept_id.into());
+        self
+    }
+
+    /// 追加多个概念引用。
+    pub fn concepts<I, S>(mut self, concepts: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.concepts.extend(concepts.into_iter().map(Into::into));
         self
     }
 
@@ -367,6 +389,8 @@ pub struct KnowledgeUpdate {
     pub confidence: Option<Option<f64>>,
     /// 完整替换标签列表；`Some(vec![])` 清空。
     pub tags: Option<Vec<String>>,
+    /// 完整替换概念引用；`Some(vec![])` 清空（见 [`Self::clear_concepts`]）。
+    pub concepts: Option<Vec<String>>,
     /// 完整替换证据链；`Some(vec![])` 清空。
     pub evidence: Option<Vec<Evidence>>,
     /// 外部向量更新；`Some(None)` 清空已有向量。
@@ -430,6 +454,22 @@ impl KnowledgeUpdate {
         S: Into<String>,
     {
         self.tags = Some(tags.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// 完整替换概念引用；空集合会清空。
+    pub fn concepts<I, S>(mut self, concepts: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.concepts = Some(concepts.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// 清空概念引用。
+    pub fn clear_concepts(mut self) -> Self {
+        self.concepts = Some(Vec::new());
         self
     }
 
@@ -988,6 +1028,7 @@ impl KnowledgeStore {
             verified: req.verified,
             confidence: req.confidence,
             tags: clean_tags(req.tags.clone()),
+            concepts: clean_tags(req.concepts.clone()),
             evidence: req.evidence.clone(),
             revision: 1,
             created_at: now.clone(),
@@ -1192,6 +1233,13 @@ impl KnowledgeStore {
             let tags = clean_tags(tags);
             if tags != doc.tags {
                 doc.tags = tags;
+                changed = true;
+            }
+        }
+        if let Some(concepts) = update.concepts {
+            let concepts = clean_tags(concepts);
+            if concepts != doc.concepts {
+                doc.concepts = concepts;
                 changed = true;
             }
         }
@@ -1859,6 +1907,7 @@ fn updated_doc(
     doc.verified = req.verified;
     doc.confidence = req.confidence;
     doc.tags = clean_tags(req.tags.clone());
+    doc.concepts = clean_tags(req.concepts.clone());
     // 确认改写正文不应抹掉历史证据：保留已有证据并与本次证据去重合并。
     // 需要显式清空时用 `update_metadata(..., KnowledgeUpdate::new().evidence(vec![]))`。
     doc.evidence = existing.evidence.clone();
@@ -1921,6 +1970,7 @@ mod tests {
             verified,
             confidence: None,
             tags: vec![],
+            concepts: vec![],
             evidence: vec![],
             revision: 1,
             created_at: "t".to_string(),

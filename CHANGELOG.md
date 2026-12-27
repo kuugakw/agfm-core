@@ -1,5 +1,82 @@
 # 更新记录
 
+## 未发布 · 0.5 概念关系图（`main` 上的开发内容，未改 Cargo 版本、未打 tag / 发版）
+
+来源：游戏线 `graph.rs` 与插件关系图经验的通用化（路线图 0.5）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.13，
+来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.5。
+
+### 新增
+
+- `src/graph.rs`：概念节点 + 有类型 / 权重的有向关系 + 有界多跳联想。
+  - `Concept { concept_id, namespace, name, aliases, description, created_at, updated_at }`；
+    `ConceptRequest::new(concept_id, name)` + `.namespace / alias(es) / description`；
+    `GraphStore::upsert_concept` 保留 `created_at`、完整替换 name / aliases / description；别名按规范化文本去重（丢弃空别名），描述 trim 后空 → `None`；
+    同一 `concept_id` 全 workspace 唯一，已属于其它命名空间时 `InvalidInput`（不能跨命名空间复用 / 移动）；
+  - `Relation { relation_id, namespace, from, to, kind, weight, note, created_at, updated_at }`；
+    `RelationRequest::new(from, to, kind)` + `.weight / note`（默认权重 1.0）；
+    `relate` 要求两端概念已存在且在同一命名空间、非自环、kind 非空、weight 有限且在 `(0, 1]`；
+    同一 `(from, kind, to)` 再次提交是更新 weight / note（保留 `relation_id` 与 `created_at`）；
+    `relation_id = rel_<sha256(namespace, from, kind, to)[..24]>`；方向不同 / kind 不同是另一条边；
+  - `remove_concept(concept_id)` 级联删除所有引用它的关系，删除不存在的概念返回 `false`；知识文档上的字符串引用保持不变（变为不可达）；
+    `unrelate(relation_id)` 只删关系、返回是否存在；
+  - 持久化 `graph/graph.json`：`{ format: "agfm-concept-graph", version: 1, concepts: {...}, relations: {...} }`，单文件原子写；
+    写入 / 删除先克隆状态、写盘成功后才替换内存；结构损坏、格式 / 版本不匹配、键与内嵌 ID / 派生 relation_id 不一致、
+    关系端点不存在 / 命名空间不一致时 `open` 返回 `Corrupt`（fail-closed）；`doctor` 的 `graph` 层只读报告同一套校验；
+  - `GraphStore::{get_concept, list_concepts(namespace), relate, unrelate, get_relation, list_relations(namespace),
+    concept_count, relation_count, namespace_stats}`。
+- `AssociationOptions`（`Default` + 链式 builder）：`max_hops`（默认 2，1..=8）、`top_k`（默认 10，>0）、
+  `hop_decay`（默认 0.5，`(0,1]`）、`min_score`（默认 0.05，`[0,1]`）、`relation_kinds`（只允许这些 kind 参与遍历，空 = 全部）、
+  `seeds`（显式种子概念 ID）、`namespace`（只在单个命名空间内联想，概念与最终知识都受限）、`include_archived`（最终知识是否含 Archived，默认 false）。
+  `validate()` 校验全部参数，失败 `InvalidInput` 且不遍历。
+- 有界多跳联想（`GraphStore::associate` / `associate_scoped`，`MemoryHub::associate`）：
+  - 文本种子：概念名 / 概念 ID / 别名 / 描述与查询规范化后完全相等 = 1.0；查询包含长度 ≥2 的词（term） = 0.9；
+    查询 token 全在词 token 内 = 0.75；显式种子固定 1.0，可与文本种子同时使用；不存在的种子 → `NotFound`；
+  - 遍历：边按**双向**走（方向保留在 `Relation.from/to` 中供解释）；每条边 `score ×= weight × hop_decay`；低于 `min_score` 的路径剪枝；
+    同一节点保留最高分路径；最多 `max_hops` 跳；`relation_kinds` 过滤遍历但不遮蔽种子本身；
+  - `ConceptHit { concept, score, hops, path: Vec<String> }`（种子 hops=0、path=[seed]；分数四舍五入到 4 位，按分数降序、概念 ID 升序）；
+    `GraphAssociation { query, seed_concepts, concepts }`；
+  - `associate_scoped(..., readable: Option<&BTreeSet<String>>)`：只有可读命名空间里的概念 / 关系能成为种子 / 路径节点；
+    范围外显式种子与不存在同样返回 `NotFound`，不泄露存在性。
+- 知识引用概念：`KnowledgeDoc.concepts: Vec<String>`（`#[serde(default, skip_serializing_if = "Vec::is_empty")]`）；
+  `RememberRequest.concept / concepts`、`KnowledgeUpdate.concepts / clear_concepts`（完整替换，空集合清空）。
+  `remember` 新写入按 `clean_tags` 规范化；确认覆盖按完整写入语义重置 concepts（与 tags 相同）；`unchanged` 的元数据补丁走 `KnowledgeUpdate`。
+  未知概念 / 其它命名空间概念的引用可以保存在文档里，但不参与联想（关联时只匹配与文档**同命名空间**且已到达的概念）。
+- `MemoryHub::associate(query, &options) -> AssociationResult`：
+  - 最终知识过滤：`options.namespace`（如设置）/ 生命周期 `include_archived`（默认只要 Active）/ （会话层）令牌可读命名空间；
+  - 每条知识的分数 = 它引用且已到达的同命名空间概念的最高路径分；`matched_concepts` 按分数降序、ID 升序；
+    知识按分数降序、doc_id 升序，最后截断到 `top_k`；
+  - `AssociatedKnowledge { doc, score, matched_concepts }`；
+    `AssociationResult { query, seed_concepts, concepts, knowledge }`。
+- `MemoryHub` 包装：`upsert_concept / get_concept / list_concepts / remove_concept / relate / unrelate / get_relation /
+  list_relations / concept_count / relation_count / concept_stats / associate`；`HubStats` 新增 `concepts`、`relations`、`concepts_by_namespace`；
+  `clear_all` 的 `CLEAR_TARGETS` 加入 `graph` 并在提交后清空 / 重建目录；schema 升到 **5**。
+- 访问控制扩展到概念图：`MemorySession::{upsert_concept, get_concept, list_concepts, remove_concept, relate, unrelate,
+  get_relation, list_relations, associate}`；按概念 / 关系自身的 `namespace` 检查 `read` / `write`（`relate` 需起点的写权并拒绝跨命名空间端点）；
+  `list_*` 静默过滤到可读命名空间；`get_*` 越权 `PermissionDenied`；受限 `associate` 只在可读命名空间内播种 / 遍历并只返回可读命名空间的最终知识，
+  不提供隐藏命中计数（与 `search` / `search_episodes` 的 `hidden` 不同，关联结果不包含未授权内容也不列其数量）。
+- CLI：`agfm graph concept upsert <id> <name> [--namespace NS] [--alias A]... [--description D]`、
+  `graph concept get <id>` / `list [--namespace NS]` / `remove <id>`；
+  `graph relation add <from> <to> --kind K [--weight W] [--note N]`、`graph relation get <relation_id>` / `list [--namespace NS]` / `remove <relation_id>`；
+  `graph associate <query> [--top-k N] [--max-hops N] [--hop-decay F] [--min-score F] [--seed ID]...
+  [--relation-kind K]... [--namespace NS] [--include-archived]`；
+  `remember ... --concept ID`、`knowledge update <doc_id> --concept ID... / --clear-concepts`。
+  全局 `--token` 现在也适用于 `graph` 命令（走 `MemorySession`）；`stats` 人类输出列出概念 / 关系数量。
+- doctor：新增 `graph` 层（概念键 / namespaced 名称、规范 relation_id、权重、端点存在与同命名空间检查）；只读。
+
+### 兼容性 / 迁移
+
+- **磁盘 schema 4 → 5**：`SCHEMA_VERSION = 5`，新增 `graph/` 目录与知识文档的 `concepts` 字段。旧 workspace 打开自动升级 meta；
+  0.4 之前的二进制会拒绝 v5，避免忽略图或丢失知识的概念引用。`clear_all` 现在也清空 `graph/`。
+- `KnowledgeDoc` 新增默认空字段，旧知识 JSON 无需迁移；`RememberRequest` / `KnowledgeUpdate` 新增字段（builder 用法，旧 struct literal 需补 `concepts`）。
+- Cargo 版本仍是 `0.2.1`（本轮只提交，不发版、不打 tag、不写发布说明）。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo run --example demo` 通过。
+- `cargo test`：**189** 项（47 单元 + 141 集成 + 1 文档）；本轮新增 9 项：`tests/graph.rs` 7 + `tests/cli_graph.rs` 2。
+
+---
+
 ## 未发布 · 0.4 通用事件记忆（`main` 上的开发内容，未改 Cargo 版本、未打 tag / 发版）
 
 来源：游戏线 `episode.rs` / `caused_by` / `participant_roles` / `consolidation.rs` 的通用化（路线图 0.4）。

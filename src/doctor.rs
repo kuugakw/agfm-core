@@ -779,6 +779,11 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
         &mut issues,
     );
     check_episode_fields(root, &episode_paths, &mut issues);
+    let (graph_checked, graph_issues) = crate::graph::diagnose(root);
+    checked += graph_checked;
+    for (path, message) in graph_issues {
+        push_issue(&mut issues, root, "graph", &path, None, message);
+    }
     let behaviors_dir = root.join("workflow").join("behaviors");
     let behavior_paths = list_files(root, &behaviors_dir, "json", "behaviors", &mut issues);
     check_bound_json_files::<Behavior>(

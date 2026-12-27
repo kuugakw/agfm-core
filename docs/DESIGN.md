@@ -28,7 +28,8 @@
 0.2.1 起把游戏线对与 core 共用的通用模块（staging / context / knowledge / snapshot / behavior / doctor / util / lock）
 做的加固回灌过来；共享模块清单、回灌约定与未跟进差异见 [`SHARED_CORE.md`](SHARED_CORE.md)。
 `main` 上还有未发布的 0.3 **生命周期与回收**（`src/lifecycle.rs` + 知识字段 + `sweep_lifecycle` / `reinforce_knowledge`）
-与 0.4 **通用事件记忆**（`src/episode.rs`、`src/consolidation.rs`），设计见 §3.11 / §3.12。
+、0.4 **通用事件记忆**（`src/episode.rs`、`src/consolidation.rs`）与 0.5 **概念关系图**（`src/graph.rs`、知识 `concepts` 引用），
+设计见 §3.11 / §3.12 / §3.13。
 
 ### 非目标（v0.1）
 
@@ -298,6 +299,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   打开 v2 workspace 会把 `meta.json` 的 `schema_version` 升到 3；0.2.x 二进制拒绝打开 v3，避免读入后写回丢掉生命周期字段。
 - **schema v4（0.4，未发布）**：`SCHEMA_VERSION = 4`，workspace 新增 `episodes/`（见 §3.12）；打开 v3 自动升 meta 到 4，
   0.4 之前的二进制（0.2.x / 0.3.x）拒绝打开 v4，避免忽略事件目录 / 字段。
+- **schema v5（0.5，未发布）**：`SCHEMA_VERSION = 5`，workspace 新增 `graph/graph.json`，`KnowledgeDoc` 新增
+  默认空的 `concepts: Vec<String>`（见 §3.13）；打开 v4 自动升 meta 到 5，0.5 之前的二进制拒绝 v5。
 - **CLI 边界**：全局 `--token` / `AGFM_TOKEN` 只让 `remember / recall / knowledge ...` 走 `MemorySession`；
   其它命令带令牌直接 `PermissionDenied`，`doctor` 同理。`recall --json` 带令牌输出 `{hits, hidden}`，不带令牌保持原数组。
 
@@ -407,8 +410,76 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   带 `--token` 的 `episode get|list|search|record|retract|correct|remove` 走 `MemorySession` 并按事件命名空间授权；
   `episode consolidate` 与 `lifecycle` 是宿主命令、带令牌拒绝；带令牌 `episode search --json` 输出 `{hits, hidden}`。
 - **不保证 / 未做**：Episode 暂无知识式的 `pinned / status=Archived / ttl` 生命周期清扫（`importance` 只用于排序与巩固阈值）；
-  撤回 / 更正不自动改写已经巩固的知识（知识仍带指向旧事件的证据，由宿主复核 / 归档）；无跨 Episode 因果闭包或图查询（0.5）；
+  撤回 / 更正不自动改写已经巩固的知识（知识仍带指向旧事件的证据，由宿主复核 / 归档）；无跨 Episode 因果闭包或自动建图查询（0.5 的概念关系图是独立概念层，不从 Episode 自动建边）；
   无自动巩固 / 摘要 / 实体抽取 / LLM；事件检索是词面的；单篇 JSON、全量内存索引，无百万级事件流性能保证。
+
+### 3.13 概念关系图与有界多跳联想（0.5，`main` 上未发布）
+
+来源：游戏线 `graph.rs`（概念 / 有类型权重边 / 路径解释）与插件关系图经验。core 的通用化：概念与关系都有 `namespace`
+（复用保护域），去掉视角 / 有效期 / 游戏时间；知识引用 `concepts` 是通用字段。只保存宿主显式给出的图，不自动抽实体、不调用 LLM。
+模型是“概念节点 + 有类型 / 权重 / 有向的边 + 知识文档对概念的引用”，提供有界多跳联想与可解释路径；
+最终知识按命名空间可见性与生命周期状态过滤。
+
+- **存储** `graph/graph.json`（`format = "agfm-concept-graph"`, `version = 1`）：
+  `{ format, version, concepts: BTreeMap<concept_id, Concept>, relations: BTreeMap<relation_id, Relation> }`，单文件 `write_json_atomic`。
+  `GraphStore` 构造时读取并做完整校验；格式 / 版本不对、概念键 / 内嵌 `concept_id` / 名称不一致或为空、namespace 非法、
+  关系键 / 内嵌 `relation_id` 不是规范派生值、端点非规范 trim、权重 / kind / 自环非法、端点不存在或命名空间不一致 → `Corrupt`（open fail-closed）。
+  所有写操作先克隆 maps → 写盘成功 → 才替换内存（写失败不改内存）；`remove_concept` 同步级联删除其关系。
+  `crate::graph::diagnose(root)` 供 `doctor` 只读报告同一套问题（`layer = "graph"`）。
+- **`Concept { concept_id, namespace, name, aliases, description, created_at, updated_at }`**（`namespace` 缺省 `default`）。
+  `ConceptRequest::new(concept_id, name)` + `.namespace / .alias / .aliases / .description`。`upsert_concept`：
+  `validate_namespace_name`、`concept_id` / `name` trim 后非空、别名 trim 后按 `text::canonical_text` 去重并丢弃空串、description trim 后空→None；
+  同 `concept_id` 已存在时必须同 namespace（否则 `InvalidInput`，不允许移动 / 跨命名空间复用），保留原 `created_at`，完整替换其余字段。
+  `concept_id` 全 workspace 唯一。`list_concepts(Option<&str>)` 按 ID 升序；`get_concept` trim 查；`remove_concept` 返回 bool；
+  知识文档的 `concepts` 字符串不随概念删除而改写（变不可达）。
+- **`Relation { relation_id, namespace, from, to, kind, weight, note, created_at, updated_at }`**。
+  `RelationRequest::new(from, to, kind)` + `.weight`（默认 1.0）/ `.note`。校验：from/to/kind trim 后非空、from != to、
+  weight 有限且 `(0, 1]`（否则 `InvalidInput`）；两个端点概念必须存在（`NotFound`）且同命名空间（`InvalidInput`）。
+  `relation_id = format!("rel_{}", &sha256("{namespace}\n{from}\n{kind}\n{to}")[..24])`；同一 `(from, kind, to)` 再次 relate 更新
+  weight / note（保留 relation_id / created_at）；不同 kind 或反向是不同边。`unrelate` 按精确 ID；`list_relations(Option<&str>)` 按 ID 升序。
+  关系存**方向**（from → to），但联想遍历把它当无向边（否则无法从种子向两边扩散）；返回的 Relation 字段保留原方向。
+- **知识引用概念**：`KnowledgeDoc.concepts: Vec<String>`（`#[serde(default, skip_serializing_if = "Vec::is_empty")]`，旧文档读为空）；
+  `RememberRequest` 新增 `concepts: Vec<String>` 与 `.concept / .concepts`；`RememberRequest::new` 初始化为空；
+  `KnowledgeUpdate` 新增 `concepts: Option<Vec<String>>` 与 `.concepts / .clear_concepts`。新文档 / 确认覆盖的 `updated_doc` 用 `clean_tags(req.concepts)`
+  （trim、去空、精确去重）；`update_metadata` 的 `Some(concepts)` 同样 `clean_tags` 后与实际不同才改 `changed` / revision / `metadata_updated`。
+  引用不要求此刻存在、不校验命名空间（可后建概念）；未知 / 跨命名空间的引用在联想时忽略。
+  （与 tags 一样，`remember` 返回 `unchanged` 不会应用请求元数据；要用 `update_metadata(KnowledgeUpdate::concepts(...))` 补引用。）
+- **`AssociationOptions`**：`max_hops` 默认 2（1..=8）、`top_k` 默认 10（>0）、`hop_decay` 默认 0.5（有限，(0,1]）、
+  `min_score` 默认 0.05（有限，[0,1]）、`relation_kinds`（空=所有；非空不能有空串，比较用 canonical kind）、
+  `seeds`（显式概念 ID，不能有空串）、`namespace: Option<String>`（限定单个命名空间）、`include_archived: bool`。
+  `validate()` 做全部检查；失败 `InvalidInput` 且不遍历。
+- **种子**：`associate_scoped(query, options, readable)` 先按 `scope_contains(ns)`（options.namespace 等于且 readable 含）过滤概念。
+  文本种子：对每个候选概念的 name / concept_id / aliases / description，`text::canonical_text(term)` 与 query canonical：
+  完全相等 1.0；term 字符数 ≥2 且 `query.contains(term)` 0.9；query token 非空且是 term token 集合的子集 0.75；取最高。空 query 无文本种子。
+  显式 seeds trim；不存在或不在当前 scope → `NotFound("种子概念不存在或不在当前范围内")`（与不存在不区分，防泄露）；否则种子分强制 1.0。
+  seed_concepts 排序输出。
+- **遍历**：`neighbor_relations` 只取 scope 内命名空间且 kind 允许的关系；frontier 初始是全部 0 跳 seed（按 ID 排序）；
+  最多 `max_hops` 轮：对 frontier 的每个节点，找其中 from/to 等于它的边（双向），邻点分数 = 当前分 × weight × hop_decay；
+  `score + 1e-12 < min_score` 或 `<= 0` 剪枝；只有分数比已有 reached 高（+1e-12）才更新并进入下一轮 frontier；
+  `hops = path.len()`（种子 path 长度 1 → 一跳的 hops=1），path 为最佳前缀 + 邻点；结果含种子。
+  `ConceptHit { concept, score: round4, hops, path }`，按分数降序、concept_id 升序；`GraphAssociation { query, seed_concepts, concepts }`。
+  `max_hops` 限制轮数（因此路径最长 max_hops 跳）；没有全局概念数上限（top_k 只截断知识）。
+- **最终知识**（`MemoryHub::associate_scoped`）：遍历 `knowledge.list(None)`，过滤为
+  `(include_archived || status == Active)` 且（options.namespace 若设置）namespace 等于它 且（readable 若 Some）包含它。
+  对每篇文档，取其 `concepts` 在 `graph.concepts`（已到达概念）中且 `hit.concept.namespace == doc.namespace` 的交集，记录（id, score）；
+  交集空 → 不关联（这是“按命名空间可见性过滤最终知识”，也防止跨命名空间概念引用借用匹配）。`matched_concepts` 按分数降序、ID 升序，
+  doc score = 其中最高分；知识结果按 score 降序、doc_id 升序，`truncate(top_k)`。
+  `AssociatedKnowledge { doc, score, matched_concepts }`，`AssociationResult { query, seed_concepts, concepts, knowledge }`。
+- **保护域**：`MemorySession::{upsert_concept, get_concept, list_concepts, remove_concept, relate, unrelate, get_relation,
+  list_relations, associate}`。`upsert_concept` 检查目标 namespace `write` + `require_namespace`；`get_concept` / `remove_concept` 先按存的
+  concept.namespace 检查 `read` / `write`；`list_concepts` 静默过滤 readable。`relate` 先查 from 并检查其 namespace `write`、确认 to 存在后交给
+  `GraphStore::relate`（跨命名空间端点 → `InvalidInput`，不越权写）；`unrelate` / `get_relation` 按 relation.namespace 检查；`list_relations` 过滤。
+  `associate`：options.namespace 若指定需其 `read`；把令牌 capability 的 `namespaces` 作为 readable 传给 `GraphStore::associate_scoped` 与最终知识过滤。
+  隐藏命名空间的概念不会成为种子 / 路径节点，也不会出现在最终知识；**不返回 hidden 计数**（与 search / search_episodes 的 hidden 不同）。
+- **Hub / stats / clear / schema / CLI**：`MemoryHub::{upsert_concept, get_concept, list_concepts, remove_concept, relate, unrelate,
+  get_relation, list_relations, concept_count, relation_count, concept_stats, associate}`；`HubStats` 新增 `concepts / relations / concepts_by_namespace`；
+  `CLEAR_TARGETS` 加入 `"graph"`（now 10 个）并在 `reset_after_clear_commit` 调 `GraphStore::reset_after_clear`（清 maps、重建空目录）；
+  `SCHEMA_VERSION = 5`。CLI `graph concept upsert|get|list|remove`、`graph relation add|get|list|remove`、
+  `graph associate <query>`（builder 选项 + `--seed` / `--relation-kind` / `--namespace` / `--include-archived`）；
+  `remember ... --concept ID`、`knowledge update ... --concept ID... / --clear-concepts`；`--token` 也适用于 graph 命令（走 MemorySession）；`stats` 人类输出列出概念 / 关系数量。
+- **不保证**：不自动抽实体 / LLM 发现关系；不是图数据库，没有通用图查询 / 最短路径 / 传递闭包，只有 ≤8 跳加权联想；
+  `top_k` 只限制最终知识，不限制到达概念数量；删除概念不清理知识引用；关系无生命周期 / 版本历史（删除不保留旧边）；
+  图整图载入内存与单个 JSON，规模目标是中小知识图，不是百万节点；文本种子是词面匹配；会话 `associate` 不提供 hidden 计数。
 
 ## 4. 不变量
 
@@ -441,6 +512,13 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     已撤回 / 已更正的事件不参与默认检索与自动巩固；替代事件强制留在旧事件命名空间。
 19. Episode 的每个 `MemorySession` 操作按事件自身的 `namespace` 检查权利（写需 `write`，读需 `read`）；`hidden` 只给数量、不泄露正文；
     批量巩固 / 生命周期清扫只是宿主 `MemoryHub` 能力。
+20. 概念 ID 全 workspace 唯一且不能跨命名空间移动；关系两端必须同命名空间且不能自环；`relation_id` 由 `(namespace, from, kind, to)` 唯一派生，
+    同三元组只更新 weight / note；删除概念级联删除关系，但知识的概念引用不改写。
+21. 图文件必须整体合法（格式 / 版本 / 键 / 派生 ID / 端点）才能打开；写入先克隆状态、写盘成功后才替换内存；`clear_all` 把 `graph` 纳入同一事务。
+22. 概念引用只在“已到达且与文档同命名空间”时计入知识分数；最终知识必须满足命名空间范围与 `include_archived` 生命周期过滤；
+    `associate` 的 `top_k` 只截断知识，路径始终带 seed → 概念的最佳路径与跳数。
+23. 会话的图操作按概念 / 关系自身 namespace 核验 `read` / `write`；`associate` 只能在令牌可读命名空间内播种 / 遍历 / 返回知识，
+    范围外显式种子与不存在相同（`NotFound`）；不返回 hidden 计数。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -452,7 +530,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
 | 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；无 LRU / chunk 评分 |
 | 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3（未发布）以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
-| 知识关系图 | 概念 + 8 种关系 + 多跳 | 未做；0.5 路线图（两条线都验证有价值，面向通用场景简化） |
+| 知识关系图 | 概念 + 类型化关系 + 多跳 | 0.5（未发布）以通用形式吸收：概念节点 + 有类型 / 权重边 + 知识 `concepts` 引用 + 有界多跳联想（带路径解释）；不预置游戏关系的 8 种领域枚举，kind 由宿主定义；见 §3.13 |
 | 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
 | 面板 / MCP / HTTP / SQLite / 本地模型 / 同步 / 修复 | DSH 平台能力 | 全部不做 |
 | 细节经验 | 大小写文件名冲突、索引去重、标签 / 分类入索引、内容归一化、删除不留幽灵命中、路径脱敏、原子写、锁、体检、“模型自述”测试 | 全部吸收并写入测试 |
@@ -464,7 +542,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - 单元测试贴着实现（47）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（132）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（141）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -487,8 +565,12 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - 通用事件记忆（0.4，未发布；新增 13 项）：`tests/episode.rs` 11 项 + `tests/cli_episode.rs` 2 项——事件字段 / 规范化 /
   重复 ID 拒绝覆盖 / 因果约束 / 角色；`EpisodeSearchOptions` 全过滤与空查询浏览；撤回幂等、默认隐藏与 `include_withdrawn`；
   更正的双向指针、保留旧原文、强制同命名空间、链式更正、相同参数幂等与中断后重试；显式巩固的证据幂等 / 同文复用 /
-  冲突只报告不确认 / 策略过滤与 `max_items` / `remember_from_episode` 约束；持久化 / `clear_all` / schema v4 / doctor；
+ 冲突只报告不确认 / 策略过滤与 `max_items` / `remember_from_episode` 约束；持久化 / `clear_all` / schema 升级 / doctor；
   受限会话与 hidden / 越权 / 审计；`episode` CLI 全流程与令牌边界。
+- 概念关系图（0.5，未发布；新增 9 项）：`tests/graph.rs` 7 项 + `tests/cli_graph.rs` 2 项——概念 CRUD / 命名空间 / 别名 / 跨命名空间同 ID 拒绝 /
+  删除级联；关系校验 / 更新 / 方向 / 精确删除；知识与概念引用（remember / update / clear / 确认覆盖重置）；加权多跳分数与路径 /
+  `max_hops` / `min_score` / kind 过滤 / 显式与文本种子；最终知识的命名空间 / 生命周期 / 同命名空间概念引用 / 排序 / `top_k`；
+  会话可见性与写权限 / 跨命名空间边拒绝 / 审计；持久化 / schema 5 / `clear_all` / doctor / fail-closed；`graph` CLI 与令牌边界。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
 - 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README 里的较长代码块目前由人工检查，
   没有接进 `cargo test`。
@@ -500,10 +582,10 @@ OS 职责顺序与来源映射见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6。简
 1. ~~**生命周期与回收（0.3）**~~（已在 `main` 落地，未发布）：重要度 / 强化 / 显式逻辑时钟衰减 / TTL / 软归档（游戏线 `lifecycle` + 插件）；
    不跑后台线程，`pinned` 跳过自动归档，使用反馈按文档所在命名空间记账。见 §3.11。
 2. ~~**通用事件记忆（0.4）**~~（已在 `main` 落地，未发布）：Episode、参与者角色、直接因果、更正 / 撤回、显式巩固（游戏线）；见 §3.12。
-3. **关系图（0.5）**：轻量概念 / 有类型关系 / 有界多跳，按命名空间可见性过滤（两条线）。
+3. ~~**关系图（0.5）**~~（已在 `main` 落地，未发布）：概念节点 + 有类型 / 权重关系 + 知识概念引用 + 有界多跳联想（带路径解释），按命名空间可见性与生命周期过滤（两条线）；见 §3.13。
 4. **全量检查点与分支（0.6）**：保存 / 恢复全部业务层，可从旧检查点开时间线分支（游戏线）。
 5. **版本化命令协议（0.7）**：独立 opt-in 包的 JSON 信封，`protocol_version` + 稳定错误 code（游戏线 bridge）。
 6. **配额 / 批事务 / poisoned（0.8）**：每命名空间配额、批量写原子回滚、回滚失败后拒绝继续写（游戏线 + 插件）。
 7. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 8. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 180 项测试 / demo；macOS 未验证。
+9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 189 项测试 / demo；macOS 未验证。

@@ -6,7 +6,7 @@
 //!   新建文档必须写明命名空间，默认命名空间是 [`DEFAULT_NAMESPACE`]；
 //! - **能力令牌**（capability）：宿主签发的随机不透明令牌，只携带被授予的权利与命名空间；
 //!   磁盘上只保存令牌 secret 的 SHA-256 摘要，令牌可撤销、可过期；再次取出明文只能在签发时；
-//! - **会话**（[`MemorySession`]）：以令牌身份操作知识层与事件层（Episode）的受限句柄。越权一律返回
+//! - **会话**（[`MemorySession`]）：以令牌身份操作知识层、事件层（Episode）与概念关系图的受限句柄。越权一律返回
 //!   [`MemoryError::PermissionDenied`]，并尽力写入 `access/audit.log` 审计；
 //! - **审计**：命名空间创建、令牌签发 / 撤销、拒绝访问记入追加写 JSONL。审计是旁路记录，不参与授权决策。
 //!
@@ -15,13 +15,13 @@
 //! | 权利 | 允许 | 说明 |
 //! |---|---|---|
 //! | `read` | `search` / `get` / `list` | `write` / `confirm` 也蕴含 `read` |
-//! | `write` | `remember` / `update_metadata` / `reinforce` / `remove` / `record_episode` / `retract_episode` / `correct_episode` / `remove_episode` | 含新建、覆盖、强化、撤回 / 更正、删除 |
+//! | `write` | `remember` / `update_metadata` / `reinforce` / `remove` / `record_episode` / `retract_episode` / `correct_episode` / `remove_episode` / `upsert_concept` / `relate` / `remove_concept` / `unrelate` | 含新建、覆盖、强化、撤回 / 更正、删除 |
 //! | `confirm` | `confirm_knowledge` | 独立的升级确认权，不应随写入权默认下发 |
 //!
 //! 令牌是宿主（内核）签发的句柄，不是身份认证：库无法证明“谁在调用”，只能证明“调用方持有哪张令牌”。
 //! 宿主必须像保管文件描述符一样保管令牌明文；`list_capabilities` 永远不回显 secret。
 //!
-//! 本版保护域覆盖**知识层与 Episode 事件层**（跨进程共享、可检索的那部分）。staging / 上下文 / 快照 / 决策 / 行为
+//! 本版保护域覆盖**知识层、Episode 事件层与概念关系图**（跨进程共享、可检索的那部分）。staging / 上下文 / 快照 / 决策 / 行为
 //! 仍是宿主进程私有的工作记忆，只能通过未受限的 [`MemoryHub`] 访问。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,6 +37,9 @@ use crate::episode::{
     Episode, EpisodeCorrection, EpisodeRequest, EpisodeSearchOptions, EpisodeSearchOutcome,
 };
 use crate::error::{MemoryError, Result};
+use crate::graph::{
+    AssociationOptions, AssociationResult, Concept, ConceptRequest, Relation, RelationRequest,
+};
 use crate::hub::MemoryHub;
 use crate::knowledge::{
     KnowledgeDoc, KnowledgeUpdate, RememberRequest, RememberResult, SearchOptions, SearchOutcome,
@@ -1061,5 +1064,108 @@ impl<'a> MemorySession<'a> {
         };
         self.check(AccessRight::Write, &episode.namespace, Some(episode_id))?;
         self.hub.episodes.remove(episode_id)
+    }
+
+    /// 创建或更新一个概念；需要目标命名空间的 `write` 权利。
+    pub fn upsert_concept(&mut self, request: ConceptRequest) -> Result<Concept> {
+        let namespace = request.namespace.clone();
+        self.check(
+            AccessRight::Write,
+            &namespace,
+            Some(request.concept_id.as_str()),
+        )?;
+        self.hub.access.require_namespace(&namespace)?;
+        self.hub.graph.upsert_concept(request)
+    }
+
+    /// 按 ID 获取概念；目标不在令牌可读范围时返回 `PermissionDenied`。
+    pub fn get_concept(&mut self, concept_id: &str) -> Result<Option<Concept>> {
+        let Some(concept) = self.hub.graph.get_concept(concept_id).cloned() else {
+            return Ok(None);
+        };
+        self.check(AccessRight::Read, &concept.namespace, Some(concept_id))?;
+        Ok(Some(concept))
+    }
+
+    /// 列出令牌可读命名空间内的概念，按概念 ID 排序。
+    pub fn list_concepts(&self) -> Vec<Concept> {
+        self.hub
+            .graph
+            .list_concepts(None)
+            .into_iter()
+            .filter(|concept| self.capability.namespaces.contains(&concept.namespace))
+            .collect()
+    }
+
+    /// 删除概念（并级联删除其关系）；需要概念所在命名空间的 `write` 权利。
+    pub fn remove_concept(&mut self, concept_id: &str) -> Result<bool> {
+        let Some(concept) = self.hub.graph.get_concept(concept_id).cloned() else {
+            return Ok(false);
+        };
+        self.check(AccessRight::Write, &concept.namespace, Some(concept_id))?;
+        self.hub.graph.remove_concept(concept_id)
+    }
+
+    /// 新增 / 更新关系；两端必须在同一命名空间，且需要该命名空间的 `write` 权利。
+    pub fn relate(&mut self, request: RelationRequest) -> Result<Relation> {
+        let from_id = request.from.trim().to_string();
+        let Some(from) = self.hub.graph.get_concept(&from_id).cloned() else {
+            return Err(MemoryError::NotFound(format!(
+                "关系起点概念不存在: {from_id}"
+            )));
+        };
+        self.check(AccessRight::Write, &from.namespace, Some(&from_id))?;
+        let to_id = request.to.trim();
+        if self.hub.graph.get_concept(to_id).is_none() {
+            return Err(MemoryError::NotFound(format!(
+                "关系终点概念不存在: {to_id}"
+            )));
+        }
+        self.hub.graph.relate(request)
+    }
+
+    /// 按精确 relation_id 删除关系；需要关系所在命名空间的 `write` 权利。
+    pub fn unrelate(&mut self, relation_id: &str) -> Result<bool> {
+        let Some(relation) = self.hub.graph.get_relation(relation_id).cloned() else {
+            return Ok(false);
+        };
+        self.check(AccessRight::Write, &relation.namespace, Some(relation_id))?;
+        self.hub.graph.unrelate(relation_id)
+    }
+
+    /// 按 ID 获取关系；目标不在令牌可读范围时返回 `PermissionDenied`。
+    pub fn get_relation(&mut self, relation_id: &str) -> Result<Option<Relation>> {
+        let Some(relation) = self.hub.graph.get_relation(relation_id).cloned() else {
+            return Ok(None);
+        };
+        self.check(AccessRight::Read, &relation.namespace, Some(relation_id))?;
+        Ok(Some(relation))
+    }
+
+    /// 列出令牌可读命名空间内的关系，按 relation_id 排序。
+    pub fn list_relations(&self) -> Vec<Relation> {
+        self.hub
+            .graph
+            .list_relations(None)
+            .into_iter()
+            .filter(|relation| self.capability.namespaces.contains(&relation.namespace))
+            .collect()
+    }
+
+    /// 从文本 / 显式种子出发做有界多跳联想。
+    ///
+    /// 只在令牌可读命名空间内匹配概念、沿关系遍历，并只返回可读命名空间里满足生命周期过滤的知识；
+    /// 隐藏命名空间的概念不会成为种子，也不会通过路径 / 知识结果泄露。指定 `options.namespace`
+    /// 时需要该命名空间的 `read` 权利（越权 `PermissionDenied`）。
+    pub fn associate(
+        &mut self,
+        query: &str,
+        options: &AssociationOptions,
+    ) -> Result<AssociationResult> {
+        if let Some(namespace) = &options.namespace {
+            self.check(AccessRight::Read, namespace, None)?;
+        }
+        let readable = self.capability.namespaces.clone();
+        self.hub.associate_scoped(query, options, Some(&readable))
     }
 }

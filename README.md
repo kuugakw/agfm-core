@@ -15,6 +15,7 @@
 > 0.2.0 起提供**保护域**：命名空间 + 能力令牌 + 访问审计——同一个 workspace 里的知识可以按命名空间隔离、按需最小授权。
 > `main` 上已有未发布的 0.3 **生命周期与回收**：重要度 / `pinned`、逻辑时钟驱动的衰减与显式 TTL、不删除的软归档、强化复活。
 > 以及未发布的 0.4 **通用事件记忆**：Episode（时间 / 命名空间作用域 / 参与者角色 / 直接因果 / 撤回与更正）与显式巩固为知识。
+> 还有未发布的 0.5 **概念关系图**：概念节点、有类型 / 权重的关系、知识与概念引用、有界多跳联想（带路径解释）。
 >
 > **本质上仍是通用的**：OS 是当前方向，不是领域限定。之所以按 OS 来排，是因为它的广度——**OS 需要的隔离、回收、恢复、可审计、稳定接口，插件、游戏和其它本地应用同样需要**。
 
@@ -26,7 +27,7 @@
 >
 > 0.2.1 把游戏线对**共同底座**（staging / context / knowledge / snapshot / behavior / doctor / util / lock 等共享模块）做的通用加固回灌 core；共享模块清单与剩余差异见 [`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)。
 >
-> **未发布（0.3 / 0.4，开发中）**：`main` 新增生命周期字段与 API、`episodes/` 事件记忆，磁盘 schema 升为 **4**（旧 workspace 打开时自动升级 meta；0.4 之前的二进制会拒绝 v4，升级前请备份）。Cargo 版本仍是 0.2.1，没有打 tag 或发版。
+> **未发布（0.3 / 0.4 / 0.5，开发中）**：`main` 新增生命周期字段与 API、`episodes/` 事件记忆、`graph/` 概念关系图与知识 `concepts` 引用，磁盘 schema 升为 **5**（旧 workspace 打开时自动升级 meta；0.5 之前的二进制会拒绝 v5，升级前请备份）。Cargo 版本仍是 0.2.1，没有打 tag 或发版。
 
 ---
 
@@ -44,6 +45,7 @@ MemoryHub（Rust 库 / agfm CLI）
    ├── 快照 snapshots     任意状态的精确快照 / 精确恢复
    ├── 知识库 knowledge   领域事实、应用设定、错误修复……可检索、可审查、可更新
    ├── 事件记忆 episodes  何时、谁参与、发生了什么、因何而起（0.4，未发布）；可撤回 / 更正、显式巩固为知识
+   ├── 概念关系图 graph   概念节点 + 有类型 / 权重的关系 + 知识的概念引用（0.5，未发布）；有界多跳联想带路径解释
    ├── 决策审查 decisions 高风险动作的正反合 + 可逆性 / 恢复路径闸门
    ├── 行为三态 behaviors 可复用、可完成、可退场的做事方法
    ├── 上下文 context     有 token 上界的当前窗口，清空前自动快照
@@ -260,6 +262,13 @@ agfm -w project_001_memory episode correct evt_1 --new-id evt_2 --reason "日期
   "用户把部署窗口改到周四" --occurred-at 11 --kind decision --importance 4 --role "user:actor"
 agfm -w project_001_memory episode search "部署窗口" --include-withdrawn   # 旧事件保留，默认检索隐藏
 agfm -w project_001_memory episode consolidate --category project_facts --min-importance 4  # 显式巩固为知识
+
+# 概念关系图（0.5，未发布）：概念 / 关系 / 知识引用 / 有界多跳联想
+agfm -w project_001_memory graph concept upsert deploy "Deploy Service" --alias deploy
+agfm -w project_001_memory graph concept upsert server "Server"
+agfm -w project_001_memory graph relation add deploy server --kind runs_on --weight 0.8
+agfm -w project_001_memory remember "Deploy service runs on server" --category ops --doc-id deploy_doc --concept deploy
+agfm -w project_001_memory graph associate "deploy" --max-hops 2 --top-k 5  # 概念路径 + 关联知识
 ```
 
 所有子命令都支持 `--json` 输出（stdout 为机器可读 JSON）；默认输出中文摘要。`--json` 下的运行期错误和
@@ -281,12 +290,15 @@ agfm -w project_001_memory episode consolidate --category project_facts --min-im
 | `stage <action\|screenshot\|decision\|error\|reasoning\|state\|unknown> <content>` | 追加一条临时流水（`--source/--risk/--verify/--metadata`） |
 | `log [--limit N]` | 查看最近的流水 |
 | `archive [--category C]` | 归档（幂等）；不带分类时按粗分类自动路由 |
-| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm] [--importance 1..5] [--pinned] [--ttl N] [--last-reinforced-at N]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm` |
+| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--concept ID]... [--confirm] [--importance 1..5] [--pinned] [--ttl N] [--last-reinforced-at N]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm`；`--concept` 引用概念关系图节点 |
 | `recall <query> [--top-k N] [--category C] [--mode hybrid\|bm25\|vector] [--include-archived]` | 检索知识（默认跳过已软归档） |
-| `knowledge list\|get\|confirm\|reinforce\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`reinforce <doc_id> --now N` 记使用反馈 / 复活；`update` 显式更新元数据（含 `--importance / --pinned / --archive / --activate / --ttl / --clear-ttl`） |
+| `knowledge list\|get\|confirm\|reinforce\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`reinforce <doc_id> --now N` 记使用反馈 / 复活；`update` 显式更新元数据（含 `--importance / --pinned / --archive / --activate / --ttl / --clear-ttl / --concept / --clear-concepts`） |
 | `lifecycle <now> --stale-after N [--archive-at-or-below 0..5] [--keep-expired] [--apply]` | 生命周期清理：默认**只预览**；`--apply` 才软归档（保留全文，不删除）；`--keep-expired` 不按 TTL 归档 |
 | `episode record\|get\|list\|search\|retract\|correct\|remove` | 通用事件记忆：`record <summary> --occurred-at N` 记录；`search <query>`（空 query 为浏览；`--include-withdrawn` 可查旧事件）；`retract <id> --reason R --at N`；`correct <id> --reason R --at N <新 summary> --occurred-at N` |
 | `episode consolidate --category C [--min-importance N] [--namespace NS] [--kind K]... [--from N] [--to N] [--max-items N]` | 显式把重要 Active Episode 的摘要巩固为知识；走冲突闸门，不自动确认、不调用 LLM；**宿主命令**，不接受 `--token` |
+| `graph concept upsert\|get\|list\|remove` | 概念节点：`upsert <id> <name> [--namespace NS] [--alias A]... [--description D]`；`remove` 会级联删关系（知识引用变为不可达） |
+| `graph relation add\|get\|list\|remove` | 关系：`add <from> <to> --kind K [--weight W] [--note N]`；同一 `(from, kind, to)` 再次提交是更新；`remove <relation_id>` 按精确 ID |
+| `graph associate <query> [--top-k N] [--max-hops N] [--hop-decay F] [--min-score F] [--seed ID]... [--relation-kind K]... [--namespace NS] [--include-archived]` | 有界多跳联想：种子 + 带分数的概念路径 + 引用了已到达概念的最终知识（默认只 Active） |
 | `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |
 | `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
 | `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态 |
@@ -298,14 +310,15 @@ agfm -w project_001_memory episode consolidate --category project_facts --min-im
 | `capability grant --label L --right read\|write\|confirm... --namespace NS... [--expires-at RFC3339]` | 签发能力令牌（明文只显示这一次；`list` 不回显 secret） |
 | `capability list` / `capability revoke <token_id>` / `capability audit [--limit N]` | 查看公开元数据 / 撤销 / 查看访问审计 |
 
-全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让知识与 Episode 命令以令牌身份运行：
-`remember / recall / knowledge list|get|confirm|reinforce|update|remove` 与 `episode get|list|search|record|retract|correct|remove` 只作用于令牌被授予的命名空间与权利；
+全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让知识、Episode 与概念图命令以令牌身份运行：
+`remember / recall / knowledge list|get|confirm|reinforce|update|remove`、`episode get|list|search|record|retract|correct|remove` 与 `graph concept … / graph relation … / graph associate` 只作用于令牌被授予的命名空间与权利；
 `episode consolidate` 是宿主批量命令，带令牌会被拒绝；`lifecycle` 同理。
 其它命令带令牌会被拒绝（`PermissionDenied`，退出码 1）——staging / 快照 / 上下文等仍是宿主私有。
 `remember / recall / knowledge list` 另支持 `--namespace <NS>` 过滤（宿主全权时按命名空间筛选；带令牌时还需该命名空间在授权范围内）。
 带令牌的 `recall --json` 输出 `{"hits":[...],"hidden":N}`；不带令牌仍是原来的命中数组。`hidden` 是在未授权命名空间里
 按同一检索模式本应命中的条数，只给数量、不泄露正文。
 带令牌的 `episode search --json` 同样输出 `{"hits":[...],"hidden":N}`；事件字段与知识一样按 `namespace` 隔离。
+带令牌的 `graph associate --json` 只包含可读命名空间的概念路径与知识，不提供 hidden 计数（也不包含未授权内容）。
 
 `--state`、`--metadata` 接受 JSON 字符串或 `@文件路径`。
 
@@ -324,6 +337,7 @@ agfm -w project_001_memory episode consolidate --category project_facts --min-im
 | 快照 | `snapshots/<id>.json` | 全量 JSON 状态 + 可选上下文；精确恢复 |
 | 知识库 | `knowledge/<stem>_<hash>.json` | 一条一句的结构化知识；JSON 是唯一事实来源 |
 | 事件记忆（0.4，未发布） | `episodes/<stem>_<hash>.json` | 一条事件：发生时间、命名空间、参与者角色、直接因果、来源；撤回 / 更正保留历史与审计 |
+| 概念关系图（0.5，未发布） | `graph/graph.json` | 概念节点 + 有类型 / 权重关系；知识文档的 `concepts` 引用；多跳联想 |
 | 决策 | `workflow/reviews/<decision_id>.json` | 正反理由、可逆性声明、结论与审计 |
 | 行为三态 | `workflow/behaviors/<stem>_<hash>.json` | `in_progress / done / retired` + `transitions.log` |
 | 上下文 | `context_state.json` | 有 token 上界的当前窗口 |
@@ -712,6 +726,91 @@ let report = hub.consolidate_episodes(
   不自动巩固、不自动摘要、不抽取实体或因果；**撤回 / 更正不会自动改写已经巩固的知识**（知识仍带着指向旧事件的证据，是否需要复核 / 归档由宿主决定）；
   没有跨 episode 的因果传递闭包或图查询（留给 0.5 关系图）；单篇文件存储，不是大规模事件流数据库。
 
+### 12. 概念关系图与有界多跳联想（0.5，`main` 上未发布）
+
+知识是结论，Episode 是事件；**概念关系图补“概念之间怎么联系”**：`Deploy` 是 `Server` 的什么、哪些知识提到了它们。
+它是宿主显式维护的概念 / 关系图——**不自动抽取实体、不调用 LLM 发现关系**，只做确定性的词面种子匹配、加权遍历与解释。
+
+```rust
+use agfm_core::{AssociationOptions, ConceptRequest, RelationRequest};
+
+hub.upsert_concept(ConceptRequest::new("deploy", "Deploy Service").alias("deploy"))?;
+hub.upsert_concept(ConceptRequest::new("server", "Server"))?;
+hub.relate(RelationRequest::new("deploy", "server", "runs_on").weight(0.8))?;
+// 知识文档用概念引用接入图（remember / update 时也可以传 concepts）：
+hub.remember(
+    agfm_core::RememberRequest::new("Deploy service runs on server", "ops").concept("deploy"),
+)?;
+
+let result = hub.associate("deploy", &AssociationOptions::default().top_k(5))?;
+for hit in &result.concepts {
+    // score 随跳数与边权衰减，path 给出从种子到该概念的最佳路径
+    println!("{} score={} path={:?}", hit.concept.concept_id, hit.score, hit.path);
+}
+for item in &result.knowledge {
+    // 分数 = 文档引用的已到达同命名空间概念中的最高分
+    println!("{} score={} matched={:?}", item.doc.doc_id, item.score, item.matched_concepts);
+}
+```
+
+**概念节点**（`graph/graph.json` 的 `concepts`，按 ID 排序）：
+
+- `Concept { concept_id, namespace, name, aliases, description, created_at, updated_at }`；`concept_id` 全 workspace 唯一，
+  `namespace` 默认 `default`。同一 ID 不能属于两个命名空间（`upsert_concept` 返回 `InvalidInput`，不能借此移动概念）。
+- `ConceptRequest::new(concept_id, name)` + `.namespace(...) / .alias(...) / .aliases(...) / .description(...)`；
+  `upsert_concept` 是完整替换（保留 `created_at`），名称非空，别名 trim 后按规范化文本去重并丢弃空串，描述 trim 后空 → `None`；目标 namespace 必须已创建。
+- `get_concept(id)` / `list_concepts(namespace)` / `remove_concept(id)`；`remove_concept` 会**级联删除所有引用该概念的关系**，但知识文档 `concepts` 上的字符串引用不动（变成不可达）。
+
+**有类型 / 权重关系**（`graph/graph.json` 的 `relations`，按 `relation_id` 排序）：
+
+- `Relation { relation_id, namespace, from, to, kind, weight, note, created_at, updated_at }`；
+  `relation_id = rel_<sha256(namespace + "\n" + from + "\n" + kind + "\n" + to)[..24]>`，所以关系 ID 与命名空间 / 端点 / kind 绑定。
+- `RelationRequest::new(from, to, kind)` + `.weight(w) / .note(n)`；`weight` 默认 1.0，必须是有限数且在 `(0, 1]`；`kind` 非空；不能自环。
+  两端概念必须已存在且**在同一命名空间**（跨命名空间边拒绝：`InvalidInput`）。
+- 关系是**有向**的（`from → to` 与方向一起保存）；同一 `(from, kind, to)` 再次 `relate` 是更新 `weight / note`（保留 `relation_id` 与 `created_at`）；
+  kind 不同或方向不同是另一条边。联想遍历时把边按**双向**走（否则只能从根往外），但返回的 `Relation` 保留原方向。
+- `get_relation(relation_id)` / `list_relations(namespace)` / `unrelate(relation_id)`；不存在返回 `false`。
+
+**知识引用概念**（`KnowledgeDoc.concepts: Vec<String>`）：
+
+- `RememberRequest::concept(id) / .concepts(...)`；`remember` 新写入时会 trim、去空、按原样字符串去重；
+  `KnowledgeUpdate::concepts(...)` 完整替换 / `.clear_concepts()` 清空，`update_metadata` 写入时同样规范化并记录 `metadata_updated`（实际变化才涨 revision）。
+- `remember` 确认覆盖是完整写入语义：`concepts` 像 `tags` 一样按本次请求重置（不传就清空）；`unchanged` 不会改已有文档，补引用请用 `knowledge update`。
+- 引用 **不要求此刻存在**，也不校验命名空间；未知 / 被删除 / 别的命名空间的概念在关联时被忽略。
+  匹配最终知识时只认“已到达且与文档同命名空间”的概念，跨命名空间引用不会让文档被借用匹配。
+
+**有界多跳联想** `hub.associate(query, &AssociationOptions)` / CLI `graph associate`：
+
+| 选项 | 默认 | 含义 |
+|---|---|---|
+| `max_hops` | 2 | 最多几跳；允许 `1..=8`；种子为 0 跳，结果 `hops` / `path` 与之一致 |
+| `top_k` | 10 | 最终知识返回条数（必须 > 0）；不截断概念路径 |
+| `hop_decay` | 0.5 | 每跳额外衰减，`(0, 1]`；路径分 = 种子分 × Π(边权 × hop_decay) |
+| `min_score` | 0.05 | 低于该路径分的中间 / 结果概念被剪枝，`[0, 1]`（种子本身保留） |
+| `relation_kinds` | 空 = 全部 | 只允许这些 kind 参与遍历（按规范化 kind 比较） |
+| `seeds` | 空 | 显式种子概念 ID；不存在或在当前范围外 → `NotFound`；可与文本种子并存，显式种子分 1.0 |
+| `namespace` | `None` = 所有 | 只在单个命名空间内联想（概念与最终知识都受限） |
+| `include_archived` | false | 最终知识是否也包含已软归档（Archived）的文档 |
+
+- **文本种子**：查询与概念名 / 概念 ID / 别名 / 描述规范化后完全相等 = 1.0；查询包含长度 ≥2 的该词 = 0.9；
+  查询的 token 全在该词 token 集合内 = 0.75。空查询没有文本种子（除非给 `seeds`）。匹配是词面的，不是语义的。
+- **路径**：从种子出发做最多 `max_hops` 轮的加权松弛（同一节点保留更高分路径；分数低于 `min_score` 剪枝）；
+  `ConceptHit { concept, score, hops, path }`，分数四舍五入到 4 位；概念按分数降序、ID 升序。`GraphAssociation { query, seed_concepts, concepts }`。
+- **最终知识**：按 `options.namespace`（若设置）、生命周期（默认只 Active；`include_archived(true)` 可含归档）、
+  （会话层）令牌可读命名空间过滤；文档分数 = 它引用的已到达同命名空间概念的最高分，`matched_concepts` 按分数降序 / ID 升序；
+  知识按分数降序、`doc_id` 升序，再截断到 `top_k`。`AssociatedKnowledge { doc, score, matched_concepts }`，`AssociationResult { query, seed_concepts, concepts, knowledge }`。
+- **保护域**：`MemorySession::upsert_concept / get_concept / list_concepts / remove_concept / relate / unrelate / get_relation / list_relations / associate`。
+  概念 / 关系按自身 `namespace` 检查 `read` / `write`；`list_*` 只列可读命名空间；`get_*` 越权 `PermissionDenied`；
+  `relate` 需起点命名空间的 `write` 且拒绝跨命名空间端点。受限 `associate` 只在可读命名空间内播种 / 遍历并只返回可读命名空间的最终知识；
+  范围外显式种子与不存在一样是 `NotFound`。关联结果**不提供 hidden 计数**（不返回、也不列出未授权命中数量）。
+- **存储 / 体检 / schema**：图存 `graph/graph.json`（`format = "agfm-concept-graph"`、`version = 1`），单文件原子写；
+  `open` 时格式 / 版本 / 键与内嵌 ID / 派生 relation_id / 端点存在与同命名空间等任一不合法 → `Corrupt`（fail-closed）；
+  `doctor` 的 `graph` 层只读报告同一套校验。`clear_all` 把 `graph/` 纳入同一 rename 事务并在提交后清空；`hub.stats()` 新增
+  `concepts / relations / concepts_by_namespace`。**磁盘 schema 升为 5**（旧 workspace 打开自动升 meta，0.5 之前的二进制拒绝 v5）。
+- **边界**：不做自动实体抽取 / LLM 抽关系 / 图嵌入；不是图数据库（整图内存 + 单 JSON，适用于中小规模知识图，不是百万节点压测过的引擎）；
+  只做最多 8 跳的加权联想，不提供通用图查询 / 最短路径算法 / 传递闭包；`top_k` 只限制知识，不限制到达的概念数量；
+  删除概念不会清理知识里的引用（变不可达）；没有专门的关系生命周期或版本历史（更新关系只改 weight / note，删除不保留旧边）。
+
 ---
 
 ## 配置
@@ -751,7 +850,7 @@ let hub = MemoryHub::with_config(config)?;
 
 ```text
 my_workspace/
-├── meta.json                    # {"format":"agfm-core","schema_version":4,...}
+├── meta.json                    # {"format":"agfm-core","schema_version":5,...}
 ├── .agfm.lock                   # 独占锁文件（内容无意义，不要删）
 ├── context_state.json           # 结构化上下文状态
 ├── access/                      # 保护域（0.2.0 起）：clear_all 不清
@@ -769,6 +868,8 @@ my_workspace/
 │   └── k_921036f3a1b2_3f6a1c2d.json  # 0.3 起含 lifecycle 字段
 ├── episodes/                    # 0.4（未发布）通用事件记忆
 │   └── ep_0123456789abcdef_<hash>.json
+├── graph/                       # 0.5（未发布）概念关系图（整图一个原子写 JSON）
+│   └── graph.json
 └── workflow/
     ├── behaviors/<stem>_<hash>.json
     ├── reviews/decision_<16hex>.json
@@ -777,24 +878,26 @@ my_workspace/
 
 **保证**
 
-- 所有整文件 JSON 状态（meta / context / 知识 / Episode / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
+- 所有整文件 JSON 状态（meta / context / 知识 / Episode / 概念图 / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
 - 命名空间、能力令牌与审计同样是磁盘上的 JSON / JSONL；secret 只保存 SHA-256 摘要，`list_capabilities` / 审计 / 日志都不回显明文；
   能力核验失败、越权访问一律 `PermissionDenied`，受限会话不改写磁盘；
 - 生命周期软归档只改 `status / revision / updated_at / changes`，正文与向量原样保留；`sweep_lifecycle` 对每个候选单独原子写盘，
   中途失败时已经归档的保持归档、重试只处理剩余候选；预览（`apply=false`）不写盘；
 - Episode 逐条原子写盘；撤回 / 更正只追加审计字段（`status / status_reason / status_changed_at / superseded_by / revision`），原文不覆盖；
   更正必要时先写替代事件再标记旧事件，相同参数重试幂等（复用内容相同的替代事件），不重复追加；损坏 / 错绑的 Episode 文件进入受保护路径、永不覆盖；
+- 概念图整图一个 JSON：每次写先克隆状态、写盘成功后才替换内存；格式 / 版本 / 键与内嵌 ID / 派生 relation_id / 端点校验失败时 `open` 返回 `Corrupt`（fail-closed），
+  `doctor` 只读报告同样的问题；`clear_all` 清空图并重建空目录；
 - 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge` 删除失败时保持内存与磁盘一致；`clear_context` 清空失败时会回滚本次自动快照；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
 - 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
 - 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
 - `full_cleanup()` 先归档；本次归档有 `failed` 条目（包括无法解析的坏行）时跳过过期文件清理；当前正在写的文件永不清理；
-- `clear_all()` 是跨全部 Store 的 rename 事务：先把 staging、archival、snapshots、knowledge、episodes、workflow 数据与 `context_state.json` 原子移入 workspace 下的 `.agfm-clear-tx/` 备份并写 `preparing` 清单，全部移走后才写 `committed`；移动或提交前失败会全部移回原处，内存状态不变。成功提交后重置各 Store、创建空目录并清理备份；进程中途退出时，下次打开会自动回滚未提交事务或完成已提交事务的清理。`meta.json`、锁与空目录结构保留，hub 可继续使用。
+- `clear_all()` 是跨全部 Store 的 rename 事务：先把 staging、archival、snapshots、knowledge、episodes、graph、workflow 数据与 `context_state.json` 原子移入 workspace 下的 `.agfm-clear-tx/` 备份并写 `preparing` 清单，全部移走后才写 `committed`；移动或提交前失败会全部移回原处，内存状态不变。成功提交后重置各 Store、创建空目录并清理备份；进程中途退出时，下次打开会自动回滚未提交事务或完成已提交事务的清理。`meta.json`、锁与空目录结构保留，hub 可继续使用。
 
 **不保证**
 
 - 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
 - 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提：上层 Store 的构造器仅 crate 内部可见，外部统一通过 `MemoryHub` 使用，且其写 API 要求 `&mut self`（`&self` 方法只读）；
-- 访问控制覆盖**知识层与 Episode 事件层**的命名空间与能力令牌：令牌是宿主签发的句柄而不是用户身份认证，不能防宿主自己拿
+- 访问控制覆盖**知识层、Episode 事件层与概念关系图**的命名空间与能力令牌：令牌是宿主签发的句柄而不是用户身份认证，不能防宿主自己拿
   `MemoryHub` 越权；staging / 上下文 / 快照 / 决策 / 行为仍是宿主私有。没有数据加密 / 脱敏；数据目录里可能是完整用户对话；
 - `doctor` 只检查元数据、类型与可解析性，不做跨层一致性校验，例如不会验证归档 dedup 是否覆盖 staging 全部记录。
 
@@ -805,7 +908,7 @@ agfm -w project_001_memory doctor
 ```
 
 `diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
-knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、episodes（`episode_id` ↔ 文件名绑定、重复 ID、越界 `importance` / 非法 `namespace`）、access（命名空间 / 能力 / 审计）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
+knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、episodes（`episode_id` ↔ 文件名绑定、重复 ID、越界 `importance` / 非法 `namespace`）、access（命名空间 / 能力 / 审计）、graph（概念键 / 名称 / namespace、规范 relation_id、权重、端点存在与同命名空间）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
 `DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
 `access/namespaces.json` 或 `access/capabilities.json` 语义非法 / 损坏时 `MemoryHub::open` fail-closed 返回 `Corrupt`。
 诊断不构造 `MemoryHub`、不创建目录或文件，也不会写文件内容，因此在 `meta.json` 或 `context_state.json` 已损坏时
@@ -819,7 +922,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 ## 与 `ai-game-for-memory` 并行及数据兼容
 
-`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.4（未发布）起 core 的 schema 为 4**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
+`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.5（未发布）起 core 的 schema 为 5**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
 
 - **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.1"`，代码里的 `use ai_game_for_memory::...` 改为
   `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
@@ -837,6 +940,8 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
   （避免旧二进制读入后丢掉生命周期字段）。仍然只建议升级前备份，并由新版本打开完成 meta 升级。
 - **schema v3 → v4（0.4，未发布）**：workspace 新增 `episodes/` 目录（通用事件记忆）；知识文档的字段形状不变。
   打开 v3 workspace 自动把 `meta.json` 的 `schema_version` 写为 4；0.4 之前的二进制（0.2.x / 0.3.x）会拒绝 schema v4，避免旧版本忽略事件目录或新字段。
+- **schema v4 → v5（0.5，未发布）**：workspace 新增 `graph/` 目录（概念关系图），知识文档新增默认空的 `concepts` 字段（旧知识读作无概念引用，无需手工迁移）。
+  打开 v4 workspace 自动把 `meta.json` 的 `schema_version` 写为 5；0.5 之前的二进制会拒绝 schema v5，避免忽略图或写回时丢掉知识的概念引用。
 - **其它磁盘内容**：staging、archival、snapshots、workflow 与 `context_state.json` 的格式未变。
 
 原包 `ai-game-for-memory` 继续独立开发；其 0.1.0–0.1.2 发布记录作为 `agfm-core` 的共同历史来源保留。
@@ -865,7 +970,7 @@ cargo test
 cargo run --example demo
 ```
 
-测试共 **180** 项：47 个单元测试 + 132 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / 访问控制 / 共同底座回归 / 生命周期 / 事件记忆 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
+测试共 **189** 项：47 个单元测试 + 141 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / 访问控制 / 共同底座回归 / 生命周期 / 事件记忆 / 概念关系图 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
 
 - 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
 - 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；
@@ -893,8 +998,15 @@ cargo run --example demo
   空查询倒序浏览与 BM25、全部过滤条件与参数校验、撤回幂等且默认隐藏 / `include_withdrawn` 可查、
   更正保留旧原文与双向指针 / 强制同命名空间 / 链式更正 / 相同参数幂等与中断后重试、显式巩固
   （证据幂等 / 同文复用 / 相似冲突只报告 needs_confirmation / 不确认不覆盖）、策略过滤与 `max_items`、
-  `remember_from_episode` 同命名空间与 Active 约束、Episode 持久化 / `clear_all` / schema v4、
+  `remember_from_episode` 同命名空间与 Active 约束、Episode 持久化 / `clear_all` / schema 升级、
   doctor 的错绑与越界字段、受限会话的命名空间读写 / hidden 计数 / 越权审计，以及 `episode` CLI 全流程与令牌边界。
+- **概念关系图（0.5，未发布；新增 9 项）**：`tests/graph.rs` 7 项 + `tests/cli_graph.rs` 2 项——
+  概念 CRUD / 命名空间 / 别名规范化 / 同 ID 跨命名空间拒绝 / 删除级联关系；
+  关系校验（自环 / 权重 / 空 kind / 跨命名空间端点）/ 同三元组 upsert / 方向与 kind 区分 / 精确删除；
+  知识 `concepts` 的 remember / update / clear / 确认覆盖重置；空查询种子、文本种子打分、加权多跳分数 / 路径 / `max_hops` 边界 /
+  `min_score` 剪枝 / 显式种子 / relation-kind 过滤 / 参数校验；最终知识按命名空间、生命周期、同命名空间概念引用、分数与 `top_k` 过滤；
+  受限会话的种子 / 路径 / 知识可见性与读写权利、跨命名空间关系拒绝、越权审计；图持久化 / schema 5 / `clear_all` / `graph` doctor 与 fail-closed；
+  `graph` CLI 全流程、知识概念选项与令牌边界。
 
 CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 
@@ -910,20 +1022,23 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 4. 决策审查是流程而不是安全边界；风险标签与可逆性声明由调用方负责；
 5. 没有多写者 / 分布式 / 加密 / 事务 WAL / 大规模（百万级文档）性能验证；
 6. token 是启发式估算，不是任何模型的真实 tokenizer；
-7. 命名空间 / 能力令牌覆盖**知识层与 Episode 事件层**（0.2.0 知识层，0.4 扩展到 Episode）：令牌是宿主签发的句柄，不是用户身份认证；宿主持有 `MemoryHub` 即全权；
-   没有速率限制、配额、加密；审计是旁路尽力记录，不是防篡改日志；命名空间不可删除、`doc_id` 全 workspace 唯一。
+7. 命名空间 / 能力令牌覆盖**知识层、Episode 事件层与概念关系图**（0.2.0 知识层，0.4 扩展到 Episode，0.5 扩展到图）：令牌是宿主签发的句柄，不是用户身份认证；宿主持有 `MemoryHub` 即全权；
+   没有速率限制、配额、加密；审计是旁路尽力记录，不是防篡改日志；命名空间不可删除、`doc_id` / `episode_id` / `concept_id` 全 workspace 唯一。
 8. 生命周期是**逻辑回收**，不是后台 GC：不自动按墙钟运行、不自动删除；`ttl` / 衰减都依赖宿主传入的 `now` 与 `last_reinforced_at` 锚点
    （没有锚点就不衰减、TTL 不生效）；TTL 不按重要度自动缩放；归档文档仍参与同命名空间 + 同分类的冲突闸门。
 9. Episode 目前没有知识那样的 `pinned / archived / ttl` 生命周期清扫（`importance` 只参与排序与巩固阈值）；撤回 / 更正是事实性退场、不是软归档。
    不自动巩固、不自动摘要、不抽取实体或因果；**撤回 / 更正不会自动改写已经巩固的知识**（知识仍带指向旧事件的证据，由宿主复核 / 归档）；
    没有跨 Episode 的传递闭包 / 图查询；事件检索是词面的，不是语义的。
+10. 概念关系图是宿主显式维护的中小规模图（整图一个 JSON、内存索引）：不自动抽实体 / LLM 发现关系，不做图数据库的通用查询 / 最短路径 / 传递闭包；
+    文本种子是词面匹配；`top_k` 只限制知识不限制到达的概念数量；删除概念不清理知识里的引用；关系无生命周期 / 版本历史；
+    受限 `associate` 不报告 hidden 计数（只返回可见内容）。
 
 **后续可做（按价值排序）**
 
 - [x] 显式的命名空间 / 权限（0.2.0：命名空间 + 能力令牌 + 访问审计 + 跨命名空间受限检索与 hidden 计数）；
 - [x] 生命周期与回收（0.3，未发布；来自游戏线 `lifecycle` + 插件重要度 / TTL）：重要度、强化、显式逻辑时钟衰减、TTL、软归档；
 - [x] 通用事件记忆 Episode（0.4，未发布；来自游戏线）：命名空间作用域 / 参与者角色 / 直接因果 / 更正撤回 / 显式巩固；
-- [ ] 知识关系图（0.5，概念 + 有类型关系 + 多跳联想）——两条线都验证有价值，但要面向通用场景简化；
+- [x] 知识关系图（0.5，未发布）：概念节点 + 有类型 / 权重关系 + 知识概念引用 + 有界多跳联想（带路径解释）；
 - [ ] 全量记忆检查点与时间线分支（0.6，来自游戏线 `checkpoint`）；
 - [ ] 版本化命令协议（0.7，来自游戏线 `EngineEnvelope` / bridge，独立 opt-in 包）；
 - [ ] 配额 / 批事务 / 回滚失败后的 poisoned 隔离（0.8，来自游戏线有界状态 + 插件 runtime scope 回收）；
