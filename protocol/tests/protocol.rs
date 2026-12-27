@@ -1,6 +1,7 @@
+use agfm_core::{AccessRight, GrantRequest, MemoryHub, RememberRequest};
 use agfm_core_protocol::{
     CheckpointRestoreParams, EngineCommand, EngineError, EngineMemory, ErrorCode, RememberParams,
-    PROTOCOL_VERSION,
+    ScopedEngineMemory, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -23,6 +24,13 @@ fn error_code(engine: &mut EngineMemory, request: Value) -> String {
     assert_eq!(reply["ok"], false, "reply={reply}");
     assert!(reply.get("result").is_none(), "reply={reply}");
     reply["error"]["code"].as_str().unwrap().to_string()
+}
+
+fn scoped_call(engine: &mut ScopedEngineMemory, request: Value) -> Value {
+    let output = engine.execute_json(&request.to_string());
+    let reply: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(reply["protocol_version"], json!(PROTOCOL_VERSION));
+    reply
 }
 
 #[test]
@@ -978,6 +986,134 @@ fn protocol_v5_reports_workspace_usage_across_all_areas() {
     assert_eq!(v4["ok"], false);
     assert_eq!(v4["error"]["code"], "unsupported_protocol_version");
     assert_eq!(v4["protocol_version"], 5);
+}
+
+#[test]
+fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = {
+        let mut admin = MemoryHub::open(dir.path()).unwrap();
+        admin.create_namespace("alpha").unwrap();
+        admin.create_namespace("beta").unwrap();
+        admin
+            .remember(
+                RememberRequest::new("alpha 权限内知识", "lore")
+                    .doc_id("alpha_doc")
+                    .namespace("alpha"),
+            )
+            .unwrap();
+        admin
+            .remember(
+                RememberRequest::new("beta 隐藏知识", "lore")
+                    .doc_id("beta_doc")
+                    .namespace("beta"),
+            )
+            .unwrap();
+        admin
+            .grant_capability(
+                GrantRequest::new("scoped-agent")
+                    .right(AccessRight::Read)
+                    .right(AccessRight::Write)
+                    .namespace("alpha"),
+            )
+            .unwrap()
+            .token
+    };
+
+    let mut scoped = ScopedEngineMemory::open(dir.path(), token).unwrap();
+    let recalled = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 5, "op": "recall",
+            "params": {"query": "知识", "top_k": 10}
+        }),
+    );
+    assert_eq!(recalled["ok"], true, "recall={recalled}");
+    let hits = recalled["result"]["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1, "beta must be hidden: {recalled}");
+    assert_eq!(hits[0]["doc_id"], "alpha_doc");
+
+    let listed = scoped_call(
+        &mut scoped,
+        json!({"protocol_version": 5, "op": "list_knowledge"}),
+    );
+    assert_eq!(listed["ok"], true, "list={listed}");
+    let docs = listed["result"]["docs"].as_array().unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0]["doc_id"], "alpha_doc");
+
+    let denied_read = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 5, "op": "get_knowledge",
+            "params": {"doc_id": "beta_doc"}
+        }),
+    );
+    assert_eq!(denied_read["ok"], false);
+    assert_eq!(denied_read["error"]["code"], "permission_denied");
+
+    let denied_write = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 5, "op": "remember",
+            "params": {"text": "越权写入", "category": "lore", "doc_id": "beta_new", "namespace": "beta"}
+        }),
+    );
+    assert_eq!(denied_write["ok"], false);
+    assert_eq!(denied_write["error"]["code"], "permission_denied");
+    let allowed_write = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 5, "op": "remember",
+            "params": {"text": "权限内新知识", "category": "lore", "doc_id": "alpha_new", "namespace": "alpha"}
+        }),
+    );
+    assert_eq!(allowed_write["ok"], true, "remember={allowed_write}");
+    assert_eq!(allowed_write["result"]["kind"], "remembered");
+
+    let episode = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 5, "op": "record_episode",
+            "params": {"occurred_at": 1, "summary": "alpha 权限内事件", "episode_id": "alpha_event", "namespace": "alpha"}
+        }),
+    );
+    assert_eq!(episode["ok"], true, "episode={episode}");
+    let searched = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 5, "op": "search_episodes",
+            "params": {"query": "权限内事件"}
+        }),
+    );
+    assert_eq!(searched["ok"], true, "search={searched}");
+    assert_eq!(searched["result"]["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        searched["result"]["hits"][0]["episode"]["episode_id"],
+        "alpha_event"
+    );
+
+    for op in ["status", "checkpoint_list", "get_workspace_usage"] {
+        let denied = scoped_call(&mut scoped, json!({"protocol_version": 5, "op": op}));
+        assert_eq!(denied["ok"], false, "{op}: {denied}");
+        assert_eq!(
+            denied["error"]["code"], "permission_denied",
+            "{op}: {denied}"
+        );
+    }
+    let denied_batch = scoped_call(
+        &mut scoped,
+        json!({"protocol_version": 5, "op": "write_batch", "params": {"writes": []}}),
+    );
+    assert_eq!(denied_batch["ok"], false);
+    assert_eq!(denied_batch["error"]["code"], "permission_denied");
+
+    let bad_version: Value =
+        serde_json::from_str(&scoped.execute_json(r#"{"protocol_version":4,"op":"status"}"#))
+            .unwrap();
+    assert_eq!(bad_version["ok"], false);
+    assert_eq!(bad_version["error"]["code"], "unsupported_protocol_version");
+    assert_eq!(bad_version["protocol_version"], 5);
 }
 
 fn error_code_from(error: &EngineError) -> &'static str {

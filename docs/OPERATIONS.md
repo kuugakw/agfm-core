@@ -212,8 +212,8 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **246** 项测试：core 236 项（55 个单元测试 + 171 个集成测试 + 10 个文档编译测试）
-加独立协议 crate 10 项（8 个集成测试 + 2 个文档编译测试）。文档测试以 `no_run` 只编译不执行，
+当前 workspace 共 **247** 项测试：core 236 项（55 个单元测试 + 171 个集成测试 + 10 个文档编译测试）
+加独立协议 crate 11 项（9 个集成测试 + 2 个文档编译测试）。文档测试以 `no_run` 只编译不执行，
 嵌入的是真实 README / 协议 / 使用手册 / 运行数据 Markdown，避免示例与 API 漂移。
 各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见

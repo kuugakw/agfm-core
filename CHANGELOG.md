@@ -4,6 +4,46 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 协议 crate 新增 `ScopedEngineMemory` 能力令牌作用域句柄
+
+来源：`EngineMemory` 持有宿主全权的 `MemoryHub`，不能交给只应持有某个命名空间令牌的调用方；协议此前没有令牌
+作用域入口。本次增加独立的受限包装，同时保留原 `EngineMemory` 宿主全权路径；不改线协议。
+
+### 新增
+
+- `agfm-core-protocol` 新增公开类型 **`ScopedEngineMemory`**（协议包 `0.5.0` → **`0.6.0`**，`Cargo.lock` 同步；
+  `PROTOCOL_VERSION` 仍为 **5**，22 个线命令 / 字段不变）：
+  - `ScopedEngineMemory::open(path, token)` / `open_with_config(config, token)`；打开时先经
+    `MemoryHub::session(token)` 验证令牌可创建会话，失败返回协议错误，不保留无效句柄。
+  - 不暴露 `hub()` 或 `&mut MemoryHub`；`execute(EngineCommand)`、`execute_json(&str)`、`encode_command` 与
+    `EngineMemory` 的类型 / 版本 / 信封规则一致。
+  - 之后每条命令都重新通过核心 `MemorySession` 校验当前权利、命名空间、撤销 / 过期状态：只接受
+    `remember` / `recall` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` / `record_episode` /
+    `search_episodes`。
+  - 越权命名空间 / 文档与缺少 `Write` / `Confirm` 时由核心返回 `permission_denied`；访问审计沿用核心。
+    `recall` / `search_episodes` 的协议结果只含可读 `hits`，不携带核心的 `hidden` 计数，避免泄露未授权命中数量。
+  - `write_batch` 与宿主管理命令（`status`、配额读写、`get_workspace_usage`、`stage`、`archive`、
+    `create_namespace`、`context_*`、`checkpoint_*`）在此句柄下一律返回 `permission_denied`；批次暂不能按令牌逐项授权。
+- 新增协议集成测试 `scoped_handle_enforces_token_rights_and_rejects_host_commands`：只读 / 命名空间隔离与隐藏命中不泄露、
+  越权读 / 写拒绝、权限内写入与 Episode 记录 / 检索成功、宿主命令与 `write_batch` 拒绝、旧版本请求仍返回
+  `unsupported_protocol_version`。
+- 同步更新协议文档、README、使用手册、设计说明、方向 / 共享说明与测试计数。
+
+### 边界 / 兼容性
+
+- 这是**协议命令层的权限边界**，不是操作系统沙箱、进程隔离（也不是 C ABI）：令牌字符串由宿主持有，防不住同一进程
+  中直接持有 `MemoryHub` 的其它代码；完整宿主仍应只使用 `EngineMemory` 或原生 Rust API。
+- 没有新增或改变 JSON 字段、错误码、命令语义；协议 v5 客户端无需改版本。新增 Rust API 使协议 crate 次版本
+  从 `0.5.0` 到 `0.6.0`（`publish = false`，未发布）。
+- 核心包版本 `0.2.1`、协议 v5、磁盘 schema `6` 不变。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**247** 项（core 236 项：55 单元 + 171 集成 + 10 文档；协议 crate 11 项：
+  9 集成 + 2 文档）。
+
 ## 未发布 · 用倒排 postings 缩小 BM25 / 哈希向量候选集
 
 来源：上一步缓存了全语料 df / total_len，但检索仍遍历全部文档打分。DESIGN §7 的开放性能问题继续指向

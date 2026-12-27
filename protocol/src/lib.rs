@@ -1169,6 +1169,125 @@ impl EngineMemory {
     }
 }
 
+/// 带能力令牌作用域的协议句柄（0.8 补齐）。
+///
+/// 与 [`EngineMemory`] 不同，它不暴露底层 [`MemoryHub`]，只允许令牌权限内的知识与 Episode 单条命令：
+/// `remember` / `recall` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` /
+/// `record_episode` / `search_episodes`。每次执行都通过核心 [`agfm_core::MemorySession`] 重新校验权利与命名空间，
+/// 保留核心的审计与隐藏计数语义；协议结果只返回允许的命中，不暴露 `hidden`。
+///
+/// 这是**协议命令层的权限边界**，不是操作系统沙箱 / 进程隔离：令牌字符串由宿主持有，句柄仍独占 workspace 锁。
+/// 宿主管理命令（`status` / 配额 / workspace 占用 / `stage` / `archive` / 命名空间 / 上下文 / 检查点等）与
+/// `write_batch` 在此句柄下一律返回 `permission_denied`；需要完整能力时使用 [`EngineMemory`] 或原生 Rust API。
+pub struct ScopedEngineMemory {
+    engine: EngineMemory,
+    token: String,
+}
+
+impl ScopedEngineMemory {
+    /// 打开或创建 workspace，并验证令牌可用于创建受限会话（实际权利在每条命令执行时再次检查）。
+    pub fn open(path: impl AsRef<Path>, token: impl Into<String>) -> Result<Self, EngineError> {
+        Self::new(EngineMemory::open(path)?, token.into())
+    }
+
+    /// 使用完整 [`Config`] 打开 workspace；令牌作用域规则与 [`Self::open`] 相同。
+    pub fn open_with_config(config: Config, token: impl Into<String>) -> Result<Self, EngineError> {
+        Self::new(EngineMemory::open_with_config(config)?, token.into())
+    }
+
+    fn new(mut engine: EngineMemory, token: String) -> Result<Self, EngineError> {
+        // 验证令牌存在、未过期且未撤销；MemorySession 不缓存任何权限判断。
+        {
+            let _session = engine.hub.session(&token)?;
+        }
+        Ok(Self { engine, token })
+    }
+
+    fn session(&mut self) -> Result<agfm_core::MemorySession<'_>, EngineError> {
+        self.engine
+            .hub
+            .session(&self.token)
+            .map_err(EngineError::from)
+    }
+
+    /// 执行一条类型化命令；只接受令牌作用域内的知识与 Episode 单条命令。
+    pub fn execute(&mut self, command: EngineCommand) -> Result<EngineReply, EngineError> {
+        let reply = match command {
+            EngineCommand::Remember { params } => {
+                let mut session = self.session()?;
+                EngineReply::Remembered {
+                    result: session.remember(params.into_request())?,
+                }
+            }
+            EngineCommand::Recall { params } => {
+                let (query, options) = params.into_parts();
+                let mut session = self.session()?;
+                let outcome = session.search(&query, &options)?;
+                EngineReply::Recalled { hits: outcome.hits }
+            }
+            EngineCommand::GetKnowledge { params } => {
+                let mut session = self.session()?;
+                EngineReply::Knowledge {
+                    doc: session.get(&params.doc_id)?,
+                }
+            }
+            EngineCommand::ListKnowledge { params } => {
+                let session = self.session()?;
+                EngineReply::KnowledgeList {
+                    docs: session.list(params.category.as_deref()),
+                }
+            }
+            EngineCommand::ConfirmKnowledge { params } => {
+                let mut session = self.session()?;
+                EngineReply::KnowledgeConfirmed {
+                    doc: session.confirm(&params.doc_id)?,
+                }
+            }
+            EngineCommand::RecordEpisode { params } => {
+                let mut session = self.session()?;
+                EngineReply::EpisodeRecorded {
+                    episode: session.record_episode(params.into_request())?,
+                }
+            }
+            EngineCommand::SearchEpisodes { params } => {
+                let (query, options) = params.into_parts();
+                let mut session = self.session()?;
+                let outcome = session.search_episodes(&query, &options)?;
+                EngineReply::EpisodesSearched { hits: outcome.hits }
+            }
+            _ => {
+                return Err(EngineError::new(
+                    ErrorCode::PermissionDenied,
+                    "令牌作用域协议句柄只允许知识与 Episode 单条命令；管理命令、其它层与 write_batch 不接受能力令牌"
+                        .to_string(),
+                ));
+            }
+        };
+        Ok(reply)
+    }
+
+    /// 把类型化命令编码为当前协议版本的线格式；与 [`EngineMemory::encode_command`] 相同。
+    pub fn encode_command(command: &EngineCommand) -> Result<String, EngineError> {
+        EngineMemory::encode_command(command)
+    }
+
+    /// 执行一条 JSON 命令并返回统一信封；版本 / 解析规则与 [`EngineMemory::execute_json`] 相同。
+    pub fn execute_json(&mut self, input: &str) -> String {
+        let envelope = match decode_command(input) {
+            Ok(command) => match self.execute(command) {
+                Ok(result) => EngineEnvelope::success(result),
+                Err(error) => EngineEnvelope::failure(error),
+            },
+            Err(error) => EngineEnvelope::failure(error),
+        };
+        serde_json::to_string(&envelope).unwrap_or_else(|_| {
+            format!(
+                r#"{{"protocol_version":{PROTOCOL_VERSION},"ok":false,"error":{{"code":"serialization","message":"response serialization failed"}}}}"#
+            )
+        })
+    }
+}
+
 fn decode_command(input: &str) -> Result<EngineCommand, EngineError> {
     let value: Value = serde_json::from_str(input)
         .map_err(|error| EngineError::new(ErrorCode::InvalidCommand, error.to_string()))?;

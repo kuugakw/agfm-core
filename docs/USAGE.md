@@ -8,8 +8,9 @@
 - **0.2.1（已发布）**：crates.io 与 GitHub Release `agfm-core-v0.2.1`（发布提交 `d2b3ee0`，磁盘 schema 2）。见第 1–9 节。
 - **`main` 预览（未发布）**：0.3 生命周期、0.4 Episode、0.5 概念关系图、0.6 全量记忆检查点与时间线分支（schema 6）。见第 10–13 节。
   它们**不在 crates.io 0.2.1 / 该 GitHub Release 内**，核心 Cargo 版本只是为了开发仍保持 0.2.1。
-- **0.7 引入、当前 v5 的宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.5.0，`protocol_version = 5`）** 不是新的存储层，
-  不改变磁盘 schema；见 [协议参考](PROTOCOL.md)。
+- **0.7 引入、当前 v5 的宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.6.0，`protocol_version = 5`）** 不是新的存储层，
+  不改变磁盘 schema；仅持能力令牌时用 Rust 侧 `ScopedEngineMemory`（不暴露 `MemoryHub`，只开放权限内的知识与
+  Episode 单条命令，管理命令与 `write_batch` 拒绝；不是操作系统沙箱）；见 [协议参考](PROTOCOL.md)。
 - **0.8 预览（未发布）**：写侧资源配额、`knowledge + episodes` 的原子批量写 / 删事务与 poisoned 加固；见第 14 节。
   不改变磁盘 schema（仍为 6）。
 
