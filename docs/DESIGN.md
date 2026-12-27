@@ -1,8 +1,7 @@
 # AGFM Core 设计说明（Rust）
 
 > 面向维护者。用户文档见 [使用手册](USAGE.md)、[CLI 参考](CLI.md) 与 [协议参考](PROTOCOL.md)，文档总索引见 [docs/README](README.md)。
-> 版本约定：**0.2.1 是当前已发布版本**；§3.11–3.15 的 0.3–0.7 及文中标注“未发布 / `main` 预览”的内容
-> 不在 crates.io 0.2.1 内。
+> 版本约定：**0.7.0 是最新发布版本**；§3.11–3.15 的 0.3.0–0.7.0 均随对应版本发布。
 >
 > 分支约定：`main` 是 Rust 实现，是唯一的开发主线；`prototype` 是冻结的 Python 原型，只作参考、不再更新。
 
@@ -36,7 +35,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 ### 目标
 
 - 面向**本地 / 离线 AI 应用与 Agent**：离线 Agent、本地桌面 AI、本地服务与嵌入式应用；
-- 核心单 crate 库 + `agfm` CLI（0.7 预览另设独立 opt-in 协议 crate）；纯文件 JSON / JSONL，零网络依赖，无数据库 / 无外部服务；
+- 核心单 crate 库 + `agfm` CLI（0.7.0另设独立 opt-in 协议 crate）；纯文件 JSON / JSONL，零网络依赖，无数据库 / 无外部服务；
 - 把原型已经验证的“分层”做扎实：崩溃安全、幂等、可恢复、可审计；
 - 吸收插件**跨场景通用**的成熟经验，而不是复制插件架构；
 - 有类型、有测试、有文档、可持续演进。
@@ -47,10 +46,10 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
 0.2.1 起把游戏线对与 core 共用的通用模块（staging / context / knowledge / snapshot / behavior / doctor / util / lock）
 做的加固回灌过来；共享模块清单、回灌约定与未跟进差异见 [`SHARED_CORE.md`](SHARED_CORE.md)。
-`main` 上还有未发布的 0.3 **生命周期与回收**（`src/lifecycle.rs` + 知识字段 + `sweep_lifecycle` / `reinforce_knowledge`）、
+0.3.0 新增 **生命周期与回收**（`src/lifecycle.rs` + 知识字段 + `sweep_lifecycle` / `reinforce_knowledge`）、
 0.4 **通用事件记忆**（`src/episode.rs`、`src/consolidation.rs`）、0.5 **概念关系图**（`src/graph.rs`、知识 `concepts` 引用）
 与 0.6 **全量记忆检查点与时间线分支**（`src/checkpoint.rs`、`checkpoints/`），设计见 §3.11 / §3.12 / §3.13 / §3.14。
-0.7 预览新增独立 workspace 成员 `agfm-core-protocol`（`protocol/`）：宿主无关、版本化 JSON 命令协议，单向依赖 core；见 §3.15。
+0.7.0新增独立 workspace 成员 `agfm-core-protocol`（`protocol/`）：宿主无关、版本化 JSON 命令协议，单向依赖 core；见 §3.15。
 
 ### 非目标（v0.1）
 
@@ -81,11 +80,11 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 `MemoryHub` 打开 workspace 时按固定顺序做：校验配置 → 创建目录 → 取独占文件锁 → 检查 / 写入
 `meta.json`（`schema_version`，旧 schema 自动迁移到当前 v6）→ 恢复中断的 checkpoint restore 事务与 clear 事务 →
 初始化各 Store（含 EpisodeStore / GraphStore / MemoryCheckpointStore）与保护域 `AccessStore`。
-0.3–0.6 的预览增量分别是知识生命周期字段、EpisodeStore / 巩固、GraphStore、MemoryCheckpointStore；
+0.3.0–0.6.0 的增量分别是知识生命周期字段、EpisodeStore / 巩固、GraphStore、MemoryCheckpointStore；
 保护域 `access/` 不随检查点恢复。
 组件之间不互相引用，编排只在 `MemoryHub` 层发生
 （快照包含上下文、清上下文前打快照、归档消耗 staging 等）。
-0.7 预览的 `protocol/` 是独立 workspace 成员 `agfm-core-protocol`：安全 Rust 的 `EngineMemory` 句柄、
+0.7.0的 `protocol/` 是独立 workspace 成员 `agfm-core-protocol`：安全 Rust 的 `EngineMemory` 句柄、
 类型化 `EngineCommand` / `EngineReply` 与 JSON envelope，只调用 `MemoryHub` 公开 API；核心 crate 不反向依赖它，
 它也不直接拥有 Store、不新增磁盘格式。设计见 §3.15 与 [协议参考](PROTOCOL.md)。
 
@@ -98,10 +97,10 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 | `src/archival.rs` | 第二层：路由、幂等、START_MARKER、计数 |
 | `src/snapshot.rs` | 第三层：快照 CRUD、名称 / 前缀解析、安全 ID |
 | `src/knowledge.rs` | 知识卡片、治理闸门、内存索引、BM25 / 向量 / RRF 检索 |
-| `src/lifecycle.rs`（0.3 预览） | 生命周期策略、逻辑时钟衰减、TTL 与软归档（不删除） |
-| `src/episode.rs`、`src/consolidation.rs`（0.4 预览） | 通用事件记忆、撤回 / 更正、显式巩固为知识 |
-| `src/graph.rs`（0.5 预览） | 概念 / 关系图、知识 `concepts` 引用、有界多跳联想 |
-| `src/checkpoint.rs`（0.6 预览） | 全量检查点、分支注册表、完整性 manifest、恢复事务与中毒保护 |
+| `src/lifecycle.rs`（0.3.0） | 生命周期策略、逻辑时钟衰减、TTL 与软归档（不删除） |
+| `src/episode.rs`、`src/consolidation.rs`（0.4.0） | 通用事件记忆、撤回 / 更正、显式巩固为知识 |
+| `src/graph.rs`（0.5.0） | 概念 / 关系图、知识 `concepts` 引用、有界多跳联想 |
+| `src/checkpoint.rs`（0.6.0） | 全量检查点、分支注册表、完整性 manifest、恢复事务与中毒保护 |
 | `src/decision.rs` | 决策请求 / 审查记录 / 结构闸门 / 审计统计 |
 | `src/behavior.rs` | 行为三态与切换日志 |
 | `src/context.rs` | 上下文窗口、截断、淘汰、持久化、旧格式读取 |
@@ -114,7 +113,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 | `src/model.rs` | 公共枚举（serde 为 snake_case，`FromStr`/`Display` 与 CLI 共用） |
 | `src/error.rs` | `MemoryError` |
 | `src/main.rs` | `agfm` CLI（clap） |
-| `protocol/src/lib.rs`（0.7 预览） | 独立协议包：类型化命令 / 回复、JSON envelope、稳定错误码、句柄与编解码校验 |
+| `protocol/src/lib.rs`（0.7.0） | 独立协议包：类型化命令 / 回复、JSON envelope、稳定错误码、句柄与编解码校验 |
 
 ## 3. 关键设计决策
 
@@ -327,20 +326,20 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **schema v2**：`SCHEMA_VERSION = 2`。打开 v1 时把 `meta.json` 的 `schema_version` 原子改为 2（保留 format 等字段），
   旧知识缺省归 `default`，并补建 `access/`。这是为了挡住 0.1.0 二进制：它不认识 `namespace`，改写知识时会丢掉字段。
   `clear_all` 的 `CLEAR_TARGETS` 不包含 `access/`，`reset_after_clear_commit` 也不动 `AccessStore`。
-- **schema v3（0.3，未发布）**：`SCHEMA_VERSION = 3`。知识新增生命周期字段（见 §3.11），旧文档全部按缺省值读取；
+- **schema v3（0.3.0）**：`SCHEMA_VERSION = 3`。知识新增生命周期字段（见 §3.11），旧文档全部按缺省值读取；
   打开 v2 workspace 会把 `meta.json` 的 `schema_version` 升到 3；0.2.x 二进制拒绝打开 v3，避免读入后写回丢掉生命周期字段。
-- **schema v4（0.4，未发布）**：`SCHEMA_VERSION = 4`，workspace 新增 `episodes/`（见 §3.12）；打开 v3 自动升 meta 到 4，
+- **schema v4（0.4.0）**：`SCHEMA_VERSION = 4`，workspace 新增 `episodes/`（见 §3.12）；打开 v3 自动升 meta 到 4，
   0.4 之前的二进制（0.2.x / 0.3.x）拒绝打开 v4，避免忽略事件目录 / 字段。
-- **schema v5（0.5，未发布）**：`SCHEMA_VERSION = 5`，workspace 新增 `graph/graph.json`，`KnowledgeDoc` 新增
+- **schema v5（0.5.0）**：`SCHEMA_VERSION = 5`，workspace 新增 `graph/graph.json`，`KnowledgeDoc` 新增
   默认空的 `concepts: Vec<String>`（见 §3.13）；打开 v4 自动升 meta 到 5，0.5 之前的二进制拒绝 v5。
-- **schema v6（0.6，未发布）**：`SCHEMA_VERSION = 6`，workspace 新增 `checkpoints/` 全量检查点与分支注册表（见 §3.14）；
+- **schema v6（0.6.0）**：`SCHEMA_VERSION = 6`，workspace 新增 `checkpoints/` 全量检查点与分支注册表（见 §3.14）；
   业务文件形状不变。打开 v5 自动升 meta 到 6，0.6 之前的二进制拒绝 v6（避免旧 `clear_all` / 恢复流程忽略该目录）。
   `checkpoints/` 纳入 `clear_all`，但 `access/`、`meta.json` 与锁不在检查点内，恢复不会回滚保护域。
 - **CLI 边界**：0.2.0 的全局 `--token` / `AGFM_TOKEN` 只让 `remember / recall / knowledge ...` 走 `MemorySession`；
-  0.4 / 0.5 预览把令牌扩到 Episode 与概念图命令，`checkpoint`、`lifecycle`、`episode consolidate` 仍是宿主命令。
+  0.4.0 / 0.5.0把令牌扩到 Episode 与概念图命令，`checkpoint`、`lifecycle`、`episode consolidate` 仍是宿主命令。
   其它命令带令牌直接 `PermissionDenied`，`doctor` 同理。`recall --json` 带令牌输出 `{hits, hidden}`，不带令牌保持原数组。
 
-### 3.11 生命周期与回收（0.3，`main` 上未发布）
+### 3.11 生命周期与回收（0.3.0）
 
 来源：游戏线 `lifecycle`（重要度、衰减、`pinned`、强化、逐条报告）+ 插件的重要度 / TTL 经验；取舍见 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
 这一节对应 OS 的**页回收**：旧记忆要能退场，但不是删除。**不跑后台线程 / 不按墙钟自动调度**：宿主把逻辑时钟 `now: i64`
@@ -378,7 +377,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **schema v3**：`SCHEMA_VERSION=3`（生命周期字段是新持久字段）。打开 v2 时把 meta 升到 3；0.2.x 二进制拒绝 v3，避免旧二进制丢掉生命周期字段。
 - **不保证**：不是后台 GC；不按真实时间自动运行；不自动删除；没有配额 / 批量事务（0.8）。
 
-### 3.12 通用事件记忆 Episode 与显式巩固（0.4，`main` 上未发布）
+### 3.12 通用事件记忆 Episode 与显式巩固（0.4.0）
 
 来源：游戏线 `episode.rs`（Episode / `caused_by` / `participant_roles`）与 `consolidation.rs`。通用化：`game_time` → 宿主定义的
 逻辑时钟 `occurred_at: i64`，`scope` → core 已有的 `namespace`（复用保护域，不再是无法强制执行的标签），去掉 `game/*` 领域语义。
@@ -449,7 +448,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   撤回 / 更正不自动改写已经巩固的知识（知识仍带指向旧事件的证据，由宿主复核 / 归档）；无跨 Episode 因果闭包或自动建图查询（0.5 的概念关系图是独立概念层，不从 Episode 自动建边）；
   无自动巩固 / 摘要 / 实体抽取 / LLM；事件检索是词面的；单篇 JSON、全量内存索引，无百万级事件流性能保证。
 
-### 3.13 概念关系图与有界多跳联想（0.5，`main` 上未发布）
+### 3.13 概念关系图与有界多跳联想（0.5.0）
 
 来源：游戏线 `graph.rs`（概念 / 有类型权重边 / 路径解释）与插件关系图经验。core 的通用化：概念与关系都有 `namespace`
 （复用保护域），去掉视角 / 有效期 / 游戏时间；知识引用 `concepts` 是通用字段。只保存宿主显式给出的图，不自动抽实体、不调用 LLM。
@@ -517,7 +516,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `top_k` 只限制最终知识，不限制到达概念数量；删除概念不清理知识引用；关系无生命周期 / 版本历史（删除不保留旧边）；
   图整图载入内存与单个 JSON，规模目标是中小知识图，不是百万节点；文本种子是词面匹配；会话 `associate` 不提供 hidden 计数。
 
-### 3.14 全量记忆检查点与时间线分支（0.6，`main` 上未发布）
+### 3.14 全量记忆检查点与时间线分支（0.6.0）
 
 - **为什么另建一层**：`SnapshotStore` 只保存调用方 JSON state 与可选上下文，恢复时不会还原知识、事件、归档、
   行为与决策。真正读档需要覆盖全部业务文件；为避免破坏已发布的普通快照 API / `snapshots/` 目录，新层用
@@ -555,7 +554,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **边界**：单 workspace 内使用，不是迁移包或备份压缩格式；副本与源数据同样明文，包含完整副本空间成本；
   恢复替换全部业务层，没有选择性层回滚、跨分支合并或真实并发写入；检查点不包含 `access/`，不是安全配置的备份。
 
-### 3.15 版本化宿主命令协议（0.7，`main` 上未发布）
+### 3.15 版本化宿主命令协议（0.7.0）
 
 - **为什么独立包**：非 Rust 宿主需要一个稳定 ABI，但核心不应为适配层增加依赖。新 workspace 成员
   `protocol/`（`agfm-core-protocol` 0.1.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
@@ -648,17 +647,17 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 决策审查 | 长度比例 → 结构化 reversible / recoverable_via | 直接采用结构闸门；未加“用户明确授权”等绕过口子 |
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
 | 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；无 LRU / chunk 评分 |
-| 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3（未发布）以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
-| 知识关系图 | 概念 + 类型化关系 + 多跳 | 0.5（未发布）以通用形式吸收：概念节点 + 有类型 / 权重边 + 知识 `concepts` 引用 + 有界多跳联想（带路径解释）；不预置游戏关系的 8 种领域枚举，kind 由宿主定义；见 §3.13 |
+| 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3.0以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
+| 知识关系图 | 概念 + 类型化关系 + 多跳 | 0.5.0以通用形式吸收：概念节点 + 有类型 / 权重边 + 知识 `concepts` 引用 + 有界多跳联想（带路径解释）；不预置游戏关系的 8 种领域枚举，kind 由宿主定义；见 §3.13 |
 | 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
 | 面板 / MCP / HTTP / SQLite / 本地模型 / 同步 / 修复 | DSH 平台能力 | 全部不做 |
 | 细节经验 | 大小写文件名冲突、索引去重、标签 / 分类入索引、内容归一化、删除不留幽灵命中、路径脱敏、原子写、锁、体检、“模型自述”测试 | 全部吸收并写入测试 |
 | 游戏线的“scope / holder 只是宿主声明的标签，不是权限” | LIMITATIONS 第 7 条与“后续可做”把真正的身份认证 / ACL 列为未完成 | 0.2.0 把“声明标签”升级为被检查的能力：命名空间 + 令牌 + 默认拒绝 + fail-closed；仍是句柄不是身份认证 |
-| 游戏线的格式门槛 / 有界状态 / 恢复隔离 | 新持久字段升 `SCHEMA_VERSION`；32 MiB 上限；回滚失败 poisoned | 0.2.0 吸收 schema v2 与 fail-closed 校验；0.6 预览的检查点恢复事务引入 poisoned 保护；配额 / 批事务仍在 0.8 路线图 |
+| 游戏线的格式门槛 / 有界状态 / 恢复隔离 | 新持久字段升 `SCHEMA_VERSION`；32 MiB 上限；回滚失败 poisoned | 0.2.0 吸收 schema v2 与 fail-closed 校验；0.6.0的检查点恢复事务引入 poisoned 保护；配额 / 批事务仍在 0.8 路线图 |
 
 **刻意不搬的完整列表**：DSH 面板与工具 schema、用户画像层、技能库、MCP / HTTP 服务、NAS / Git 同步、
 SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH 会话日志修复、自动注入与上下文续接包。
-这些形态只对 DSH 宿主成立；本项目提供宿主无关的记忆内核。0.2.0 起的保护域只覆盖知识层（0.4 / 0.5 预览再扩到
+这些形态只对 DSH 宿主成立；本项目提供宿主无关的记忆内核。0.2.0 起的保护域只覆盖知识层（0.4.0 / 0.5.0再扩到
 Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是宿主私有的工作记忆；它不是用户身份认证系统，也没有多租户服务端。
 
 ## 6. 测试策略
@@ -680,27 +679,27 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 共同底座回灌（0.2.1 新增 `tests/shared_core_regressions.rs` 12 项 + `util` / `staging` 单元 4 项）：损坏 / 错绑 / 碰撞文件拒绝覆盖、
   确认覆盖改自己的向量维度、检索选项先校验、超限上下文规范化、证据合并、doctor 的 ID↔文件名绑定与事务目录、只读锁文件、
   长文件名有界、快照绝对时间排序、改分类相似闸门。详见 [`SHARED_CORE.md`](SHARED_CORE.md)。
-- 生命周期与回收（0.3，未发布；新增 18 项）：`tests/lifecycle.rs` 12 项、`tests/cli_lifecycle.rs` 2 项、`lifecycle` 单元 4 项——
+- 生命周期与回收（0.3.0；新增 18 项）：`tests/lifecycle.rs` 12 项、`tests/cli_lifecycle.rs` 2 项、`lifecycle` 单元 4 项——
   旧文档 / schema 缺省与 v2→v3 升级、importance / ttl 校验、衰减步数与封顶、预览不改盘 / 应用软归档不删除 / 重复应用幂等、
   阈值与 0 关闭、pinned 跳过自动但允许手动、TTL 到期与强化续期、强化 +1 / 封顶 / 拒绝锚点倒退、
   元数据更新（importance / pinned / archive / activate / ttl / clear_ttl）、报告带命名空间、
   令牌强化按文档命名空间记账（越权拒绝并审计）、确认覆盖按请求重置生命周期并复活、doctor 报告越界字段、
   `lifecycle` / `knowledge reinforce` / `--include-archived` 的 CLI 端到端。
-- 通用事件记忆（0.4，未发布；新增 13 项）：`tests/episode.rs` 11 项 + `tests/cli_episode.rs` 2 项——事件字段 / 规范化 /
+- 通用事件记忆（0.4.0；新增 13 项）：`tests/episode.rs` 11 项 + `tests/cli_episode.rs` 2 项——事件字段 / 规范化 /
   重复 ID 拒绝覆盖 / 因果约束 / 角色；`EpisodeSearchOptions` 全过滤与空查询浏览；撤回幂等、默认隐藏与 `include_withdrawn`；
   更正的双向指针、保留旧原文、强制同命名空间、链式更正、相同参数幂等与中断后重试；显式巩固的证据幂等 / 同文复用 /
  冲突只报告不确认 / 策略过滤与 `max_items` / `remember_from_episode` 约束；持久化 / `clear_all` / schema 升级 / doctor；
   受限会话与 hidden / 越权 / 审计；`episode` CLI 全流程与令牌边界。
-- 概念关系图（0.5，未发布；新增 9 项）：`tests/graph.rs` 7 项 + `tests/cli_graph.rs` 2 项——概念 CRUD / 命名空间 / 别名 / 跨命名空间同 ID 拒绝 /
+- 概念关系图（0.5.0；新增 9 项）：`tests/graph.rs` 7 项 + `tests/cli_graph.rs` 2 项——概念 CRUD / 命名空间 / 别名 / 跨命名空间同 ID 拒绝 /
   删除级联；关系校验 / 更新 / 方向 / 精确删除；知识与概念引用（remember / update / clear / 确认覆盖重置）；加权多跳分数与路径 /
   `max_hops` / `min_score` / kind 过滤 / 显式与文本种子；最终知识的命名空间 / 生命周期 / 同命名空间概念引用 / 排序 / `top_k`；
   会话可见性与写权限 / 跨命名空间边拒绝 / 审计；持久化 / schema 5 / `clear_all` / doctor / fail-closed；`graph` CLI 与令牌边界。
-- 全量记忆检查点（0.6，未发布；新增 13 项）：`tests/memory_checkpoints.rs` 7 项 + `tests/cli_checkpoint.rs` 2 项 +
+- 全量记忆检查点（0.6.0；新增 13 项）：`tests/memory_checkpoints.rs` 7 项 + `tests/cli_checkpoint.rs` 2 项 +
   `checkpoint` 单元 3 项 + `hub::poison_tests` 1 项——全层恢复（含 graph）与内存索引重建、默认自动保护检查点、
   分支独立与切换 / 分支头 / 父链删除保护、损坏副本只报 doctor 不部分恢复、损坏 manifest 不阻塞 open、
   空 / 有效分支参数与目标校验、`clear_all` 清理检查点并回到空 main、`access/` 不进入检查点、
   schema 5→6、prepare / committed 中断事务恢复、非 UTF-8 manifest 路径无损往返、poisoned hub 拒绝变更直到重开、CLI 端到端。
-- 宿主命令协议（0.7，未发布；新增 4 项）：独立 crate `protocol/tests/protocol.rs` 的 4 个集成测试——
+- 宿主命令协议（0.7.0；新增 4 项）：独立 crate `protocol/tests/protocol.rs` 的 4 个集成测试——
   类型化与 JSON 入口共用契约、18 个命令中的完整闭环（写入 / 检索 / 上下文 / 检查点分支恢复 / 重开）、
   坏 JSON / 缺失或错误版本 / 未知命令 / 语义错误返回稳定 code 且不产生部分写入、
   `parse_envelope` 拒绝伪造响应、规范编码与 workspace 独占锁归属。

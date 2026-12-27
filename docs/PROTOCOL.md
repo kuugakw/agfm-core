@@ -1,11 +1,11 @@
-# AGFM Core 协议参考（0.7，`main` 预览）
+# AGFM Core 协议参考（0.7.0）
 
 > 面向宿主 / 语言桥的接入者。文档总索引见 [docs/README](README.md)；
 > 功能语义见 [使用手册](USAGE.md)，CLI 见 [CLI 参考](CLI.md)。
 
-**状态**：独立的 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml)（包版本 `0.1.0`，`publish = false`，未发布），
-当前线协议 **`protocol_version = 1`**。这是 0.7 的 `main` 预览，不属于 crates.io 0.2.1 发布；
-核心包 `agfm-core` 的 Cargo 版本仍为 `0.2.1`。
+**状态**：独立的 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml)（包版本 `0.1.0`，`publish = false`，不单独发布到 crates.io），
+当前线协议 **`protocol_version = 1`**。它随 `agfm-core` 0.7.0 的发布快照提供，但不属于 crates.io `agfm-core` 0.7.0 的发布物。
+核心包 `agfm-core` 的 Cargo 版本为 `0.7.0`。
 
 ## 定位与边界
 

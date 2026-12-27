@@ -18,40 +18,40 @@
 
 ## 版本状态
 
-仓库的 `main` 文档同时描述**已发布版本**与**开发中的预览**，文中会明确标注：
+截至 2026-12-27，本仓库已发布版本 **0.3.0 / 0.4.0 / 0.5.0 / 0.6.0 / 0.7.0** 均位于独立 tag 与 crates.io；
+最新发布为 **0.7.0**（磁盘 schema **6**）。0.2.1（schema 2）仍是历史发布。
 
-- **最新发布：0.2.1**（2026-12-27）。对应 [crates.io](https://crates.io/crates/agfm-core/0.2.1)、
-  GitHub Release [`agfm-core-v0.2.1`](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1)
-  与提交 `d2b3ee0`，磁盘 schema 为 **2**。使用手册第 1–9 节适用。
-- **`main` 预览：0.3 生命周期 / 0.4 Episode / 0.5 概念关系图 / 0.6 全量记忆检查点与时间线分支**，磁盘 schema 为 **6**。
-  这些内容已写进 `main` 与 [使用手册](USAGE.md) 第 10–13 节，但**未随 0.2.1 发布**，核心 Cargo 版本仍保持 0.2.1。
-  0.2.x 二进制不能读写 schema 6 workspace；升级前请备份。
-- **0.7 预览：独立宿主协议 crate `agfm-core-protocol` 0.1.0**（`publish = false`），线协议 `protocol_version = 1`；
-  它不是核心 crate 的依赖，也不改变磁盘 schema。见 [协议参考](PROTOCOL.md)。
-
-因此：从 crates.io 或 `agfm-core-v0.2.1` 标签安装时，不会得到标有“预览 / 未发布”的功能。
-发布快照的说明见 [0.2.1 发布说明](release-notes-agfm-core-v0.2.1.md)。
+- **最新发布：0.7.0**（2026-12-27）。对应 [crates.io](https://crates.io/crates/agfm-core/0.7.0) 与
+  [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.7.0)；磁盘 schema 为 **6**。
+- 0.3.0 生命周期与回收、0.4.0 Episode、0.5.0 概念关系图、0.6.0 全量检查点与分支、0.7.0 版本化宿主协议
+  （独立协议 crate 0.1.0 仍为 `publish = false`）均已发布。各版本升级说明见下方发布说明。
+- 0.2.x–此前版本的二进制不能读写更新 schema 的 workspace；升级前请备份。
 
 ## 文档地图
 
 | 文档 | 内容 | 主要读者 | 版本范围 |
 |---|---|---|---|
 | [根 README](../README.md) | 定位、当前状态、安装、最小示例、文档入口 | 所有人 | 已发布 + 预览概览 |
-| [使用手册](USAGE.md) | 13 层能力的行为、字段与 Rust API | 使用者 / 集成者 | 第 1–9 节 0.2.1；第 10–13 节预览 |
-| [CLI 参考](CLI.md) | `agfm` 安装、全局约定、命令、参数与退出码 | CLI 使用者 | 0.2.1 + 预览命令 |
-| [协议参考](PROTOCOL.md) | 独立 `agfm-core-protocol`：18 个命令、JSON envelope、稳定错误码与版本约定 | 宿主 / 语言桥接入者 | 0.7 预览（`protocol_version=1`） |
-| [运行与数据](OPERATIONS.md) | 配置、目录布局、持久化保证、体检、兼容、测试、限制 | 部署者 / 维护者 | 0.2.1 + 预览差异 |
+| [使用手册](USAGE.md) | 13 层能力的行为、字段与 Rust API | 使用者 / 集成者 | 第 1–9 节 0.2.1；第 10 节起 0.3.0–0.7.0 |
+| [CLI 参考](CLI.md) | `agfm` 安装、全局约定、命令、参数与退出码 | CLI 使用者 | 0.2.1 基础 + 0.3.0–0.7.0 已发布命令 |
+| [协议参考](PROTOCOL.md) | 独立 `agfm-core-protocol`：18 个命令、JSON envelope、稳定错误码与版本约定 | 宿主 / 语言桥接入者 | 0.7.0（`protocol_version=1`） |
+| [运行与数据](OPERATIONS.md) | 配置、目录布局、持久化保证、体检、兼容、测试、限制 | 部署者 / 维护者 | 0.2.1 基础 + 0.3.0–0.7.0 已发布差异 |
 | [设计说明](DESIGN.md) | 架构、关键设计决策、不变量、测试策略与开放问题 | 维护者 | `main`（版本处已标注） |
-| [OS 方向](OS_DIRECTION.md) | 插件线 / 游戏线的反哺依据、版本排序与路线图 | 维护者 | 0.2.0–0.7 已落地状态 + 0.8 规划 |
+| [OS 方向](OS_DIRECTION.md) | 插件线 / 游戏线的反哺依据、版本排序与路线图 | 维护者 | 0.2.0–0.7.0 已发布 + 0.8 后续路线 |
 | [共同底座](SHARED_CORE.md) | 与 `ai-game-for-memory` 的共享模块、0.2.1 回灌清单与同步约定 | 维护者 | 0.2.1 对账基线 |
-| [CHANGELOG](../CHANGELOG.md) | 按版本倒序的完整变更记录 | 所有人 | 全部历史与未发布 |
+| [CHANGELOG](../CHANGELOG.md) | 按版本倒序的完整变更记录 | 所有人 | 全部历史 |
 | `release-notes-*.md` | 每个发布版本的面向用户说明 | 升级用户 | 见下 |
 
 ## 发布说明
 
 **`agfm-core`**
 
-- [0.2.1 — 共同底座对齐](release-notes-agfm-core-v0.2.1.md)（最新发布）
+- [0.7.0 — 版本化宿主命令协议](release-notes-agfm-core-v0.7.0.md)（最新发布）
+- [0.6.0 — 全量记忆检查点与时间线分支](release-notes-agfm-core-v0.6.0.md)
+- [0.5.0 — 概念关系图](release-notes-agfm-core-v0.5.0.md)
+- [0.4.0 — 通用事件记忆](release-notes-agfm-core-v0.4.0.md)
+- [0.3.0 — 生命周期与回收](release-notes-agfm-core-v0.3.0.md)
+- [0.2.1 — 共同底座对齐](release-notes-agfm-core-v0.2.1.md)
 - [0.2.0 — 保护域](release-notes-agfm-core-v0.2.0.md)
 - [0.1.0 — 通用内核初版](release-notes-agfm-core-v0.1.0.md)
 
