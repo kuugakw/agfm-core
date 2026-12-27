@@ -78,6 +78,7 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
             mode: None,
             query_vector: None,
             include_archived: false,
+            required_tags: Vec::new(),
         },
     })?;
     assert!(wire.contains(r#""protocol_version":6"#));
@@ -204,7 +205,8 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
   verified? / confidence? / tags? / concepts? / evidence? / vector? / importance? / pinned? / ttl? /
   last_reinforced_at? / confirm?`。是否需确认由核心 `RememberResult.status` 返回，协议不自动确认。
 - **`recall`**：`query` 必填；`top_k?`、`category?`、`namespace?`、`mode?`（`hybrid` 默认 / `bm25` / `vector`）、
-  `query_vector?`、`include_archived?`（默认 `false`）。`top_k=0` 是核心 `invalid_input`。
+  `query_vector?`、`include_archived?`（默认 `false`）、`required_tags?`（默认空；AND，trim 后精确匹配，空标签
+  `invalid_input`）。`top_k=0` 是核心 `invalid_input`。`required_tags` 是 v6 内新增的可选字段，旧请求省略等同空。
 - **`record_episode`**：`occurred_at` 与 `summary` 必填；`kind` 缺省 `"event"`，`importance` 缺省 `3`；
   `episode_id? / namespace? / participants? / participant_roles?`（元素形如 `{"participant":"user","role":"actor"}`）`/
   caused_by? / location? / tags? / source? / details?`。逻辑时钟由宿主定义单位；不自动摘要 / 巩固。

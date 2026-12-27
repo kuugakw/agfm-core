@@ -4,6 +4,26 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 知识检索支持 required_tags 标签过滤
+
+来源：`KnowledgeDoc.tags` 已进入词面索引，也能用标签词检索，但调用方无法要求“命中文档必须带有某些标签”
+（例如只看 `network` 或同时 `network` + `retry`），只能检索后自行过滤并拿到被截断 / 不完整的结果。
+
+### 新增
+
+- `SearchOptions.required_tags: Vec<String>`（默认空），builder `.require_tag(tag)` / `.require_tags(iter)`。
+  多个标签之间是 AND：文档必须包含每一个要求标签。比较前对请求标签 trim、排序去重，再与文档已存储标签做
+  大小写敏感的精确匹配；任一请求标签为空白整次检索返回 `InvalidInput`。
+- 过滤在候选进入 BM25 / 向量评分前生效，三种 SearchMode 一致；`hidden` 也只统计同时满足
+  category / namespace / required_tags / 生命周期过滤的不可读命名空间文档，标签不匹配的不可读文档不计数。
+- 知识检索 LRU 的 `SearchCacheKey` 加入规范化后的 `required_tags`；未过滤、不同标签集合、缺失标签的负结果
+  不会相互复用。不改变评分 / 排名 / `top_k` / snippet 规则，不持久化。
+- 协议 v6 的 `RecallParams` 新增可选 `required_tags`（serde default + 空数组跳过序列化）；旧请求省略等同空，
+  不提升 protocol_version / crate 版本；CLI `agfm recall --tag TAG` 可重复，多个 `--tag` 为 AND。
+- 扩展现有 knowledge search / protocol recall / CLI recall 测试（仍 253）：标签命中、缺失标签为空、两标签 AND、
+  单标签缺失不命中、重复 / 带空白标签规范化，以及未过滤 / 不同标签缓存不串用；协议 JSON 与 CLI 重复 flag 映射。
+- 文档同步 USAGE / DESIGN / PROTOCOL / CLI / CHANGELOG；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
+
 ## 未发布 · 图关联结果加入代次驱动的有界 LRU
 
 来源：`associate` 每次都要先做概念图遍历，再扫描全部知识文档匹配 `concepts`；重复的同一查询之前完全重算。

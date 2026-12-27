@@ -820,6 +820,8 @@ pub struct SearchOptions {
     pub query_vector: Option<Vec<f32>>,
     /// 是否把已软归档（`status = Archived`）的文档也纳入检索；默认 `false` 只检索 Active。
     pub include_archived: bool,
+    /// 必须全部出现的标签（去除首尾空白后精确比较；空标签报 `InvalidInput`）。
+    pub required_tags: Vec<String>,
 }
 
 impl Default for SearchOptions {
@@ -831,6 +833,7 @@ impl Default for SearchOptions {
             mode: SearchMode::Hybrid,
             query_vector: None,
             include_archived: false,
+            required_tags: Vec::new(),
         }
     }
 }
@@ -869,6 +872,22 @@ impl SearchOptions {
     /// 是否在检索中包含已软归档的知识（默认不包含）。
     pub fn include_archived(mut self, include: bool) -> Self {
         self.include_archived = include;
+        self
+    }
+
+    /// 追加一个必须出现的标签；多个标签之间是 AND。
+    pub fn require_tag(mut self, tag: impl Into<String>) -> Self {
+        self.required_tags.push(tag.into());
+        self
+    }
+
+    /// 追加多个必须出现的标签；重复标签会被规范化去重。
+    pub fn require_tags<I, S>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.required_tags.extend(tags.into_iter().map(Into::into));
         self
     }
 }
@@ -946,6 +965,7 @@ struct SearchCacheKey {
     top_k: usize,
     category: Option<String>,
     namespace: Option<String>,
+    required_tags: Vec<String>,
     mode: SearchMode,
     query_vector: Option<Vec<u32>>,
     include_archived: bool,
@@ -2119,6 +2139,17 @@ impl KnowledgeStore {
             validate_vector(vector, "query_vector")?;
             self.validate_vector_dimension(vector)?;
         }
+        let mut required_tags = options.required_tags.clone();
+        if required_tags.iter().any(|tag| tag.trim().is_empty()) {
+            return Err(MemoryError::InvalidInput(
+                "required_tags 不能包含空白标签".into(),
+            ));
+        }
+        for tag in &mut required_tags {
+            *tag = tag.trim().to_string();
+        }
+        required_tags.sort();
+        required_tags.dedup();
         if query.trim().is_empty() {
             return Ok(empty(0));
         }
@@ -2131,6 +2162,7 @@ impl KnowledgeStore {
             top_k,
             category: options.category.clone(),
             namespace: options.namespace.clone(),
+            required_tags: required_tags.clone(),
             mode: options.mode,
             query_vector: options
                 .query_vector
@@ -2142,7 +2174,8 @@ impl KnowledgeStore {
         if let Some(outcome) = self.search_cache.borrow_mut().get(&cache_key) {
             return Ok(outcome);
         }
-        let outcome = self.search_scoped_uncached(options, readable, top_k, query_tokens)?;
+        let outcome =
+            self.search_scoped_uncached(options, &required_tags, readable, top_k, query_tokens)?;
         self.search_cache
             .borrow_mut()
             .put(cache_key, outcome.clone());
@@ -2152,6 +2185,7 @@ impl KnowledgeStore {
     fn search_scoped_uncached(
         &self,
         options: &SearchOptions,
+        required_tags: &[String],
         readable: Option<&BTreeSet<String>>,
         top_k: usize,
         query_tokens: Vec<String>,
@@ -2172,6 +2206,9 @@ impl KnowledgeStore {
                     .namespace
                     .as_deref()
                     .is_none_or(|wanted| doc.namespace == wanted)
+                && required_tags
+                    .iter()
+                    .all(|wanted| doc.tags.iter().any(|tag| tag == wanted))
                 && (options.include_archived || doc.status == LifecycleStatus::Active)
         };
         // BM25 与哈希向量只给“至少共享一个查询 token”的文档正分；从 postings 取候选并集，

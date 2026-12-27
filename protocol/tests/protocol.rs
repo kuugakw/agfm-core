@@ -114,6 +114,22 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     assert_eq!(recalled["kind"], "recalled");
     assert_eq!(recalled["hits"].as_array().unwrap().len(), 1);
     assert_eq!(recalled["hits"][0]["doc_id"], "alpha_port");
+    let tagged_recall = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 6, "op": "recall",
+            "params": {"query": "默认端口", "required_tags": ["network"], "namespace": "alpha"}
+        }),
+    );
+    assert_eq!(tagged_recall["hits"].as_array().unwrap().len(), 1);
+    let untagged_recall = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 6, "op": "recall",
+            "params": {"query": "默认端口", "required_tags": ["missing"], "namespace": "alpha"}
+        }),
+    );
+    assert!(untagged_recall["hits"].as_array().unwrap().is_empty());
 
     let fetched = ok_result(
         &mut engine,
@@ -518,6 +534,7 @@ fn typed_execute_and_wire_encoding_share_the_same_contract() {
                 mode: Some(agfm_core::SearchMode::Bm25),
                 query_vector: None,
                 include_archived: false,
+                required_tags: Vec::new(),
             },
         })
         .unwrap();

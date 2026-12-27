@@ -167,6 +167,9 @@
 - **分词**：先 NFKC 归一化并转小写；拉丁字母 / 数字按连续词（允许内部 `.`，如 `127.0.0.1`）切分；
   CJK 连续片段产出**单字 + 相邻双字 bigram**，兼顾单字查询和词组精度；标点切断片段；
 - **索引内容**：正文 + `tags` + `category`；所以按标签或分类词检索也能命中；
+- **标签过滤**：`SearchOptions::default().require_tag("network")` / `.require_tags(["network", "retry"])`
+  只保留带有全部指定标签的文档（AND；trim 后大小写敏感精确匹配，空标签报 `InvalidInput`）；CLI 写作
+  `recall ... --tag network --tag retry`，协议 `RecallParams.required_tags` 同义。过滤在评分前生效，三种模式一致。
 - **BM25**：IDF 使用整个语料（分类过滤只限制候选，不改变 IDF）；文档长度 = 所有索引 token 数（含标签 / 分类）；
 - **哈希向量**：128 维，token 的 CRC32 取模落到某一维，词频累加后 L2 归一化；本质是词袋哈希向量，**不是语义 embedding**。同一段文本在任何进程 / 平台都得到同一向量；
 - **防碰撞误命中**：哈希向量通道只给“与查询至少共享一个 token”的文档打非零分；没有共同词的查询在所有模式都返回空；
@@ -175,7 +178,7 @@
 - **外部 embedding**：`RememberRequest::vector(vec![...])` 存的向量只与 `SearchOptions::query_vector(...)` 的查询在向量通道比较；没有 `query_vector` 时这些文档不参与向量通道。一个知识库只接受一种外部向量维度：写入维度不一致的第二个向量会返回 `InvalidInput`；查询向量也必须是同维度的非空有限数字列表（不比较部分维度）。同一空间内仍请使用同一模型；
 - 结果只保留分数 > 0 的文档，按 `score` 降序（同分按 `doc_id`）；空 / 纯标点查询返回空；`top_k` 默认取 `rag_top_k`，显式传 0 返回 `InvalidInput`；
   `hybrid_vector_weight = 0` 表示 hybrid 不启用向量通道，不会泄漏零分向量命中；
-  进程内同一检索选项（含 query_vector、归档开关、过滤与可读命名空间）重复查询可命中 `search_cache_entries`
+  进程内同一检索选项（含 required_tags、query_vector、归档开关、过滤与可读命名空间）重复查询可命中 `search_cache_entries`
   指定的 LRU（默认 32 条）；任何知识写入 / 删除 / 清空立即失效，缓存不持久化且不改变返回结果。
 - 内存索引由文档构建，写入 / 覆盖 / 删除时增量维护；启动时从 `knowledge/*.json` 重建。单篇 JSON 损坏会被跳过，`doctor()` 报告。
 

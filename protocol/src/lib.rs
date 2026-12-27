@@ -322,6 +322,9 @@ pub struct RecallParams {
     /// 是否包含已软归档的知识；默认 `false`。
     #[serde(default)]
     pub include_archived: bool,
+    /// 必须全部出现的标签（trim 后精确比较；空标签返回 `invalid_input`）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_tags: Vec<String>,
 }
 
 impl RecallParams {
@@ -341,6 +344,9 @@ impl RecallParams {
         }
         if let Some(value) = self.query_vector {
             options = options.query_vector(value);
+        }
+        for tag in self.required_tags {
+            options = options.require_tag(tag);
         }
         options = options.include_archived(self.include_archived);
         (self.query, options)

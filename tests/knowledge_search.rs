@@ -339,6 +339,7 @@ fn search_finds_chinese_ascii_tags_categories_and_respects_filters() {
         .remember(
             RememberRequest::new("超时后先重试 3 次，仍失败则通知用户", "errors_fixes")
                 .tag("network")
+                .tag("retry")
                 .verified(true)
                 .provenance(Provenance::Authored)
                 .source("docs"),
@@ -398,6 +399,49 @@ fn search_finds_chinese_ascii_tags_categories_and_respects_filters() {
         .search("园区", &SearchOptions::default().category("errors_fixes"))
         .unwrap();
     assert!(none.is_empty());
+
+    // 标签过滤与其它键一起进入缓存键；多个标签是 AND，重复 / 空白规范化。
+    let shop_only = hub
+        .search("园区", &SearchOptions::default().require_tag("shop"))
+        .unwrap();
+    assert_eq!(shop_only.len(), 1);
+    assert_eq!(shop_only[0].doc_id, shop.doc_id);
+    let missing_tag = hub
+        .search("园区", &SearchOptions::default().require_tag("gate"))
+        .unwrap();
+    assert!(
+        missing_tag.is_empty(),
+        "无标签命中的负结果也不能复用未过滤缓存"
+    );
+    let both_tags = hub
+        .search(
+            "超时 重试",
+            &SearchOptions::default().require_tags(["network", "retry"]),
+        )
+        .unwrap();
+    assert_eq!(both_tags[0].doc_id, timeout.doc_id);
+    let one_tag_missing = hub
+        .search(
+            "超时 重试",
+            &SearchOptions::default().require_tags(["network", "shop"]),
+        )
+        .unwrap();
+    assert!(one_tag_missing.is_empty());
+    let normalized_tags = hub
+        .search(
+            "园区",
+            &SearchOptions::default().require_tags([" shop ", "shop"]),
+        )
+        .unwrap();
+    let normalized_ids: Vec<&str> = normalized_tags
+        .iter()
+        .map(|hit| hit.doc_id.as_str())
+        .collect();
+    assert_eq!(normalized_ids, vec![shop.doc_id.as_str()]);
+    assert!(matches!(
+        hub.search("园区", &SearchOptions::default().require_tag("  ")),
+        Err(MemoryError::InvalidInput(_))
+    ));
 
     // 无共同词的查询不应返回任何结果
     for mode in [SearchMode::Hybrid, SearchMode::Bm25, SearchMode::Vector] {

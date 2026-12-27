@@ -261,7 +261,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   不再为每个 query token 扫描全部 `DocIndex`，BM25 分值与排序口径不变。
 - **倒排候选表**：`KnowledgeStore` 另维护 `postings: token → BTreeSet<doc_id>`，与 `index` 同步增删（替换时先移除旧
   token 的 posting 再插入新 token）。BM25 与哈希向量检索只对查询 token postings 并集的文档应用 category /
-  namespace / include_archived 过滤后评分，不再遍历全部文档；`BTreeSet` 保持 doc_id 稳定顺序。
+  namespace / required_tags / include_archived 过滤后评分，不再遍历全部文档；`BTreeSet` 保持 doc_id 稳定顺序。
   外部 `query_vector` 可与任意文档向量比较（且维度校验依赖文档），因此该路径仍保留全量候选；候选评分仍读取
   每篇文档的 `DocIndex`。分块未做（见 §7）。
 - **哈希向量**：128 维，`crc32(token) % 128` 累加 TF，L2 归一化。确定、跨进程稳定，**不是语义 embedding**。
@@ -274,7 +274,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   通道名次，同分 `doc_id` 决胜与 `hidden` 计数不变。2000 文档冒烟基准中 BM25 平均延迟从约 10ms 降到约 3ms。
 - **检索结果 LRU**：`Config.search_cache_entries`（默认 32，`0` 关闭）在 `KnowledgeStore` 内保留最近使用的
   `(SearchCacheKey, SearchOutcome)`；命中移到队尾，超容量淘汰最旧。键含原始 query、解析后 top_k、category、
-  namespace、mode、query_vector 的 f32 bits、include_archived 与可读命名空间集合，所以 hidden 与权限过滤不会串用。
+  namespace、规范化后的 required_tags、mode、query_vector 的 f32 bits、include_archived 与可读命名空间集合，
+  所以 hidden 与权限 / 标签过滤不会串用。required_tags 在评分前以 AND 精确匹配文档 tags（请求 trim、去重，
+  空白请求标签 InvalidInput）。
   `upsert_doc` / `remove` / `clear_index` 全部清空。`EpisodeStore` 另有同容量的独立 LRU（键含完整
   `EpisodeSearchOptions`、query、top_k 与可读集合），`search` 也经 `search_scoped(None)` 使用它；
   `upsert_episode`（record / retract / correct）/ `remove` / `load_inner` / `reset_after_clear` 清空。
@@ -357,7 +359,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `get / confirm / update_metadata / reinforce / remove` 先从已存文档的 `namespace` 得目标再检查对应权利
   （`reinforce` 需要 `write`；使用反馈只记在文档自身，即它所在的命名空间）。
   `list` 静默过滤不可读命名空间（不是错误，也不给 hidden）。越权不改写任何业务文件。
-- **受限检索** `SearchOutcome { hits, hidden }`：`search_scoped` 仍对整个语料（按 category / namespace 过滤后）计算
+- **受限检索** `SearchOutcome { hits, hidden }`：`search_scoped` 仍对整个语料（按 category / namespace / required_tags 过滤后）计算
   BM25 / 向量分量与语料级 IDF；排名只在可见候选里算（`bm25_rank / vector_rank` 不因隐藏文档而位移）；
   `hidden` = 不可见候选中按**本次模式启用的通道**本应命中的条数（`row_would_match`：bm25>0；vector>0；
   hybrid 时 bm25>0 或（权重>0 且 vector>0）），在 `top_k` 截断前统计，只给数量。宿主全权检索 `readable=None`

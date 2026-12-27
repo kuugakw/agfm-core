@@ -145,6 +145,9 @@ enum Command {
         /// 只在指定分类内检索
         #[arg(long)]
         category: Option<String>,
+        /// 必须出现的标签（可重复；多个标签是 AND）
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
         /// 只在指定命名空间内检索
         #[arg(long)]
         namespace: Option<String>,
@@ -1361,6 +1364,7 @@ fn run(cli: Cli) -> CliResult {
             query,
             top_k,
             category,
+            tags,
             namespace,
             mode,
             include_archived,
@@ -1374,6 +1378,9 @@ fn run(cli: Cli) -> CliResult {
             }
             if let Some(category) = category {
                 options = options.category(category);
+            }
+            if !tags.is_empty() {
+                options = options.require_tags(tags);
             }
             if let Some(namespace) = namespace {
                 options = options.namespace(namespace);

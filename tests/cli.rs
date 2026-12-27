@@ -81,6 +81,23 @@ fn cli_end_to_end_flow() {
     assert_eq!(hits[0]["doc_id"], "owner");
     assert!(hits[0]["score"].as_f64().unwrap() > 0.0);
     assert!(hits[0]["snippet"].as_str().unwrap().contains("项目负责人"));
+    let out = agfm(&["-w", w, "--json", "recall", "项目负责人", "--tag", "agent"]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let tagged_hits = stdout_json(&out);
+    assert_eq!(tagged_hits[0]["doc_id"], "owner");
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "recall",
+        "项目负责人",
+        "--tag",
+        "agent",
+        "--tag",
+        "missing",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert!(stdout_json(&out).as_array().unwrap().is_empty());
 
     // same doc_id with new text needs confirmation
     let out = agfm(&[
