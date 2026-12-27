@@ -420,6 +420,8 @@ Ok(())
   规范化：trim 摘要 / kind / 参与者 / 标签 / 因果引用；参与者、标签、角色按规范化文本去重；任意空字符串、越界 importance、未创建命名空间、已存在 ID → `InvalidInput`（不写盘）。
   `Episode::evidence()` 生成 `Evidence { kind: "episode", reference: episode_id, at: Some(recorded_at) }`。
 - **检索**：`hub.search_episodes(query, &EpisodeSearchOptions)` → `Vec<EpisodeHit { episode, score, snippet }>`。
+  进程内相同选项重复检索也使用 `search_cache_entries` 的 Episode 独立 LRU；任何 record / retract / correct /
+  remove / 重载或清空都会让它失效，连 `hidden` 也按可读命名空间集合隔离，不持久化且不改变返回结果。
   选项全部 AND：`top_k`（默认 10）、`namespace`、`participants`（必须全部出席）、`participant_roles`（必须全部匹配）、
   `location`、`kind`、`from_occurred_at / to_occurred_at`（闭区间）、`min_importance`、`include_withdrawn`。
   空查询 `""` 是按 `occurred_at` 倒序的浏览（同时间看 importance / 记录时间 / ID）；非空查询做词面 BM25（摘要、kind、参与者、地点、标签），

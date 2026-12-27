@@ -293,6 +293,29 @@ fn search_filters_roles_browse_and_validation() {
             .len()
             <= 2
     );
+    // 检索结果缓存：负结果也会被缓存，新写入必须立刻让它失效；删除也必须清掉已缓存的命中。
+    let cache_options = EpisodeSearchOptions::default().top_k(5);
+    let cache_query = "episodecachefresh";
+    assert!(hub
+        .search_episodes(cache_query, &cache_options)
+        .unwrap()
+        .is_empty());
+    let cache_episode = hub
+        .record_episode(EpisodeRequest::new(
+            120,
+            "episodecachefresh cache invalidation",
+        ))
+        .unwrap();
+    for _ in 0..2 {
+        let hits = hub.search_episodes(cache_query, &cache_options).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].episode.episode_id, cache_episode.episode_id);
+    }
+    assert!(hub.remove_episode(&cache_episode.episode_id).unwrap());
+    assert!(hub
+        .search_episodes(cache_query, &cache_options)
+        .unwrap()
+        .is_empty());
     assert!(hub
         .search_episodes("zzzz-no-such-token", &EpisodeSearchOptions::default())
         .unwrap()

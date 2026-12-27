@@ -4,6 +4,24 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · Episode 检索也使用有界 LRU 结果缓存
+
+来源：`search_cache_entries` 上一轮只缓存知识检索；Episode 的 `search` / `search_scoped` 仍每次过滤、打分并
+构造完整命中。用同一个配置上限为 Episode 增加独立 LRU（两层各最多保留容量条），不改变默认 32 / 0 关闭语义。
+
+### 新增
+
+- `EpisodeSearchOptions` 增加 `PartialEq, Eq, Hash`；新增 `EpisodeSearchCacheKey`：原始 query、解析后的 top_k、
+  完整选项（namespace / participants / roles / location / kind / 时间范围 / min_importance / include_withdrawn）、
+  可读命名空间集合。`EpisodeSearchOutcome` 连同 `hidden` 一起缓存，权限范围不会串用。
+- `EpisodeStore` 持有与知识同型的有界 LRU（命中移到队尾、超容量淘汰最旧）。宿主全权 `search` 改走
+  `search_scoped(..., None)` 以共享缓存，返回的 `Vec<EpisodeHit>` 不变；`search_scoped` 的权限过滤与 hidden 不变。
+- 失效：`upsert_episode`（record / retract / correct）、`remove`、`load_inner`（重载）与 `reset_after_clear`
+  清空缓存；记录 / 撤回 / 更正 / 删除 / 清空不等下一次查询。缓存仅内存、不持久化、不跨进程，不缓存知识 / 图查询到同一队列。
+- 配置字段 / 默认值不变，仅语义扩到两层；`Config` 文档、使用 / 运行 / 设计 / 变更记录同步。
+- 扩展现有 `tests/episode.rs` 检索用例：查新 query 得到空并缓存负结果 → record 后同 query 立刻命中该条（连续两次）
+  → remove 后立刻为空；测试数仍 253，API 结果 / 协议 / schema / 版本 / 命令数不变。
+
 ## 未发布 · 检索基准关闭结果缓存并补万级默认阈值观测
 
 - `examples/retrieval_bench.rs` 显式 `.with_search_cache_entries(0)`：示例先跑 10 次 warmup，再对相同查询序列计时；

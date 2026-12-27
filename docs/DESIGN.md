@@ -271,7 +271,10 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **检索结果 LRU**：`Config.search_cache_entries`（默认 32，`0` 关闭）在 `KnowledgeStore` 内保留最近使用的
   `(SearchCacheKey, SearchOutcome)`；命中移到队尾，超容量淘汰最旧。键含原始 query、解析后 top_k、category、
   namespace、mode、query_vector 的 f32 bits、include_archived 与可读命名空间集合，所以 hidden 与权限过滤不会串用。
-  `upsert_doc` / `remove` / `clear_index` 全部清空；不持久化、不跨进程、不缓存 Episode / 图检索，也不改变评分或排序。
+  `upsert_doc` / `remove` / `clear_index` 全部清空。`EpisodeStore` 另有同容量的独立 LRU（键含完整
+  `EpisodeSearchOptions`、query、top_k 与可读集合），`search` 也经 `search_scoped(None)` 使用它；
+  `upsert_episode`（record / retract / correct）/ `remove` / `load_inner` / `reset_after_clear` 清空。
+  两层缓存都不持久化、不跨进程、不跨层共用，也不改变评分或排序。
 - **trust**：最终得分乘文档 trust 权重；`bm25_rank / vector_rank` 仍报告通道内原始名次。
 - **外部向量**：文档带 `vector` 则标记为 external；只有调用方提供 `query_vector` 时才参与向量通道。
   没有 `query_vector` 时外部向量文档不参与向量通道（避免把哈希查询向量和外部空间混算）。
@@ -836,7 +839,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 冲突 / 更新闸门 | 相似度 + 数值 / URL / 开关变化检测、conflicts 审计 | 简化为同分类 Jaccard + 显式 doc_id 覆盖确认；不做数值 / URL 差异检测（通用事实多为文本）；被拦下的写入不写审计队列（返回给调用方） |
 | 决策审查 | 长度比例 → 结构化 reversible / recoverable_via | 直接采用结构闸门；未加“用户明确授权”等绕过口子 |
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
-| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8（未发布）增加有界知识检索结果 LRU（`search_cache_entries`，按写入失效）；仍无 chunk 评分 / 渐进披露 |
+| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8（未发布）增加有界的知识 / Episode 检索结果 LRU（`search_cache_entries`，按对应层写入失效）；仍无 chunk 评分 / 渐进披露 |
 | 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3（未发布）以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
 | 知识关系图 | 概念 + 类型化关系 + 多跳 | 0.5（未发布）以通用形式吸收：概念节点 + 有类型 / 权重边 + 知识 `concepts` 引用 + 有界多跳联想（带路径解释）；不预置游戏关系的 8 种领域枚举，kind 由宿主定义；见 §3.13 |
 | 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
@@ -948,8 +951,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    并补了可重复的 2000 文档检索冒烟基准（`examples/retrieval_bench.rs`，见运行说明），另做过一次 10000 文档 /
    50 查询的查询延迟冒烟（建库观测约 200–360s，随主机负载变化；BM25 平均约 22–37ms）；但外部向量仍全量候选、
    每个候选仍逐篇打分；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与最稀有前缀 `postings`
-   去掉重复规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；重复知识检索已有
-   容量有界的 LRU，分块 / 其它层缓存 / 十万级与稳定吞吐压测仍未做；
+   去掉重复规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；重复的知识与
+   Episode 检索已有容量有界的 LRU，分块 / 图等其它层缓存 / 十万级与稳定吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 253 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，

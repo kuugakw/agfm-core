@@ -358,6 +358,7 @@ impl LoadedStores {
         )?;
         let mut episodes = EpisodeStore::new(
             workspace,
+            config.search_cache_entries,
             config.quotas.max_episodes_per_namespace,
             config.quotas.max_record_bytes,
         )?;
@@ -1531,6 +1532,7 @@ impl MemoryHub {
         )?;
         let mut episodes = EpisodeStore::new(
             &self.workspace,
+            self.config.search_cache_entries,
             quotas.max_episodes_per_namespace,
             quotas.max_record_bytes,
         )?;

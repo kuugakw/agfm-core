@@ -8,7 +8,8 @@
 //! 命名空间与能力令牌的保护域同样适用于 Episode。撤回 / 更正不会删除旧事件：只追加
 //! `status / status_reason / status_changed_at / superseded_by / revision` 等审计字段。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -369,7 +370,7 @@ impl EpisodeRequest {
 /// `participants` 里的每一位都必须出席；`participant_roles` 里的每条指派都必须匹配。
 /// `occurred_at` 的 from / to 都是闭区间。`namespace` 是精确的命名空间过滤。
 /// 默认只检索 Active 事件；`include_withdrawn(true)` 才把已撤回 / 已更正的历史事件一起纳入。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct EpisodeSearchOptions {
     /// 返回条数，缺省 [`DEFAULT_EPISODE_TOP_K`]；显式 0 返回 `InvalidInput`。
     pub top_k: Option<usize>,
@@ -482,6 +483,59 @@ pub struct EpisodeSearchOutcome {
     pub hidden: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct EpisodeSearchCacheKey {
+    query: String,
+    top_k: usize,
+    options: EpisodeSearchOptions,
+    readable: Option<Vec<String>>,
+}
+
+struct EpisodeSearchCache {
+    capacity: usize,
+    entries: VecDeque<(EpisodeSearchCacheKey, EpisodeSearchOutcome)>,
+}
+
+impl EpisodeSearchCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            entries: VecDeque::new(),
+        }
+    }
+
+    fn get(&mut self, key: &EpisodeSearchCacheKey) -> Option<EpisodeSearchOutcome> {
+        let position = self
+            .entries
+            .iter()
+            .position(|(cached_key, _)| cached_key == key)?;
+        let (cached_key, outcome) = self
+            .entries
+            .remove(position)
+            .expect("position came from the same queue");
+        let cloned = outcome.clone();
+        self.entries.push_back((cached_key, outcome));
+        Some(cloned)
+    }
+
+    fn put(&mut self, key: EpisodeSearchCacheKey, outcome: EpisodeSearchOutcome) {
+        if self.capacity == 0 {
+            return;
+        }
+        if let Some(position) = self
+            .entries
+            .iter()
+            .position(|(cached_key, _)| *cached_key == key)
+        {
+            self.entries.remove(position);
+        }
+        while self.entries.len() >= self.capacity {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((key, outcome));
+    }
+}
+
 /// 一次撤回 / 更正的结果，也是审计记录的形状。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EpisodeCorrection {
@@ -512,12 +566,15 @@ pub struct EpisodeStore {
     /// 已存在但不能当作正常事件加载的文件（JSON 损坏、episode_id / 文件名不匹配、重复 ID）。
     /// 规范化路径身份集合；写入时命中这些路径必须拒绝覆盖，保护现场供取证。
     protected_paths: HashSet<String>,
+    /// 与知识检索同上限的进程内 LRU；Episode 写入 / 撤回 / 更正 / 删除 / 重载都会清空。
+    search_cache: RefCell<EpisodeSearchCache>,
 }
 
 impl EpisodeStore {
     /// 打开（或创建）`<workspace>/episodes/` 并加载全部事件、重建内存索引。
     pub(crate) fn new(
         workspace: &Path,
+        search_cache_entries: usize,
         max_docs_per_namespace: Option<usize>,
         max_record_bytes: Option<usize>,
     ) -> Result<Self> {
@@ -531,6 +588,7 @@ impl EpisodeStore {
             episodes: BTreeMap::new(),
             index: HashMap::new(),
             protected_paths: HashSet::new(),
+            search_cache: RefCell::new(EpisodeSearchCache::new(search_cache_entries)),
         };
         store.load()?;
         Ok(store)
@@ -563,6 +621,7 @@ impl EpisodeStore {
         self.episodes.clear();
         self.index.clear();
         self.protected_paths.clear();
+        self.invalidate_search_cache();
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -693,6 +752,7 @@ impl EpisodeStore {
         if let Some((budget, old_bytes, new_bytes)) = budget_change {
             budget.commit_replace(old_bytes, new_bytes);
         }
+        self.invalidate_search_cache();
         Ok(())
     }
 
@@ -992,6 +1052,7 @@ impl EpisodeStore {
                 budget.release(old_bytes);
             }
         }
+        self.invalidate_search_cache();
         Ok(was_loaded || file_existed)
     }
 
@@ -1000,6 +1061,11 @@ impl EpisodeStore {
         self.episodes.clear();
         self.index.clear();
         self.protected_paths.clear();
+        self.invalidate_search_cache();
+    }
+
+    fn invalidate_search_cache(&mut self) {
+        self.search_cache.get_mut().entries.clear();
     }
 
     /// 事件总数（包含撤回 / 更正的旧事件）。
@@ -1023,10 +1089,7 @@ impl EpisodeStore {
 
     /// 宿主全权检索事件：返回命中（已截断到 `top_k`）。
     pub fn search(&self, query: &str, options: &EpisodeSearchOptions) -> Result<Vec<EpisodeHit>> {
-        let top_k = self.validate_search_options(options)?;
-        let mut hits = self.rank(query, options)?;
-        hits.truncate(top_k);
-        Ok(hits)
+        Ok(self.search_scoped(query, options, None)?.hits)
     }
 
     /// 受限检索：`readable = None` 表示宿主全权（不隐藏）；`Some(set)` 只返回集合内
@@ -1038,22 +1101,39 @@ impl EpisodeStore {
         readable: Option<&BTreeSet<String>>,
     ) -> Result<EpisodeSearchOutcome> {
         let top_k = self.validate_search_options(options)?;
-        let ranked = self.rank(query, options)?;
-        let Some(readable) = readable else {
-            let mut hits = ranked;
-            hits.truncate(top_k);
-            return Ok(EpisodeSearchOutcome { hits, hidden: 0 });
+        let cache_key = EpisodeSearchCacheKey {
+            query: query.to_string(),
+            top_k,
+            options: options.clone(),
+            readable: readable.map(|allowed| allowed.iter().cloned().collect()),
         };
-        let hidden = ranked
-            .iter()
-            .filter(|hit| !readable.contains(&hit.episode.namespace))
-            .count();
-        let hits = ranked
-            .into_iter()
-            .filter(|hit| readable.contains(&hit.episode.namespace))
-            .take(top_k)
-            .collect();
-        Ok(EpisodeSearchOutcome { hits, hidden })
+        if let Some(outcome) = self.search_cache.borrow_mut().get(&cache_key) {
+            return Ok(outcome);
+        }
+        let ranked = self.rank(query, options)?;
+        let outcome = match readable {
+            None => {
+                let mut hits = ranked;
+                hits.truncate(top_k);
+                EpisodeSearchOutcome { hits, hidden: 0 }
+            }
+            Some(readable) => {
+                let hidden = ranked
+                    .iter()
+                    .filter(|hit| !readable.contains(&hit.episode.namespace))
+                    .count();
+                let hits = ranked
+                    .into_iter()
+                    .filter(|hit| readable.contains(&hit.episode.namespace))
+                    .take(top_k)
+                    .collect();
+                EpisodeSearchOutcome { hits, hidden }
+            }
+        };
+        self.search_cache
+            .borrow_mut()
+            .put(cache_key, outcome.clone());
+        Ok(outcome)
     }
 
     /// 先校验 `top_k` 等选项，返回截断前的 `top_k`。
