@@ -4,6 +4,23 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 新增 `agfm recover`：显式完成中断事务恢复并重新体检
+
+来源：`open` 已会自动恢复 `.agfm-restore-tx` / `.agfm-clear-tx` / `.agfm-batch-tx`，`doctor` 会报告残留，
+但操作员此前没有只做“打开 → 恢复 → 再体检”的显式命令（需要借用其它会打开 workspace 的命令）。
+
+### 新增
+
+- `agfm [-w PATH] [--json] recover`：要求已有 `meta.json`（未初始化的 workspace 返回错误，不创建目录），
+  以当前版本正常打开并关闭 `MemoryHub`，让 restore / clear / batch 中断事务按现有恢复规则完成，
+  随后重新运行只读 `diagnose_workspace` 并输出 `DoctorReport`。
+- `--json` 输出恢复后的 `DoctorReport`（与 `doctor --json` 同形）；退出码：0 健康、2 仍有问题、1 打开 / 恢复失败。
+  `recover` 不接受能力令牌；它通过正常打开执行当前版本的格式 / schema 校验，因此也可能升级 `meta.json` schema。
+- `doctor` 保持只读不变；只把体检输出抽成共用函数。不新增核心 API、协议字段、版本或磁盘格式。
+- 扩展现有 CLI doctor 测试：未初始化 workspace 上 `recover` 失败且不创建目录；无清单的 orphan 批事务目录由
+  `doctor` 报告、`recover` 清理后重新体检为健康。测试数仍 251。
+- 同步 CLI 参考 / 使用 / 运行 / 设计说明；尚无定时的残留清理或阈值告警策略。
+
 ## 未发布 · 冲突闸门改用内存索引，不再每次写入重扫 / 重分词
 
 来源：万篇基准显示建库明显非线性。逐条 `remember` 的“同文即 `unchanged`”分支会对全部已有文档重新做

@@ -690,7 +690,8 @@ Ok(())
   调用方看不到部分写入。全部成功后写 `committed` 清单并清理备份。它保证**恢复后只看到批前或批后状态**（不是单次
   文件系统写入）：若进程在批中退出，下次 `open` 在加载 Store 前按清单回滚 `preparing` 或清理 `committed` 备份。
   事务清单 v2 增加 `graph/`；旧 v1 的待恢复事务仍按其两个旧目标恢复，不触碰 graph。`doctor` 把 `.agfm-batch-tx`
-  残留报告为 `transactions` 问题。回滚 / 重载失败时 hub 进入 poisoned。
+  残留报告为 `transactions` 问题；显式 `agfm recover` 会正常打开 workspace 完成中断事务恢复后重新体检
+  （`doctor` 保持只读）。回滚 / 重载失败时 hub 进入 poisoned。
   协议 v6 的 `write_batch` 命令调用同一个核心事务（受当前策略的 `max_batch_operations` 与写侧配额约束）：
   `BatchWriteParams` 支持 `remember` / `record_episode` / `remove_knowledge` / `remove_episode`，删除结果分别返回
   `knowledge_removed { doc_id, removed }` / `episode_removed { episode_id, removed }`；不存在是成功的 `removed:false`。

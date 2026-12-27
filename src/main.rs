@@ -198,6 +198,8 @@ enum Command {
     Usage,
     /// 数据体检（发现坏行 / 坏文件时退出码为 2）
     Doctor,
+    /// 打开已初始化的 workspace 完成中断事务恢复后重新体检（会修改数据；不接受令牌）
+    Recover,
     /// 清空全部业务数据（必须显式加 --yes）
     ClearAll {
         #[arg(long)]
@@ -724,6 +726,38 @@ fn emit_json<T: Serialize>(value: &T) -> CliResult {
     Ok(0)
 }
 
+fn health_report(report: &agfm_core::DoctorReport, as_json: bool) -> CliResult {
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(report)?);
+    } else if report.healthy {
+        println!(
+            "健康：已检查 {} 个文件，没有发现问题。",
+            report.checked_files
+        );
+    } else {
+        println!(
+            "发现 {} 个问题（已检查 {} 个文件）：",
+            report.issues.len(),
+            report.checked_files
+        );
+        for issue in &report.issues {
+            match issue.line {
+                Some(line) => println!(
+                    "- [{}] {}:{}  {}",
+                    issue.layer, issue.path, line, issue.message
+                ),
+                None => println!("- [{}] {}  {}", issue.layer, issue.path, issue.message),
+            }
+        }
+    }
+    if !as_json {
+        if let Some(usage) = &report.workspace_usage {
+            println!("workspace 实际占用: {} 字节", usage.total_bytes);
+        }
+    }
+    Ok(if report.healthy { 0 } else { EXIT_ATTENTION })
+}
+
 fn parse_json_input(raw: Option<&str>) -> Result<Option<Value>, Box<dyn std::error::Error>> {
     match raw {
         None => Ok(None),
@@ -879,35 +913,7 @@ fn run(cli: Cli) -> CliResult {
             )));
         }
         let report = agfm_core::diagnose_workspace(&workspace);
-        if as_json {
-            println!("{}", serde_json::to_string_pretty(&report)?);
-        } else if report.healthy {
-            println!(
-                "健康：已检查 {} 个文件，没有发现问题。",
-                report.checked_files
-            );
-        } else {
-            println!(
-                "发现 {} 个问题（已检查 {} 个文件）：",
-                report.issues.len(),
-                report.checked_files
-            );
-            for issue in &report.issues {
-                match issue.line {
-                    Some(line) => println!(
-                        "- [{}] {}:{}  {}",
-                        issue.layer, issue.path, line, issue.message
-                    ),
-                    None => println!("- [{}] {}  {}", issue.layer, issue.path, issue.message),
-                }
-            }
-        }
-        if !as_json {
-            if let Some(usage) = &report.workspace_usage {
-                println!("workspace 实际占用: {} 字节", usage.total_bytes);
-            }
-        }
-        return Ok(if report.healthy { 0 } else { EXIT_ATTENTION });
+        return health_report(&report, as_json);
     }
 
     // 能力令牌只授权知识层（跨进程共享的那部分）。其它层是宿主私有的工作记忆，
@@ -938,6 +944,12 @@ fn run(cli: Cli) -> CliResult {
         return Err(Box::new(MemoryError::PermissionDenied(
             "episode consolidate 是宿主命令（批量写入知识），不接受能力令牌".into(),
         )));
+    }
+    if matches!(&command, Command::Recover) && !workspace.join("meta.json").is_file() {
+        return Err(Box::new(MemoryError::NotFound(format!(
+            "workspace 尚未初始化，无法执行 recover: {}",
+            workspace.display()
+        ))));
     }
 
     let mut hub = match MemoryHub::open(&workspace) {
@@ -1802,6 +1814,12 @@ fn run(cli: Cli) -> CliResult {
                 println!("  {area}: {bytes} 字节");
             }
             Ok(0)
+        }
+        Command::Recover => {
+            // MemoryHub::open 已在加载各 Store 前完成 restore / clear / batch 中断事务的恢复或清理。
+            drop(hub);
+            let report = agfm_core::diagnose_workspace(&workspace);
+            health_report(&report, as_json)
         }
         Command::Doctor => unreachable!("doctor is handled before opening MemoryHub"),
         Command::ClearAll { yes } => {

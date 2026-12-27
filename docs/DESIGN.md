@@ -937,6 +937,6 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 251 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
-   尚无独立的残留清理 / 告警策略。
+   也可用 `agfm recover` 显式打开恢复并重新体检；尚无定时的残留清理或阈值告警策略。
 5. **协议边界**：`ScopedEngineMemory` 目前只开放知识、Episode 与概念图单条命令及 `write_batch`，尚不支持其它层或
    管理只读命令；没有 C ABI / 独立进程隔离 / 操作系统级安全沙箱。

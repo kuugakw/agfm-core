@@ -378,9 +378,29 @@ fn cli_doctor_is_read_only_and_machine_readable() {
         .unwrap()
         .iter()
         .any(|issue| issue["layer"] == "workspace"));
+    let out = agfm(&["-w", &w, "recover"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!workspace.exists(), "recover 不得创建未初始化的 workspace");
 
     let out = agfm(&["-w", &w, "--json", "stats"]);
     assert!(out.status.success());
+    // 无清单的事务目录是尚未移动 live 数据的残留：doctor 只报告；recover 打开后清掉并重新体检。
+    let orphan = workspace.join(".agfm-batch-tx").join("orphan");
+    std::fs::create_dir_all(&orphan).unwrap();
+    let out = agfm(&["-w", &w, "--json", "doctor"]);
+    assert_eq!(out.status.code(), Some(2), "stderr={}", stderr_text(&out));
+    let report = stdout_json(&out);
+    assert!(report["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|issue| issue["layer"] == "transactions"));
+    let out = agfm(&["-w", &w, "--json", "recover"]);
+    assert_eq!(out.status.code(), Some(0), "stderr={}", stderr_text(&out));
+    let report = stdout_json(&out);
+    assert_eq!(report["healthy"], true, "report={report}");
+    assert!(!orphan.exists());
+
     std::fs::write(workspace.join("context_state.json"), b"{not-json").unwrap();
     let out = agfm(&["-w", &w, "--json", "doctor"]);
     assert_eq!(out.status.code(), Some(2), "stderr={}", stderr_text(&out));
