@@ -5,7 +5,8 @@
 > 文档总索引见 [docs/README](README.md)。
 
 **版本范围**：0.2.1 已发布（schema 2）。以下包含 `main` 上未发布的 0.3–0.6 预览字段与 schema 6；
-它们不在 crates.io 0.2.1 内。
+它们不在 crates.io 0.2.1 内。0.7 的独立协议 crate `agfm-core-protocol` 也不在 0.2.1 内，
+但它不新增磁盘目录、不改变 schema；见 [协议参考](PROTOCOL.md)。
 
 ## 1. 配置
 
@@ -180,8 +181,8 @@ cargo test
 cargo run --example demo
 ```
 
-当前 `main` 共 **202** 项测试：51 个单元测试 + 150 个集成测试 + 1 个文档测试。
-各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
+当前 workspace 共 **206** 项测试：core 202 项（51 个单元测试 + 150 个集成测试 + 1 个文档测试）
+加独立协议 crate 4 项集成测试。各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
 [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)。
 
@@ -212,7 +213,7 @@ cargo run --example demo
 
 **后续方向**统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md#6-路线图与落地状态)（OS 职责顺序与来源）与
 [DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。0.2.0–0.2.1 已发布；
-0.3–0.6 已落地于 `main` 但未发布；0.7 之后仍为路线图。
+0.3–0.7 已落地于 `main` 但未发布；0.8 之后仍为路线图。
 
 相关文档：[使用手册](USAGE.md) · [CLI 参考](CLI.md) · [设计说明](DESIGN.md) · [共同底座](SHARED_CORE.md) ·
 [更新记录](../CHANGELOG.md) · [文档索引](README.md)。

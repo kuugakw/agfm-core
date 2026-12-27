@@ -1,0 +1,611 @@
+use agfm_core_protocol::{
+    CheckpointRestoreParams, EngineCommand, EngineError, EngineMemory, ErrorCode, RememberParams,
+    PROTOCOL_VERSION,
+};
+use serde_json::{json, Value};
+
+fn call(engine: &mut EngineMemory, request: Value) -> Value {
+    let output = engine.execute_json(&request.to_string());
+    let reply: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(reply["protocol_version"], json!(PROTOCOL_VERSION));
+    reply
+}
+
+fn ok_result(engine: &mut EngineMemory, request: Value) -> Value {
+    let reply = call(engine, request);
+    assert_eq!(reply["ok"], true, "reply={reply}");
+    assert!(reply.get("error").is_none(), "reply={reply}");
+    reply["result"].clone()
+}
+
+fn error_code(engine: &mut EngineMemory, request: Value) -> String {
+    let reply = call(engine, request);
+    assert_eq!(reply["ok"], false, "reply={reply}");
+    assert!(reply.get("result").is_none(), "reply={reply}");
+    reply["error"]["code"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = EngineMemory::open(dir.path()).unwrap();
+
+    let status = ok_result(&mut engine, json!({"protocol_version": 1, "op": "status"}));
+    assert_eq!(status["kind"], "status");
+    assert_eq!(status["stats"]["memory_checkpoints"], 0);
+    assert_eq!(status["stats"]["memory_branch"], "main");
+    assert!(status["poisoned_reason"].is_null());
+
+    let staged = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "stage",
+            "params": {"kind": "action", "content": "打开设置页", "source": "protocol"}
+        }),
+    );
+    assert_eq!(staged["kind"], "staged");
+    assert_eq!(staged["record"]["content"], "打开设置页");
+
+    // 没有 params 的 archive 等同于全部归档；serde default 必须工作。
+    let archived = ok_result(&mut engine, json!({"protocol_version": 1, "op": "archive"}));
+    assert_eq!(archived["kind"], "archived");
+    assert_eq!(archived["stats"]["archived"], 1);
+
+    let namespace = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "create_namespace", "params": {"name": "alpha"}
+        }),
+    );
+    assert_eq!(namespace["kind"], "namespace_created");
+    assert_eq!(namespace["namespace"]["name"], "alpha");
+
+    let remembered = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "remember",
+            "params": {
+                "text": "alpha 默认端口是 7000",
+                "category": "project_facts",
+                "doc_id": "alpha_port",
+                "namespace": "alpha",
+                "source": "dialogue",
+                "tags": ["network"],
+                "importance": 4
+            }
+        }),
+    );
+    assert_eq!(remembered["kind"], "remembered");
+    assert_eq!(remembered["result"]["status"], "created");
+    assert_eq!(remembered["result"]["doc"]["namespace"], "alpha");
+    assert_eq!(remembered["result"]["doc"]["importance"], 4);
+    assert_eq!(remembered["result"]["doc"]["verified"], false);
+
+    // 冲突闸门仍由核心执行：相似正文只报告，不覆盖；协议层不偷偷 confirm。
+    let conflict = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "remember",
+            "params": {
+                "text": "alpha 默认端口是 7001",
+                "category": "project_facts",
+                "namespace": "alpha"
+            }
+        }),
+    );
+    assert_eq!(conflict["result"]["status"], "needs_confirmation");
+    assert_eq!(conflict["result"]["doc"]["text"], "alpha 默认端口是 7000");
+
+    let recalled = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "recall",
+            "params": {"query": "默认端口", "top_k": 3, "namespace": "alpha"}
+        }),
+    );
+    assert_eq!(recalled["kind"], "recalled");
+    assert_eq!(recalled["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(recalled["hits"][0]["doc_id"], "alpha_port");
+
+    let fetched = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "get_knowledge", "params": {"doc_id": "alpha_port"}
+        }),
+    );
+    assert_eq!(fetched["kind"], "knowledge");
+    assert_eq!(fetched["doc"]["doc_id"], "alpha_port");
+    let missing = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "get_knowledge", "params": {"doc_id": "missing"}
+        }),
+    );
+    assert!(missing["doc"].is_null());
+
+    let listed = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "list_knowledge",
+            "params": {"category": "project_facts"}
+        }),
+    );
+    assert_eq!(listed["kind"], "knowledge_list");
+    assert_eq!(listed["docs"].as_array().unwrap().len(), 1);
+
+    let confirmed = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "confirm_knowledge", "params": {"doc_id": "alpha_port"}
+        }),
+    );
+    assert_eq!(confirmed["kind"], "knowledge_confirmed");
+    assert_eq!(confirmed["doc"]["verified"], true);
+    assert_eq!(confirmed["doc"]["provenance"], "user");
+
+    let episode = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "record_episode",
+            "params": {
+                "occurred_at": 10,
+                "summary": "用户把部署窗口改到周三",
+                "episode_id": "evt-1",
+                "kind": "decision",
+                "namespace": "alpha",
+                "participants": ["user"],
+                "participant_roles": [{"participant": "user", "role": "actor"}],
+                "importance": 4,
+                "tags": ["deploy"]
+            }
+        }),
+    );
+    assert_eq!(episode["kind"], "episode_recorded");
+    assert_eq!(episode["episode"]["episode_id"], "evt-1");
+    assert_eq!(episode["episode"]["participants"], json!(["user"]));
+
+    let episodes = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "search_episodes",
+            "params": {"query": "部署窗口", "namespace": "alpha"}
+        }),
+    );
+    assert_eq!(episodes["kind"], "episodes_searched");
+    assert_eq!(episodes["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(episodes["hits"][0]["episode"]["episode_id"], "evt-1");
+
+    let added = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "context_add",
+            "params": {"text": "部署前检查清单", "source": "protocol"}
+        }),
+    );
+    assert_eq!(added["kind"], "context_added");
+    assert_eq!(added["added"], true);
+    assert!(added["info"]["entry_count"].as_u64().unwrap() >= 1);
+
+    let cleared = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "context_clear", "params": {"snapshot": false}
+        }),
+    );
+    assert_eq!(cleared["kind"], "context_cleared");
+    assert!(cleared["tokens_cleared"].as_u64().unwrap() > 0);
+    assert_eq!(cleared["info"]["entry_count"], 0);
+
+    let base = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "checkpoint_create",
+            "params": {"name": "before_deploy", "message": "部署前完整记忆"}
+        }),
+    );
+    assert_eq!(base["kind"], "checkpoint_created");
+    assert_eq!(base["checkpoint"]["branch"], "main");
+    assert_eq!(base["checkpoint"]["sequence"], 1);
+    let base_id = base["checkpoint"]["checkpoint_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 检查点之后的写入应在本分支回退时消失；access/ 中的命名空间不回退。
+    ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "remember",
+            "params": {"text": "检查点之后的新事实", "category": "lore", "doc_id": "after"}
+        }),
+    );
+    ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "create_namespace", "params": {"name": "after_checkpoint"}
+        }),
+    );
+
+    let restored = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "checkpoint_restore",
+            "params": {"target": base_id}
+        }),
+    );
+    assert_eq!(restored["kind"], "checkpoint_restored");
+    assert_eq!(restored["report"]["previous_branch"], "main");
+    assert_eq!(restored["report"]["branch"], "main");
+    assert_eq!(restored["report"]["checkpoint_id"], base_id);
+    assert_eq!(
+        restored["report"]["safety_checkpoint"]["name"],
+        "before-restore-before_deploy"
+    );
+    assert!(restored["report"]["safety_checkpoint"]["parent_checkpoint_id"].is_string());
+    assert!(engine
+        .hub()
+        .list_namespaces()
+        .iter()
+        .any(|namespace| namespace.name == "after_checkpoint"));
+
+    let after_restore = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "get_knowledge", "params": {"doc_id": "after"}
+        }),
+    );
+    assert!(after_restore["doc"].is_null());
+    let kept = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "get_knowledge", "params": {"doc_id": "alpha_port"}
+        }),
+    );
+    assert_eq!(kept["doc"]["text"], "alpha 默认端口是 7000");
+
+    let branches = ok_result(
+        &mut engine,
+        json!({"protocol_version": 1, "op": "checkpoint_branches"}),
+    );
+    assert_eq!(branches["kind"], "branches_listed");
+    assert_eq!(branches["active_branch"], "main");
+
+    let forked = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "checkpoint_restore",
+            "params": {"target": "before_deploy", "branch": "what-if", "save_current": false}
+        }),
+    );
+    assert_eq!(forked["kind"], "checkpoint_restored");
+    assert_eq!(forked["report"]["previous_branch"], "main");
+    assert_eq!(forked["report"]["branch"], "what-if");
+    assert!(forked["report"]["safety_checkpoint"].is_null());
+
+    ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "remember",
+            "params": {"text": "what-if 分支的新事实", "category": "lore", "doc_id": "fork_fact"}
+        }),
+    );
+    let fork_checkpoint = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "checkpoint_create", "params": {"name": "fork_base"}
+        }),
+    );
+    assert_eq!(fork_checkpoint["checkpoint"]["branch"], "what-if");
+    let fork_checkpoint_id = fork_checkpoint["checkpoint"]["checkpoint_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let listed = ok_result(
+        &mut engine,
+        json!({"protocol_version": 1, "op": "checkpoint_list"}),
+    );
+    assert_eq!(listed["kind"], "checkpoints_listed");
+    assert_eq!(listed["checkpoints"].as_array().unwrap().len(), 3);
+
+    let branches = ok_result(
+        &mut engine,
+        json!({"protocol_version": 1, "op": "checkpoint_branches"}),
+    );
+    assert_eq!(branches["active_branch"], "what-if");
+    let records = branches["branches"].as_array().unwrap();
+    let main = records.iter().find(|item| item["name"] == "main").unwrap();
+    assert_eq!(main["active"], false);
+    assert_eq!(main["head_checkpoint_id"], base_id);
+    let fork = records
+        .iter()
+        .find(|item| item["name"] == "what-if")
+        .unwrap();
+    assert_eq!(fork["active"], true);
+    assert_eq!(fork["forked_from_checkpoint_id"], base_id);
+    assert_eq!(fork["head_checkpoint_id"], fork_checkpoint_id);
+
+    // 句柄 drop 释放锁；重新打开保留分支与检查点。
+    drop(engine);
+    let mut reopened = EngineMemory::open(dir.path()).unwrap();
+    let status = ok_result(
+        &mut reopened,
+        json!({"protocol_version": 1, "op": "status"}),
+    );
+    assert_eq!(status["stats"]["memory_checkpoints"], 3);
+    assert_eq!(status["stats"]["memory_branches"], 2);
+    assert_eq!(status["stats"]["memory_branch"], "what-if");
+    let fork_fact = ok_result(
+        &mut reopened,
+        json!({
+            "protocol_version": 1, "op": "get_knowledge", "params": {"doc_id": "fork_fact"}
+        }),
+    );
+    assert_eq!(fork_fact["doc"]["text"], "what-if 分支的新事实");
+
+    let deleted_base = ok_result(
+        &mut reopened,
+        json!({
+            "protocol_version": 1, "op": "checkpoint_delete",
+            "params": {"checkpoint_id": "ckpt_missing"}
+        }),
+    );
+    assert_eq!(deleted_base["kind"], "checkpoint_deleted");
+    assert_eq!(deleted_base["deleted"], false);
+    let protected = call(
+        &mut reopened,
+        json!({
+            "protocol_version": 1, "op": "checkpoint_delete", "params": {"checkpoint_id": base_id}
+        }),
+    );
+    assert_eq!(protected["ok"], false);
+    assert_eq!(protected["error"]["code"], "invalid_input");
+}
+
+#[test]
+fn malformed_versions_and_semantic_errors_use_stable_codes_without_mutation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = EngineMemory::open(dir.path()).unwrap();
+    ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "remember",
+            "params": {"text": "必须保留", "category": "lore", "doc_id": "keep"}
+        }),
+    );
+
+    let malformed = engine.execute_json("{");
+    let reply: Value = serde_json::from_str(&malformed).unwrap();
+    assert_eq!(reply["protocol_version"], 1);
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["error"]["code"], "invalid_command");
+
+    assert_eq!(
+        error_code(&mut engine, json!({"op": "status"})),
+        "invalid_command"
+    );
+    assert_eq!(
+        error_code(
+            &mut engine,
+            json!({"protocol_version": "1", "op": "status"})
+        ),
+        "invalid_command"
+    );
+    assert_eq!(
+        error_code(&mut engine, json!({"protocol_version": 2, "op": "status"})),
+        "unsupported_protocol_version"
+    );
+    assert_eq!(
+        error_code(
+            &mut engine,
+            json!({"protocol_version": 1, "op": "no_such_op"})
+        ),
+        "invalid_command"
+    );
+    assert_eq!(
+        error_code(
+            &mut engine,
+            json!({"protocol_version": 1, "op": "stage", "params": {"kind": "action"}})
+        ),
+        "invalid_command"
+    );
+    assert_eq!(
+        error_code(
+            &mut engine,
+            json!({
+                "protocol_version": 1, "op": "recall", "params": {"query": "必须保留", "top_k": 0}
+            })
+        ),
+        "invalid_input"
+    );
+    assert_eq!(
+        error_code(
+            &mut engine,
+            json!({
+                "protocol_version": 1, "op": "remember",
+                "params": {"text": "   ", "category": "lore"}
+            })
+        ),
+        "invalid_input"
+    );
+    assert_eq!(
+        error_code(
+            &mut engine,
+            json!({
+                "protocol_version": 1, "op": "checkpoint_restore",
+                "params": {"target": "missing"}
+            })
+        ),
+        "not_found"
+    );
+
+    let kept = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 1, "op": "get_knowledge", "params": {"doc_id": "keep"}
+        }),
+    );
+    assert_eq!(kept["doc"]["text"], "必须保留");
+    let status = ok_result(&mut engine, json!({"protocol_version": 1, "op": "status"}));
+    assert_eq!(status["stats"]["knowledge_docs"], 1);
+    assert_eq!(status["stats"]["memory_checkpoints"], 0);
+    assert_eq!(status["stats"]["memory_branch"], "main");
+}
+
+#[test]
+fn typed_execute_and_wire_encoding_share_the_same_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = agfm_core::Config::new(dir.path()).with_rag_top_k(2);
+    let mut engine = EngineMemory::open_with_config(config).unwrap();
+
+    let reply = engine.execute(EngineCommand::Status).unwrap();
+    let agfm_core_protocol::EngineReply::Status { stats, .. } = reply else {
+        panic!("expected Status reply");
+    };
+    assert_eq!(stats.knowledge_docs, 0);
+
+    engine
+        .execute(EngineCommand::CreateNamespace {
+            params: agfm_core_protocol::CreateNamespaceParams {
+                name: "typed".to_string(),
+            },
+        })
+        .unwrap();
+    let reply = engine
+        .execute(EngineCommand::Remember {
+            params: RememberParams {
+                text: "typed 写入的事实".to_string(),
+                category: "notes".to_string(),
+                doc_id: Some("typed_doc".to_string()),
+                namespace: Some("typed".to_string()),
+                source: Some("protocol-test".to_string()),
+                provenance: None,
+                verified: false,
+                confidence: None,
+                tags: vec!["typed".to_string()],
+                concepts: Vec::new(),
+                evidence: Vec::new(),
+                vector: None,
+                importance: None,
+                pinned: false,
+                ttl: None,
+                last_reinforced_at: None,
+                confirm: false,
+            },
+        })
+        .unwrap();
+    let agfm_core_protocol::EngineReply::Remembered { result } = reply else {
+        panic!("expected Remembered reply");
+    };
+    assert_eq!(result.status, agfm_core::RememberStatus::Created);
+    assert_eq!(result.doc.unwrap().doc_id, "typed_doc");
+
+    let reply = engine
+        .execute(EngineCommand::Recall {
+            params: agfm_core_protocol::RecallParams {
+                query: "typed".to_string(),
+                top_k: Some(1),
+                category: None,
+                namespace: Some("typed".to_string()),
+                mode: Some(agfm_core::SearchMode::Bm25),
+                query_vector: None,
+                include_archived: false,
+            },
+        })
+        .unwrap();
+    let agfm_core_protocol::EngineReply::Recalled { hits } = reply else {
+        panic!("expected Recalled reply");
+    };
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].doc_id, "typed_doc");
+
+    // 类型化命令的规范线格式也必须可被 JSON 入口执行。
+    let encoded = EngineMemory::encode_command(&EngineCommand::CreateNamespace {
+        params: agfm_core_protocol::CreateNamespaceParams {
+            name: "encoded".to_string(),
+        },
+    })
+    .unwrap();
+    let encoded_value: Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(encoded_value["protocol_version"], 1);
+    let reply = call(&mut engine, encoded_value);
+    assert_eq!(reply["result"]["namespace"]["name"], "encoded");
+
+    let checkpoint = engine
+        .execute(EngineCommand::CheckpointCreate {
+            params: agfm_core_protocol::CheckpointCreateParams {
+                name: "typed_base".to_string(),
+                message: None,
+            },
+        })
+        .unwrap();
+    let agfm_core_protocol::EngineReply::CheckpointCreated { checkpoint } = checkpoint else {
+        panic!("expected CheckpointCreated reply");
+    };
+    let restored = engine
+        .execute(EngineCommand::CheckpointRestore {
+            params: CheckpointRestoreParams::new(&checkpoint.checkpoint_id).save_current(false),
+        })
+        .unwrap();
+    let agfm_core_protocol::EngineReply::CheckpointRestored { report } = restored else {
+        panic!("expected CheckpointRestored reply");
+    };
+    assert!(report.safety_checkpoint.is_none());
+    assert_eq!(report.branch, "main");
+}
+
+#[test]
+fn envelope_parser_rejects_forged_responses_and_handle_owns_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = EngineMemory::open(dir.path()).unwrap();
+
+    let success = engine.execute_json(r#"{"protocol_version":1,"op":"status"}"#);
+    let result = EngineMemory::parse_envelope(&success).unwrap();
+    assert_eq!(result["kind"], "status");
+
+    let failure = engine
+        .execute_json(r#"{"protocol_version":1,"op":"recall","params":{"query":"x","top_k":0}}"#);
+    let error = EngineMemory::parse_envelope(&failure).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+
+    let wrong_version = EngineMemory::parse_envelope(
+        r#"{"protocol_version":2,"ok":true,"result":{"kind":"status"}}"#,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error_code_from(&wrong_version),
+        "unsupported_protocol_version"
+    );
+
+    let forged = EngineMemory::parse_envelope(r#"{"protocol_version":1,"ok":true}"#).unwrap_err();
+    assert_eq!(error_code_from(&forged), "invalid_response");
+    let bad_json = EngineMemory::parse_envelope("{").unwrap_err();
+    assert_eq!(error_code_from(&bad_json), "invalid_response");
+    let dual = EngineMemory::parse_envelope(
+        r#"{"protocol_version":1,"ok":true,"result":{},"error":{"code":"io","message":"x"}}"#,
+    )
+    .unwrap_err();
+    assert_eq!(error_code_from(&dual), "invalid_response");
+    let forged_error = EngineMemory::parse_envelope(
+        r#"{"protocol_version":1,"ok":false,"error":{"code":"made_up","message":"x"}}"#,
+    )
+    .unwrap_err();
+    assert_eq!(error_code_from(&forged_error), "invalid_response");
+
+    let second = match EngineMemory::open(dir.path()) {
+        Ok(_) => panic!("second handle must not acquire the same workspace lock"),
+        Err(error) => error,
+    };
+    assert_eq!(second.code, ErrorCode::Locked);
+    drop(engine);
+    let mut reopened = EngineMemory::open(dir.path()).unwrap();
+    let reply = call(
+        &mut reopened,
+        json!({"protocol_version": 1, "op": "status"}),
+    );
+    assert_eq!(reply["ok"], true);
+}
+
+fn error_code_from(error: &EngineError) -> &'static str {
+    error.code.as_str()
+}

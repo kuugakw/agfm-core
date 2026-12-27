@@ -10,6 +10,12 @@ homepage = "https://github.com/kuugakw/agfm-core"
 readme = "README.md"
 keywords = ["memory", "agent", "offline", "rag", "local-first"]
 categories = ["artificial-intelligence", "command-line-utilities"]
+exclude = ["protocol"]
+
+[workspace]
+members = ["protocol"]
+default-members = [".", "protocol"]
+resolver = "2"
 
 [lib]
 name = "agfm_core"

@@ -4,6 +4,50 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 0.7 版本化宿主协议（`main` 预览，未随 0.2.1 发布）
+
+来源：游戏线 `bridge` 的 `EngineEnvelope` / 命令适配器经验在 core 的通用化（路线图 0.7）。
+设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.15，协议契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)。
+
+### 新增
+
+- 根 manifest 变为 workspace：新增独立成员 `protocol/`（包 `agfm-core-protocol` 0.1.0，`publish = false`），
+  `default-members = [".", "protocol"]`；根包 `exclude = ["protocol"]` 隔离核心发布物。依赖方向只有
+  `agfm-core-protocol → agfm-core`，核心不依赖、不导出协议包；没有第二套存储 / 业务校验。
+- `agfm_core_protocol::PROTOCOL_VERSION = 1`；类型化 `EngineCommand`（18 个 `op`）、`EngineReply`、各 `*Params`，
+  JSON `EngineEnvelope { protocol_version, ok, result?, error? }`、`EngineError { code: ErrorCode, message }`。
+  `ErrorCode` 是稳定 snake_case：`io / json / config / invalid_input / locked / not_found / permission_denied /
+  corrupt / unsupported_format` 映射自 `MemoryError`，协议另加 `invalid_command / unsupported_protocol_version /
+  serialization / invalid_response`；`message` 不稳定。
+- `EngineMemory` 安全 Rust 句柄：`open` / `open_with_config` 打开并独占 `MemoryHub`；`hub()` 只读访问；
+  `execute(EngineCommand)` 类型化执行；`execute_json(&str) -> String` 线入口；`encode_command` 规范编码（加入顶层
+  `protocol_version`）；`parse_envelope` 严格解包。方法需要 `&mut self`，没有内部线程安全 / 异步 / C ABI 承诺。
+- v1 的 18 个命令覆盖宿主闭环：`status`、`stage`、`archive`、`remember`、`recall`、`get_knowledge`、`list_knowledge`、
+  `confirm_knowledge`、`create_namespace`、`record_episode`、`search_episodes`、`context_add`、`context_clear`、
+  `checkpoint_create`、`checkpoint_list`、`checkpoint_restore`、`checkpoint_branches`、`checkpoint_delete`。
+  所有冲突闸门 / 命名空间 / 生命周期 / 检查点语义仍由核心执行，协议不偷偷确认、不复制规则；检查点仍不包含 `access/`。
+- JSON 请求必须显式带整数 `protocol_version` + snake_case `op` + 按需的 `params`；缺失 / 非整数版本、坏 JSON、未知 op、
+  缺少 / 错误类型参数 → `invalid_command`；版本不等 → `unsupported_protocol_version`（都在反序列化业务命令 / 执行前检查）。
+  响应（包括错误响应）总回报当前版本且成功 / 失败字段互斥；`parse_envelope` 拒绝伪造 `ok:true`、版本不匹配、错误码无法解析等。
+  `RememberResult.status = "needs_confirmation"` 与 `checkpoint_delete.deleted = false` 是成功业务结果，不是协议错误。
+
+### 兼容性 / 迁移
+
+- 不改变磁盘格式：`SCHEMA_VERSION` 仍为 **6**；核心包 Cargo 版本仍为 **0.2.1**；协议包 0.1.0 是独立包版本，
+  且 `publish = false`（0.7 预览，未发布，不由核心 0.2.1 发布物包含）。
+- 根目录 `Cargo.toml` 新增 `[workspace]` / `members` / `default-members` / `resolver = "2"`；根 `cargo test` / clippy
+  现在同时验证两个 workspace 成员。`Cargo.lock` 加入 `agfm-core-protocol`。
+- 协议 v1 只镜像闭环所需子集；概念图 / 生命周期 / 决策 / 行为 / 普通快照 / Episode 更正撤回巩固 / 能力令牌 / doctor
+  继续使用原生 Rust API 或 CLI。`EngineMemory` 是宿主全权入口，不含能力令牌作用域，**不是安全沙箱**。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**206** 项（core 202 项 + 协议 crate 4 项集成测试；core 含 1 个文档测试）。
+  协议测试 `protocol/tests/protocol.rs` 覆盖类型化与 JSON 入口、全链路写入 / 检索 / 上下文 / 检查点分支恢复 / 重开、
+  坏请求与稳定错误码不产生部分写入、严格信封解析、规范编码与 workspace 锁归属。
+
 ## 未发布 · 0.6 全量记忆检查点与时间线分支（`main` 预览，未随 0.2.1 发布）
 
 来源：游戏线 `checkpoint.rs` 的通用化（路线图 0.6）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.14，
@@ -275,7 +319,7 @@
 
 ## agfm-core 0.2.1 — 2026-12-27 · 共同底座对齐：从游戏线回灌通用加固
 
-> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.6 开发内容不包含在本发布内。
+> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.7 开发内容不包含在本发布内。
 
 `agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块。本轮逐文件对账游戏线 `df075b2`（0.8.1 之后）
 与 core 0.2.0 的共享模块，把**不带游戏语义**的通用修复回灌 core。共享模块清单、回灌约定与未跟进差异见

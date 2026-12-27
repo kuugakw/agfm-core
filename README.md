@@ -18,7 +18,7 @@
 | 通道 | 版本 | 内容 |
 |---|---|---|
 | **已发布** | **0.2.1**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.2.1) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1) · 发布提交 `d2b3ee0` · 磁盘 schema **2**。包含保护域（0.2.0）与共同底座加固（0.2.1）。 |
-| **`main` 预览** | 0.3 / 0.4 / 0.5 / 0.6（**未发布**） | 生命周期、Episode 事件记忆、概念关系图、全量记忆检查点与时间线分支；磁盘 schema **6**。Cargo 版本仍保持 0.2.1，但**不在 crates.io 0.2.1 或上述 GitHub Release 内**。 |
+| **`main` 预览** | 0.3 / 0.4 / 0.5 / 0.6 / 0.7（**未发布**） | 生命周期、Episode 事件记忆、概念关系图、全量记忆检查点与时间线分支、版本化 JSON 命令协议（独立 crate，`protocol_version` 1）；磁盘 schema **6**。核心 Cargo 版本仍保持 0.2.1，但**不在 crates.io 0.2.1 或上述 GitHub Release 内**。 |
 
 从 crates.io 或 `agfm-core-v0.2.1` 标签安装得到的是 0.2.1；只有从 `main` / 本地源码使用才会包含标有“预览 / 未发布”的能力。
 0.2.x 二进制不能读写 schema 6 workspace；升级前请备份。迁移细节见 [运行与数据](docs/OPERATIONS.md)。
@@ -52,6 +52,9 @@ MemoryHub（Rust 库 / agfm CLI）
 - **本仓库**：把上述验证过的通用机制做成宿主无关的 crate + CLI。OS 是当前的选题与排序方向（隔离、回收、恢复、审计、稳定接口），**不是领域限定**。
 
 为什么这样取舍，见 [设计说明](docs/DESIGN.md) 与 [OS 方向](docs/OS_DIRECTION.md)。
+
+0.7 预览另提供独立的 opt-in 宿主协议 crate `agfm-core-protocol`（单向依赖本 crate，核心不反向依赖）：
+类型化 `EngineCommand` / `EngineReply` 与带 `protocol_version` 的 JSON envelope，稳定错误 `code`。见 [协议参考](docs/PROTOCOL.md)。
 
 ## 快速开始
 
@@ -118,6 +121,7 @@ agfm -w project_001_memory doctor
 | 生命周期与回收 | 重要度 / `pinned`、逻辑时钟衰减、TTL、不删除的软归档、强化复活 | **0.3 预览，未发布** · [第 10 节](docs/USAGE.md) |
 | 通用事件记忆 | Episode 的参与者角色、直接因果、撤回 / 更正、显式巩固为知识 | **0.4 预览，未发布** · [第 11 节](docs/USAGE.md) |
 | 概念关系图 | 概念 / 有类型权重关系、知识概念引用、最多 8 跳的加权联想 | **0.5 预览，未发布** · [第 12 节](docs/USAGE.md) |
+| 宿主命令协议 | 独立 crate 的类型化命令 + JSON envelope；18 个写入→检索→检查点命令、稳定错误 `code` | **0.7 预览，未发布** · [协议参考](docs/PROTOCOL.md) |
 
 ## 文档
 
@@ -126,6 +130,7 @@ agfm -w project_001_memory doctor
 | 文档 | 什么时候看 |
 |---|---|
 | [使用手册](docs/USAGE.md) | 查某一层的行为、字段、Rust API 与边界；已发布与 main 预览分节标明 |
+| [协议参考](docs/PROTOCOL.md) | 非 Rust / 跨语言宿主：版本化 JSON 命令信封、命令字段、稳定错误码与版本升级约定 |
 | [CLI 参考](docs/CLI.md) | 安装 `agfm`、查命令 / 参数 / 退出码、令牌与 JSON 约定 |
 | [运行与数据](docs/OPERATIONS.md) | 配置、目录布局、持久化保证、体检、schema 升级与兼容、测试门禁 |
 | [设计说明](docs/DESIGN.md) | 架构、关键设计决策、不变量、测试策略与开放问题 |
@@ -151,7 +156,7 @@ cargo test
 cargo run --example demo
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 `main` 有 202 项测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 206 项测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

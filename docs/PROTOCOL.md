@@ -1,0 +1,217 @@
+# AGFM Core 协议参考（0.7，`main` 预览）
+
+> 面向宿主 / 语言桥的接入者。文档总索引见 [docs/README](README.md)；
+> 功能语义见 [使用手册](USAGE.md)，CLI 见 [CLI 参考](CLI.md)。
+
+**状态**：独立的 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml)（包版本 `0.1.0`，`publish = false`，未发布），
+当前线协议 **`protocol_version = 1`**。这是 0.7 的 `main` 预览，不属于 crates.io 0.2.1 发布；
+核心包 `agfm-core` 的 Cargo 版本仍为 `0.2.1`。
+
+## 定位与边界
+
+`agfm-core-protocol` 让非 Rust 宿主通过 JSON 调用一个已打开的 `MemoryHub`，而不是重写一套业务规则：
+
+```text
+宿主 / 语言桥（任意语言，自己负责 JSON 编解码与线程）
+   │  带 protocol_version 的 JSON 命令  /  类型化 EngineCommand
+   ▼
+EngineMemory（agfm-core-protocol，安全 Rust，单向依赖 core）
+   ▼
+MemoryHub（agfm-core）→ 原有 JSON / JSONL workspace
+```
+
+- 依赖方向只有 `agfm-core-protocol → agfm-core`；核心 crate 不依赖、也不导出本包。根包用
+  `exclude = ["protocol"]` 把协议源码排除在核心发布物之外，workspace 的 `default-members` 含两个包，
+  根目录 `cargo test` / `cargo clippy` 会一起验证。
+- 没有第二套存储、没有复制业务校验；检查点恢复、冲突闸门、命名空间保护、poisoned 等行为全部来自核心。
+- **不是 C ABI / cdylib / 异步消息泵**。宿主语言桥把 JSON 交给 [`EngineMemory::execute_json`] 即可；
+  协议不提供线程安全保证，句柄方法要求 `&mut self`，互斥 / 线程调度由宿主负责。
+- **不是安全沙箱**。`EngineMemory` 持有宿主全权 `MemoryHub`；当前协议没有能力令牌作用域，不要把整个句柄暴露给
+  只应拿到某张令牌 / 某个命名空间的不可信模型。需要最小授权时继续使用原生 `MemorySession` 或宿主侧隔离。
+- **不是完整 API 镜像**。v1 只覆盖“写入 → 检索 → 保护检查点”的宿主闭环；高级能力仍用原生 Rust API。
+
+## 快速开始
+
+```rust
+use agfm_core_protocol::EngineMemory;
+
+fn main() -> Result<(), agfm_core_protocol::EngineError> {
+    let mut engine = EngineMemory::open("project_memory")?;
+
+    // JSON 线协议：请求必须带当前的 protocol_version（当前为 1）
+    let reply = engine.execute_json(r#"{
+        "protocol_version": 1,
+        "op": "remember",
+        "params": {"text": "项目默认端口是 8080", "category": "project_facts"}
+    }"#);
+    println!("{reply}");
+
+    // 任何宿主都必须先检查 ok 与 protocol_version，再读 result / error；
+    // parse_envelope 只接受严格合法的成功信封，错误信封返回 EngineError。
+    let value: serde_json::Value =
+        EngineMemory::parse_envelope(&reply).expect("unexpected protocol error");
+    assert_eq!(value["kind"], "remembered");
+    Ok(())
+}
+```
+
+类型化 Rust 调用不需要 `protocol_version` 字段（版本由 crate 的当前协议常量固定）：
+
+```rust
+use agfm_core_protocol::{EngineCommand, EngineMemory, RecallParams};
+
+fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineError> {
+    let wire = EngineMemory::encode_command(&EngineCommand::Recall {
+        params: RecallParams {
+            query: "默认端口".to_string(),
+            top_k: Some(3),
+            category: None,
+            namespace: None,
+            mode: None,
+            query_vector: None,
+            include_archived: false,
+        },
+    })?;
+    assert!(wire.contains(r#""protocol_version":1"#));
+    let _reply = engine.execute_json(&wire);
+    Ok(())
+}
+```
+
+也可以用 `EngineMemory::open_with_config(Config)` 传入完整核心配置，`engine.hub()` 只读访问底层 `MemoryHub`。
+
+## 线协议信封
+
+**请求**：JSON 对象，必须含整数 `protocol_version`、字符串 `op`（snake_case）。有数据的命令把参数放在 `params` 对象中；
+无参数命令（`status`、`checkpoint_list`、`checkpoint_branches`）没有 `params` 字段。可选字段可以省略。
+
+```json
+{
+  "protocol_version": 1,
+  "op": "remember",
+  "params": {
+    "text": "项目默认端口是 8080",
+    "category": "project_facts",
+    "doc_id": "default_port"
+  }
+}
+```
+
+**响应**总是当前协议版本的统一信封：
+
+```json
+{
+  "protocol_version": 1,
+  "ok": true,
+  "result": {"kind": "remembered", "result": {"status": "created", "doc": {}}}
+}
+```
+
+失败时没有 `result`，错误在 `error`：
+
+```json
+{
+  "protocol_version": 1,
+  "ok": false,
+  "error": {"code": "invalid_input", "message": "输入无效: top_k 必须大于 0"}
+}
+```
+
+- `protocol_version` 缺失或不是无符号整数 → `invalid_command`；与当前版本不相等 → `unsupported_protocol_version`。
+  版本检查在反序列化业务命令 / 执行前完成；错误响应也总回报当前 `PROTOCOL_VERSION`。
+- 坏 JSON、非对象请求、未知 `op`、缺少 / 类型不正确的参数 → `invalid_command`。
+- 合法命令的业务失败（例如空正文、`top_k=0`、找不到检查点）保留核心错误语义，字段级冲突结果
+  （`RememberResult.status = "needs_confirmation"`）或 `checkpoint_delete.deleted = false` 是成功的业务结果，不是错误。
+- 成功信封只有 `result`（非 null），失败信封只有 `error`；`parse_envelope` 严格校验这个形状，伪造的 `ok:true`
+  或缺 `result` 返回 `invalid_response`，错误信封的 `code` 无法解析同样返回 `invalid_response`。
+
+## 命令一览
+
+下表是 `op` 的完整 v1 集合（18 个）。参数与结果字段名均为 JSON 的 snake_case；`?` 表示可选。
+Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注释就是线格式说明。
+
+| `op` | `params` | 成功 `result.kind` 与字段 |
+|---|---|---|
+| `status` | 无 | `status { stats, poisoned_reason }`：核心 `HubStats` 与当前分支统计 |
+| `stage` | `StageParams` | `staged { record }`：追加临时流水（同时进入上下文） |
+| `archive` | `ArchiveParams`（可省略） | `archived { stats }`：幂等归档 |
+| `remember` | `RememberParams` | `remembered { result }`：核心 `RememberResult`（含冲突闸门状态） |
+| `recall` | `RecallParams` | `recalled { hits }`：`SearchHit` 数组 |
+| `get_knowledge` | `{ doc_id }` | `knowledge { doc }`：不存在时 `doc: null` |
+| `list_knowledge` | `{ category? }`（可省略） | `knowledge_list { docs }`：`KnowledgeDoc` 数组 |
+| `confirm_knowledge` | `{ doc_id }` | `knowledge_confirmed { doc }` |
+| `create_namespace` | `{ name }` | `namespace_created { namespace }` |
+| `record_episode` | `RecordEpisodeParams` | `episode_recorded { episode }` |
+| `search_episodes` | `SearchEpisodesParams` | `episodes_searched { hits }`：`EpisodeHit` 数组 |
+| `context_add` | `{ text, source? }` | `context_added { added, info }` |
+| `context_clear` | `{ snapshot?: bool }`（可省略） | `context_cleared { tokens_cleared, info }` |
+| `checkpoint_create` | `{ name, message? }` | `checkpoint_created { checkpoint }` |
+| `checkpoint_list` | 无 | `checkpoints_listed { checkpoints }`（按创建序号升序） |
+| `checkpoint_restore` | `{ target, branch?, save_current? }` | `checkpoint_restored { report }`：`MemoryRestoreReport` |
+| `checkpoint_branches` | 无 | `branches_listed { active_branch, branches }` |
+| `checkpoint_delete` | `{ checkpoint_id }` | `checkpoint_deleted { checkpoint_id, deleted }` |
+
+### 参数默认值与约束
+
+- **`stage`**：`kind` 是核心 `CoarseType`（`action / screenshot / decision / error / reasoning / state / unknown`），
+  `content` 必填；`source` 缺省空字符串；`risk` / `verify` / `metadata` 可覆盖核心默认值。
+- **`archive`**：`params.category` 缺省按粗分类路由；省略整个 `params` 等价于空对象。
+- **`remember`**：`text` 必填；`category` 缺省 `"general"`；其余默认保持核心语义（`provenance=model`、`verified=false`、
+  `source=unknown`、未固定、无 TTL、`confirm=false`）。支持字段：`doc_id? / namespace? / source? / provenance? /
+  verified? / confidence? / tags? / concepts? / evidence? / vector? / importance? / pinned? / ttl? /
+  last_reinforced_at? / confirm?`。是否需确认由核心 `RememberResult.status` 返回，协议不自动确认。
+- **`recall`**：`query` 必填；`top_k?`、`category?`、`namespace?`、`mode?`（`hybrid` 默认 / `bm25` / `vector`）、
+  `query_vector?`、`include_archived?`（默认 `false`）。`top_k=0` 是核心 `invalid_input`。
+- **`record_episode`**：`occurred_at` 与 `summary` 必填；`kind` 缺省 `"event"`，`importance` 缺省 `3`；
+  `episode_id? / namespace? / participants? / participant_roles?`（元素形如 `{"participant":"user","role":"actor"}`）`/
+  caused_by? / location? / tags? / source? / details?`。逻辑时钟由宿主定义单位；不自动摘要 / 巩固。
+- **`search_episodes`**：`query` 可省略（空串为按发生时间倒序浏览）；`top_k? / namespace? / participants? /
+  participant_roles? / location? / kind? / from_occurred_at? / to_occurred_at? / min_importance? /
+  include_withdrawn?`（默认 `false`）。过滤条件全部 AND；检索是词面 BM25，不是语义检索。
+- **`context_add`**：`text` 必填；`source` 缺省空字符串；空文本是成功的 `added:false`。
+- **`context_clear`**：`snapshot` 用于强制创建 / 不创建清空前快照；省略时遵循核心配置（默认创建）。
+- **`checkpoint_create`**：`name` 必填；`message?`。名称可重复，按名称查找取最新序号。
+- **`checkpoint_restore`**：`target` 必填（精确检查点 ID，或精确名称取最新）；`branch?` 指定一个**尚不存在**的新分支
+  作为独立时间线起点；`save_current?` 默认 `true`，会在恢复前保存 `before-restore-<目标名>` 保护检查点。
+  省略 `branch` 时回到目标所属分支并把分支头设回目标。检查点包含全部业务层，**不包含** `access/` 保护域、`meta.json` 与锁。
+- **`checkpoint_delete`**：`checkpoint_id` 必填精确 ID；仍是分支头或被其它检查点父链引用时返回 `invalid_input`，
+  不存在则成功返回 `deleted:false`。所有 `checkpoint_*` 都是宿主命令，没有令牌版本。
+
+## 稳定错误码
+
+`error.code` 是稳定字符串（Rust 中为 `ErrorCode` 枚举；`message` 只供日志 / 人读，不保证稳定）：
+
+| `code` | 含义 |
+|---|---|
+| `invalid_command` | 请求结构不合法：坏 JSON、非法信封、缺 `protocol_version`、未知 `op`、缺少 / 类型错误的参数 |
+| `unsupported_protocol_version` | 请求或响应信封的版本不是当前 `PROTOCOL_VERSION` |
+| `serialization` | 响应或命令规范编码无法序列化 |
+| `invalid_response` | 响应信封结构不合法（`parse_envelope` 专用） |
+| `io` | 核心底层 I/O 失败 |
+| `json` | 核心 JSON 错误 |
+| `config` | 核心配置不合法 |
+| `invalid_input` | 核心语义校验失败（空正文、非法权重、删除受保护检查点等） |
+| `locked` | workspace 已被另一个 `EngineMemory` / `MemoryHub` 实例独占锁定 |
+| `not_found` | 找不到目标对象、检查点或分支目标 |
+| `permission_denied` | 核心权限不足（全量 `EngineMemory` 通常不会返回；令牌 API 使用原生接口） |
+| `corrupt` | 磁盘数据损坏，或检查点完整性校验失败 |
+| `unsupported_format` | workspace 的磁盘格式版本高于当前支持 |
+
+错误信封本身总是可解析的合法 JSON；`execute_json` 不 panic、不退出进程。成功信封的 `result` 也可能表示“没有写入”
+（`remembered.result.status = "needs_confirmation"` / `"unchanged"`），宿主必须检查业务状态，不能只看 `ok`。
+
+## 版本与兼容约定
+
+- 当前 `PROTOCOL_VERSION = 1`。会改变线格式或命令语义的修改必须提升协议版本；旧版本请求 / 响应继续被拒绝，
+  不会悄悄按新语义执行。响应的 `protocol_version` 和 `op` / `kind` / `params` / 结果字段名一起构成契约。
+- 协议 crate 的包版本（当前 `0.1.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
+- 向现有命令集合新增命令、字段或枚举值都是线协议变更，需提升 `PROTOCOL_VERSION` 并同步更新本文件与测试；
+  在发布前可调整实现细节，但不得悄悄改变已记录的字段 / 错误码含义。
+- `encode_command` 是规范请求编码器（总会加入 `protocol_version`）；`parse_envelope` 只返回成功信封的 `result`，
+  且拒绝版本不匹配或形状伪造的响应。二者都不取代调用方对原始响应的版本检查。
+
+## v1 不覆盖（继续用原生 API）
+
+概念图管理 / 联想、生命周期清扫、显式知识元数据更新 / 删除、Episode 撤回 / 更正 / 显式巩固、决策审查、行为三态、
+普通快照 CRUD、能力令牌签发 / 撤销 / 审计、命名空间查询、doctor 等不在这 18 个命令内。这些能力继续使用
+`agfm-core` 的 Rust API 或 `agfm` CLI；需要新的线协议能力时按上面的版本规则扩展，而不是向现有命令塞未声明字段。

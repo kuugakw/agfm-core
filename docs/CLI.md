@@ -1,7 +1,8 @@
 # AGFM Core CLI 参考
 
 > 面向使用者。本文是 `agfm` 命令行在 `main` 上的完整参考；功能语义与边界见 [使用手册](USAGE.md)，
-> 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)。文档总索引见 [docs/README](README.md)。
+> 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
+> [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
 
 **状态约定**：未标注的命令和参数属于已发布的 **0.2.1**；标有 **0.3 / 0.4 / 0.5 / 0.6 预览**的内容只在 `main` 上，
 未随 crates.io 0.2.1 或 GitHub Release `agfm-core-v0.2.1` 发布。
