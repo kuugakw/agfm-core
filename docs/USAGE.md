@@ -181,7 +181,10 @@
   score, passage, byte_start, byte_end }`。`top_k` 限制窗口条数（同一文档可返回多个窗口），`passage` 可用
   `doc.text[byte_start..byte_end]` 与原文核对。它只支持 `mode = SearchMode::Bm25` 且不带 `query_vector`，
   沿用 category / namespace / required_tags / include_archived 过滤，仅索引正文 `text`；重复查询命中与整篇检索分开的
-  `search_cache_entries` passage LRU（默认 32，0 关闭，知识写入 / 删除 / 清空失效）；受限 session 只返回令牌可读
+  `search_cache_entries` passage LRU（默认 32，0 关闭，知识写入 / 删除 / 清空失效）。结果 LRU 未命中时，同参数的
+  不同查询会复用按 doc_id 懒构建的进程内窗口词频索引（按当前过滤文档构建、`passage_chars` / `overlap_chars` 变化
+  会重建，同一变更失效；`search_cache_entries=0` 时也不保留），避免每查一次就重新切窗分词；它不是持久化分块索引。
+  受限 session 只返回令牌可读
   命名空间，且不提供 hidden 计数。CLI 为 `agfm recall <query> --passages --mode bm25 [--passage-chars N]
   [--passage-overlap N]`（默认 400 / 80；`--json` 输出 `PassageHit` 数组，`--top-k` 限窗口数）；协议 v6 `recall`
   用可选 `passages=true / passage_chars / passage_overlap` 返回同一 `PassageHit`（`hits=[]`，仅 BM25），C ABI 经通用

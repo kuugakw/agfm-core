@@ -4,6 +4,26 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · passage 窗口分词索引缓存，跨查询复用
+
+来源：passage 结果 LRU 只复用相同 query / 选项的重复查询；换一个查询词仍会为所有命中过滤的文档重新切窗，
+每窗再次分词并在平均长度计算 / 打分两遍中重复做。长文档多、查询词变化时这是主要浪费。
+
+### 新增
+
+- `KnowledgeStore` 新增进程内 `passage_index: RefCell<HashMap<String, PassageDocIndex>>`。按 doc_id 懒构建，
+  缓存该篇在当前 `passage_chars / overlap_chars` 下的窗口 `{byte_start, byte_end, tf, len}` 与 total_len。
+  同一查询选项的 LRU 未命中或不同查询词可复用已有窗口词频；第一遍平均长度直接求 total_len，第二遍仅做 BM25
+  打分 / 排序 / 截断，不再重新 tokenize。文档语料 df / N、trust 权重和过滤继续按当前查询计算，评分与输出不变。
+- 窗口参数变化时检测 `passage_chars / overlap_chars` 不匹配并重建该文档的索引；`invalidate_search_cache` 在知识
+  写入 / 删除 / 元数据 / 归档 / 清空等变更时同时清空整篇结果、passage 结果和窗口分词三个知识缓存。仅缓存当前
+  过滤后访问到的文档；`search_cache_entries=0` 时既不保留结果 LRU 也不保留窗口分词索引，保持无缓存语义。
+  不持久化、不跨进程，不增加磁盘 schema 或新协议字段；它仍不是持久化 chunk index。
+- 扩展现有知识长文档用例（总数仍 253）：同一日志首次 100/20 后再查 50/10，断言窗口长度和结果确实按新参数重建；
+  删除临时文档后以相同 doc_id 写入完全不同的正文，再查旧 query 不得命中该 ID、新 query 命中新正文，验证索引失效；
+  `with_search_cache_entries(0)` 下重复 passage 查询仍返回相同非空结果。fmt / clippy / 253 测试 / 文档测试 /
+  demo / ctypes smoke 通过。
+
 ## 未发布 · workspace 高水位写入门槛（可选准入闸门）
 
 来源：现有 `QuotaPolicy` 只覆盖知识 + Episode 的计数 / 单条 / 合计字节 / 批长度，`workspace_usage` 是只读观测；

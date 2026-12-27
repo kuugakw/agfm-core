@@ -282,7 +282,11 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `upsert_episode`（record / retract / correct）/ `remove` / `load_inner` / `reset_after_clear` 清空。
   `KnowledgeStore` 还持有独立的 `PassageSearchCache`（同容量），键为 query、top_k、category、namespace、规范化
   required_tags、include_archived、readable、passage_chars、overlap_chars；`invalidate_search_cache` 同时清空整篇 /
-  passage 两个队列。三类缓存都不持久化、不跨进程、不跨层共用，也不改变评分或排序。
+  passage 两个结果队列以及 `passage_index`。`passage_index: RefCell<HashMap<String, PassageDocIndex>>` 只在结果
+  LRU 容量 >0 时懒构建，按 doc_id 保存当前 `passage_chars / overlap_chars` 的窗口 `{byte_start, byte_end, tf, len}`
+  与 total_len；第一遍平均长度直接取 total_len，第二遍用缓存的 tf / len 做 BM25，窗口参数变化则重建对应文档，
+  结果 LRU 容量为 0 时不保留。它只缓存过滤后实际访问的文档、不持久化；结果缓存、窗口词频、Episode 与图关联各自
+  独立，都不跨进程 / 跨层，也不改变评分或排序。
 - **trust**：最终得分乘文档 trust 权重；`bm25_rank / vector_rank` 仍报告通道内原始名次。
 - **外部向量**：文档带 `vector` 则标记为 external；只有调用方提供 `query_vector` 时才参与向量通道。
   没有 `query_vector` 时外部向量文档不参与向量通道（避免把哈希查询向量和外部空间混算）。
@@ -297,10 +301,12 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   显式调用，不改变默认检索。只允许 `mode=Bm25`、`query_vector=None`；`passage_chars>0`、
   `overlap_chars<passage_chars`。按 Unicode 字符边界切窗、重叠 `overlap_chars`，返回原文 UTF-8 字节区间与
   `PassageHit { doc_id, namespace, category, bm25_score, score, passage, byte_start, byte_end }`。
-  两遍扫描：先对过滤后文档的窗口计算平均长度，再逐窗 BM25（窗口词频、文档语料 df / N、trust 加权）；候选与 scoring
+  两遍扫描：先对过滤后文档的窗口计算平均长度，再逐窗 BM25（窗口词频、文档语料 df / N、trust 加权）；同一查询选择
+  在结果 LRU 未命中时复用 `passage_index` 的进程内窗口分词，不再两遍重新 tokenize；候选与 scoring
   都复用 category / namespace / required_tags / include_archived 过滤，session 再排除不可读命名空间且不报告 hidden。
   `top_k` 是窗口条数，同文档可多窗口，按 score、doc_id、byte_start 排序。窗口正文只覆盖 `text`（不含 tags/category），
-  使用独立 `PassageSearchCache`（键和失效规则见检索结果 LRU）；不做持久化 chunk index / 向量通道。
+  使用独立 `PassageSearchCache` 与进程内 `PassageDocIndex`（键和失效规则见检索结果 LRU）；仍不做持久化 chunk
+  index / 向量通道。
   CLI `recall --passages --mode bm25 [--passage-chars 400] [--passage-overlap 80]` 输出 `PassageHit` 数组（`--json`）
   或窗口文本，`--top-k` 取窗口数，`--token` 经受限 session；其它模式报错。协议 v6 `RecallParams.passages`（默认 false）
   加 `passage_chars?` / `passage_overlap?` 走同一核心调用，`EngineReply::Recalled` 的 `passages` 仅在请求时序列化、
@@ -988,8 +994,9 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    50 查询的查询延迟冒烟（建库观测约 200–360s，随主机负载变化；BM25 平均约 22–37ms）；但外部向量仍全量候选、
    每个候选仍逐篇打分；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与最稀有前缀 `postings`
    去掉重复规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；重复的知识 / Episode
-   检索、passage 与图关联已有容量有界的 LRU，并有显式固定窗口 passage BM25 Rust API / CLI / 协议可选响应；但仍无
-   持久化 chunk 索引 / 语义分块 / 独立 passage 命令，决策等其它层缓存 / 十万级与稳定吞吐压测仍未做；
+   检索、passage 与图关联已有容量有界的 LRU，并有显式固定窗口 passage BM25 Rust API / CLI / 协议可选响应；passage
+   已有跨查询复用的进程内窗口分词索引；但仍无持久化 chunk 索引 / 语义分块 / 独立 passage 命令，决策等其它层缓存 /
+   十万级与稳定吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 253 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；0.8 已加可选
    `workspace_admission_bytes` 高水位准入，达到后拒绝增长性写入且不阻止删除 / 恢复，但它允许单次写入跨线，

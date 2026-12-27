@@ -582,6 +582,13 @@ fn long_document_snippet_centers_on_match() {
     assert!(passage.byte_start > 0);
     assert!(passage.byte_end < doc.text.len());
     assert!((passage.score - passage.bm25_score * doc.trust_weight()).abs() < 1e-12);
+    // 换窗口参数必须重建窗口索引，不能复用 100/20 的切窗或词频。
+    let narrow = hub
+        .search_passages("关键线索", &passage_options, 50, 10)
+        .unwrap();
+    assert!(!narrow.is_empty());
+    assert!(narrow.iter().all(|hit| hit.passage.chars().count() <= 50));
+    assert_ne!(narrow, passages);
     // 重复查询走 passage LRU；新写入 / 删除必须让旧窗口结果失效。
     assert_eq!(
         hub.search_passages("关键线索", &passage_options, 100, 20)
@@ -604,6 +611,22 @@ fn long_document_snippet_centers_on_match() {
         .unwrap()
         .iter()
         .all(|hit| hit.doc_id != fresh.doc_id));
+    let rewritten = hub
+        .remember(RememberRequest::new("部署端口改到周三", "fresh").doc_id(fresh.doc_id.clone()))
+        .unwrap()
+        .doc
+        .unwrap();
+    assert_eq!(rewritten.doc_id, fresh.doc_id);
+    assert!(hub
+        .search_passages("关键线索", &passage_options, 100, 20)
+        .unwrap()
+        .iter()
+        .all(|hit| hit.doc_id != rewritten.doc_id));
+    assert!(hub
+        .search_passages("部署端口", &passage_options, 100, 20)
+        .unwrap()
+        .iter()
+        .any(|hit| hit.doc_id == rewritten.doc_id));
     assert!(hub
         .search_passages("不存在的词", &passage_options, 100, 20)
         .unwrap()
@@ -620,6 +643,22 @@ fn long_document_snippet_centers_on_match() {
         hub.search_passages("关键线索", &SearchOptions::default(), 100, 20),
         Err(MemoryError::InvalidInput(_))
     ));
+    // search_cache_entries=0 时既不保留结果 LRU，也不保留窗口分词索引，仍须得到相同结果。
+    let uncached_dir = temp_workspace();
+    let mut uncached = open_hub_with(&uncached_dir, |config| config.with_search_cache_entries(0));
+    uncached
+        .remember(RememberRequest::new("前关键线索后", "uncached"))
+        .unwrap();
+    let first = uncached
+        .search_passages("关键线索", &passage_options, 100, 20)
+        .unwrap();
+    assert!(!first.is_empty());
+    assert_eq!(
+        uncached
+            .search_passages("关键线索", &passage_options, 100, 20)
+            .unwrap(),
+        first
+    );
 }
 
 #[test]

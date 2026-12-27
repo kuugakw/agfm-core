@@ -30,8 +30,9 @@ pub struct Config {
     pub conflict_threshold: f64,
     /// hybrid 检索中向量通道在 RRF 融合里的权重（BM25 通道固定为 1.0）。
     pub hybrid_vector_weight: f64,
-    /// 知识整篇 / passage 检索、Episode 检索与图关联结果各自的内存 LRU 条目上限；`0` 关闭缓存。缓存按完整参数 /
-    /// 可读命名空间区分，对应数据写入、删除 / 撤回 / 更正或清空都会失效；不影响结果，只减少重复计算。
+    /// 知识整篇 / passage 检索、Episode 检索与图关联结果各自的内存 LRU 条目上限；`0` 关闭缓存（也关闭 passage
+    /// 窗口分词索引）。缓存按完整参数 / 可读命名空间区分，对应数据写入、删除 / 撤回 / 更正或清空都会失效；
+    /// 不影响结果，只减少重复计算。
     pub search_cache_entries: usize,
     /// 0.8 的显式写侧配额；默认全部不限制。
     pub quotas: QuotaPolicy,

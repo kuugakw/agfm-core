@@ -1099,6 +1099,49 @@ impl PassageSearchCache {
     }
 }
 
+struct IndexedPassageWindow {
+    byte_start: usize,
+    byte_end: usize,
+    tf: HashMap<String, u32>,
+    len: usize,
+}
+
+/// 一篇文档在固定窗口参数下的分词结果；只作进程内派生缓存，知识变更即整体清空。
+struct PassageDocIndex {
+    passage_chars: usize,
+    overlap_chars: usize,
+    windows: Vec<IndexedPassageWindow>,
+    total_len: usize,
+}
+
+impl PassageDocIndex {
+    fn build(doc: &KnowledgeDoc, passage_chars: usize, overlap_chars: usize) -> Self {
+        let mut windows = Vec::new();
+        let mut total_len = 0usize;
+        for (byte_start, byte_end) in passage_ranges(&doc.text, passage_chars, overlap_chars) {
+            let tokens = text::tokenize(&doc.text[byte_start..byte_end]);
+            let len = tokens.len();
+            total_len += len;
+            windows.push(IndexedPassageWindow {
+                byte_start,
+                byte_end,
+                tf: text::token_frequencies(&tokens),
+                len,
+            });
+        }
+        Self {
+            passage_chars,
+            overlap_chars,
+            windows,
+            total_len,
+        }
+    }
+
+    fn matches(&self, passage_chars: usize, overlap_chars: usize) -> bool {
+        self.passage_chars == passage_chars && self.overlap_chars == overlap_chars
+    }
+}
+
 /// 知识存储 + 检索引擎。
 pub struct KnowledgeStore {
     dir: PathBuf,
@@ -1127,6 +1170,8 @@ pub struct KnowledgeStore {
     search_cache: RefCell<SearchCache>,
     /// 与整篇检索独立的 passage 结果 LRU；同样随文档 / 索引变更清空，不持久化。
     passage_cache: RefCell<PassageSearchCache>,
+    /// 按 doc_id 懒构建的窗口分词缓存；只有结果 LRU 容量 > 0 时填充，知识变更整体清空。
+    passage_index: RefCell<HashMap<String, PassageDocIndex>>,
     /// 当前 Store 实例内的变更代次；供上层跨 Store 的关联结果缓存失效，不持久化。
     generation: u64,
 }
@@ -1174,6 +1219,7 @@ impl KnowledgeStore {
             protected_paths: HashSet::new(),
             search_cache: RefCell::new(SearchCache::new(search_cache_entries)),
             passage_cache: RefCell::new(PassageSearchCache::new(search_cache_entries)),
+            passage_index: RefCell::new(HashMap::new()),
             generation: 0,
         };
         store.load()?;
@@ -2067,6 +2113,7 @@ impl KnowledgeStore {
     fn invalidate_search_cache(&mut self) {
         self.search_cache.get_mut().entries.clear();
         self.passage_cache.get_mut().entries.clear();
+        self.passage_index.get_mut().clear();
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -2328,14 +2375,37 @@ impl KnowledgeStore {
                 && readable.is_none_or(|allowed| allowed.contains(&doc.namespace))
         };
 
+        // 结果 LRU 开启时，按文档懒构建并复用窗口词频；0 条容量保持无缓存语义，不保留索引。
+        let index_cache_enabled = self.passage_cache.borrow().capacity > 0;
+        let mut passage_index = self.passage_index.borrow_mut();
+        if index_cache_enabled {
+            for doc in self.docs.values().filter(|doc| matches_filters(doc)) {
+                let refresh = passage_index
+                    .get(doc.doc_id.as_str())
+                    .is_none_or(|indexed| !indexed.matches(passage_chars, overlap_chars));
+                if refresh {
+                    passage_index.insert(
+                        doc.doc_id.clone(),
+                        PassageDocIndex::build(doc, passage_chars, overlap_chars),
+                    );
+                }
+            }
+        }
         // 先计算过滤后全部窗口的平均长度；不在候选窗口内再额外扫描文档索引。
         let mut total_passages = 0usize;
         let mut total_len = 0usize;
         for doc in self.docs.values().filter(|doc| matches_filters(doc)) {
-            for (start, end) in passage_ranges(&doc.text, passage_chars, overlap_chars) {
-                total_passages += 1;
-                total_len += text::tokenize(&doc.text[start..end]).len();
-            }
+            let (passage_count, document_len) = if index_cache_enabled {
+                let indexed = passage_index
+                    .get(doc.doc_id.as_str())
+                    .expect("命中过滤的文档应已建立 passage 分词缓存");
+                (indexed.windows.len(), indexed.total_len)
+            } else {
+                let indexed = PassageDocIndex::build(doc, passage_chars, overlap_chars);
+                (indexed.windows.len(), indexed.total_len)
+            };
+            total_passages += passage_count;
+            total_len += document_len;
         }
         if total_passages == 0 {
             return Ok(Vec::new());
@@ -2346,18 +2416,15 @@ impl KnowledgeStore {
         }
         let total_docs = self.docs.len() as f64;
         let mut hits = Vec::new();
-        for doc in self.docs.values().filter(|doc| matches_filters(doc)) {
-            for (start, end) in passage_ranges(&doc.text, passage_chars, overlap_chars) {
-                let passage = &doc.text[start..end];
-                let tokens = text::tokenize(passage);
-                if tokens.is_empty() {
+        let mut score_document = |doc: &KnowledgeDoc, indexed: &PassageDocIndex| {
+            for window in &indexed.windows {
+                if window.len == 0 {
                     continue;
                 }
-                let tf = text::token_frequencies(&tokens);
-                let length_factor = tokens.len() as f64 / average_len;
+                let length_factor = window.len as f64 / average_len;
                 let mut bm25 = 0.0f64;
                 for token in &query_tokens {
-                    let Some(&frequency) = tf.get(token) else {
+                    let Some(&frequency) = window.tf.get(token.as_str()) else {
                         continue;
                     };
                     let df = self
@@ -2379,10 +2446,21 @@ impl KnowledgeStore {
                     category: doc.category.clone(),
                     bm25_score: bm25,
                     score: bm25 * doc.trust_weight(),
-                    passage: passage.to_string(),
-                    byte_start: start,
-                    byte_end: end,
+                    passage: doc.text[window.byte_start..window.byte_end].to_string(),
+                    byte_start: window.byte_start,
+                    byte_end: window.byte_end,
                 });
+            }
+        };
+        for doc in self.docs.values().filter(|doc| matches_filters(doc)) {
+            if index_cache_enabled {
+                let indexed = passage_index
+                    .get(doc.doc_id.as_str())
+                    .expect("命中过滤的文档应已建立 passage 分词缓存");
+                score_document(doc, indexed);
+            } else {
+                let indexed = PassageDocIndex::build(doc, passage_chars, overlap_chars);
+                score_document(doc, &indexed);
             }
         }
         hits.sort_by(|left, right| {
