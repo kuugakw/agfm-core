@@ -3,15 +3,16 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use serde::Serialize;
 use serde_json::{json, Value};
 
 use agfm_core::{
-    AccessRight, ArchiveCategory, BehaviorStatus, CoarseType, DecisionRequest, GrantRequest,
-    KnowledgeUpdate, LifecycleArchiveReason, LifecyclePolicy, LifecycleStatus, MemoryError,
-    MemoryHub, Provenance, RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions,
-    StageOptions, VerifyStatus,
+    AccessRight, ArchiveCategory, BehaviorStatus, CoarseType, ConsolidationPolicy, DecisionRequest,
+    EpisodeParticipantRole, EpisodeRequest, EpisodeRole, EpisodeSearchOptions, EpisodeStatus,
+    GrantRequest, KnowledgeUpdate, LifecycleArchiveReason, LifecyclePolicy, LifecycleStatus,
+    MemoryError, MemoryHub, Provenance, RememberRequest, RememberStatus, RiskLevel, SearchMode,
+    SearchOptions, StageOptions, VerifyStatus,
 };
 
 #[derive(Parser, Debug)]
@@ -218,6 +219,11 @@ enum Command {
         #[arg(long)]
         apply: bool,
     },
+    /// 通用事件记忆（Episode）：发生了什么、谁参与、直接因果、撤回 / 更正与显式巩固
+    Episode {
+        #[command(subcommand)]
+        command: EpisodeCommand,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -245,6 +251,139 @@ enum SnapshotCommand {
     },
     /// 按精确 snapshot_id 删除快照
     Delete { snapshot_id: String },
+}
+
+#[derive(Args, Debug)]
+struct EpisodeFields {
+    /// 事件摘要
+    summary: String,
+    /// 事件发生的逻辑时钟刻度
+    #[arg(long)]
+    occurred_at: i64,
+    /// 事件类型（默认 event）
+    #[arg(long, default_value = "event")]
+    kind: String,
+    /// 参与者，可重复
+    #[arg(long = "participant", value_name = "PARTICIPANT")]
+    participants: Vec<String>,
+    /// 类型化角色，形如 `参与者:角色`（actor / patient / target / beneficiary / witness），可重复
+    #[arg(long = "role", value_name = "PARTICIPANT:ROLE")]
+    roles: Vec<String>,
+    /// 直接因果前置 Episode ID，可重复
+    #[arg(long = "caused-by", value_name = "EPISODE_ID")]
+    caused_by: Vec<String>,
+    /// 可选地点
+    #[arg(long)]
+    location: Option<String>,
+    /// 重要度 1~5（默认 3）
+    #[arg(long, default_value_t = 3)]
+    importance: u8,
+    /// 标签，可重复
+    #[arg(long = "tag", value_name = "TAG")]
+    tags: Vec<String>,
+    /// 来源标识
+    #[arg(long)]
+    source: Option<String>,
+    /// 结构化详情 JSON（或 @文件）
+    #[arg(long)]
+    details: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+enum EpisodeCommand {
+    /// 记录一条事件（只追加；已有 episode_id 不会覆盖）
+    Record {
+        /// 显式 episode_id（可选；默认生成 ep_<16hex>）
+        #[arg(long)]
+        episode_id: Option<String>,
+        /// 目标命名空间（默认 default）
+        #[arg(long)]
+        namespace: Option<String>,
+        #[command(flatten)]
+        fields: EpisodeFields,
+    },
+    /// 按 ID 查看一条事件（包含已撤回 / 已更正的旧事件）
+    Get { episode_id: String },
+    /// 列出事件（包含已撤回 / 已更正的历史事件）
+    List {
+        #[arg(long)]
+        namespace: Option<String>,
+    },
+    /// 检索事件（空查询 "" 为按发生时间浏览）
+    Search {
+        query: String,
+        #[arg(long)]
+        top_k: Option<usize>,
+        #[arg(long)]
+        namespace: Option<String>,
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long = "participant", value_name = "PARTICIPANT")]
+        participants: Vec<String>,
+        #[arg(long = "role", value_name = "PARTICIPANT:ROLE")]
+        roles: Vec<String>,
+        #[arg(long)]
+        location: Option<String>,
+        #[arg(long)]
+        from: Option<i64>,
+        #[arg(long)]
+        to: Option<i64>,
+        #[arg(long)]
+        min_importance: Option<u8>,
+        /// 连已撤回 / 已更正的旧事件一起检索
+        #[arg(long)]
+        include_withdrawn: bool,
+    },
+    /// 撤回一条事件（只标记，不删除原文）
+    Retract {
+        episode_id: String,
+        #[arg(long)]
+        reason: String,
+        /// 撤回发生的逻辑时钟值
+        #[arg(long)]
+        at: i64,
+    },
+    /// 用一条新事件更正旧事件（旧事件保留并指向新事件）
+    Correct {
+        episode_id: String,
+        /// 替代事件的显式 ID（可选；默认生成）
+        #[arg(long)]
+        new_id: Option<String>,
+        /// 更正原因
+        #[arg(long)]
+        reason: String,
+        /// 更正发生的逻辑时钟值
+        #[arg(long)]
+        at: i64,
+        #[command(flatten)]
+        fields: EpisodeFields,
+    },
+    /// 删除一条事件（硬删除）
+    Remove { episode_id: String },
+    /// 显式把重要 Episode 巩固为知识（不自动确认冲突、不调用 LLM）
+    Consolidate {
+        /// 写入知识的分类
+        #[arg(long)]
+        category: String,
+        /// 最低事件重要度（默认 4）
+        #[arg(long, default_value_t = 4)]
+        min_importance: u8,
+        /// 只巩固这个命名空间
+        #[arg(long)]
+        namespace: Option<String>,
+        /// 只巩固这些事件类型，可重复；不传表示所有类型
+        #[arg(long = "kind", value_name = "KIND")]
+        kinds: Vec<String>,
+        /// 发生时间下界（含）
+        #[arg(long)]
+        from: Option<i64>,
+        /// 发生时间上界（含）
+        #[arg(long)]
+        to: Option<i64>,
+        /// 本次最多尝试多少条未关联事件（默认 20）
+        #[arg(long, default_value_t = 20)]
+        max_items: usize,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -457,6 +596,71 @@ fn parse_json_input(raw: Option<&str>) -> Result<Option<Value>, Box<dyn std::err
     }
 }
 
+fn parse_episode_roles(
+    raw: &[String],
+) -> Result<Vec<EpisodeParticipantRole>, Box<dyn std::error::Error>> {
+    let mut roles = Vec::new();
+    for item in raw {
+        let Some((participant, role)) = item.rsplit_once(':') else {
+            return Err(Box::new(MemoryError::InvalidInput(format!(
+                "--role 需要 `参与者:角色` 形式，收到 `{item}`"
+            ))));
+        };
+        let participant = participant.trim();
+        if participant.is_empty() {
+            return Err(Box::new(MemoryError::InvalidInput(
+                "--role 的参与者必须为非空字符串".into(),
+            )));
+        }
+        let role: EpisodeRole = role.trim().parse()?;
+        roles.push(EpisodeParticipantRole::new(participant, role));
+    }
+    Ok(roles)
+}
+
+fn episode_request_from_fields(
+    fields: EpisodeFields,
+) -> Result<EpisodeRequest, Box<dyn std::error::Error>> {
+    let EpisodeFields {
+        summary,
+        occurred_at,
+        kind,
+        participants,
+        roles,
+        caused_by,
+        location,
+        importance,
+        tags,
+        source,
+        details,
+    } = fields;
+    let mut request = EpisodeRequest::new(occurred_at, summary)
+        .kind(kind)
+        .importance(importance);
+    for participant in participants {
+        request = request.participant(participant);
+    }
+    for role in parse_episode_roles(&roles)? {
+        request = request.role(role.participant, role.role);
+    }
+    for cause in caused_by {
+        request = request.caused_by(cause);
+    }
+    if let Some(location) = location {
+        request = request.location(location);
+    }
+    for tag in tags {
+        request = request.tag(tag);
+    }
+    if let Some(source) = source {
+        request = request.source(source);
+    }
+    if let Some(details) = parse_json_input(details.as_deref())? {
+        request = request.details(details);
+    }
+    Ok(request)
+}
+
 fn trust_label(verified: bool, provenance: Provenance) -> String {
     if verified {
         "已验证".to_string()
@@ -484,6 +688,14 @@ fn archive_reason_label(reason: LifecycleArchiveReason) -> &'static str {
     match reason {
         LifecycleArchiveReason::TtlExpired => "ttl_expired",
         LifecycleArchiveReason::Decayed => "decayed",
+    }
+}
+
+fn episode_status_label(status: EpisodeStatus) -> &'static str {
+    match status {
+        EpisodeStatus::Active => "active",
+        EpisodeStatus::Retracted => "retracted",
+        EpisodeStatus::Superseded => "superseded",
     }
 }
 
@@ -558,12 +770,27 @@ fn run(cli: Cli) -> CliResult {
     if token.is_some()
         && !matches!(
             &command,
-            Command::Remember { .. } | Command::Recall { .. } | Command::Knowledge { .. }
+            Command::Remember { .. }
+                | Command::Recall { .. }
+                | Command::Knowledge { .. }
+                | Command::Episode { .. }
         )
     {
         return Err(Box::new(MemoryError::PermissionDenied(
-            "能力令牌只适用于知识层命令（remember / recall / knowledge）；其它层仍是宿主私有"
+            "能力令牌只适用于知识层与 Episode 命令（remember / recall / knowledge / episode）；其它层仍是宿主私有"
                 .into(),
+        )));
+    }
+    if token.is_some()
+        && matches!(
+            &command,
+            Command::Episode {
+                command: EpisodeCommand::Consolidate { .. }
+            }
+        )
+    {
+        return Err(Box::new(MemoryError::PermissionDenied(
+            "episode consolidate 是宿主命令（批量写入知识），不接受能力令牌".into(),
         )));
     }
 
@@ -1280,6 +1507,10 @@ fn run(cli: Cli) -> CliResult {
                 "知识文档: {} {:?}",
                 stats.knowledge_docs, stats.knowledge_by_category
             );
+            println!(
+                "Episode: {} {:?}",
+                stats.episodes, stats.episodes_by_namespace
+            );
             println!("行为模式: {}", stats.behaviors);
             println!(
                 "上下文: {}/{} tokens（{} 条）",
@@ -1447,6 +1678,286 @@ fn run(cli: Cli) -> CliResult {
                 Ok(0)
             }
         },
+        Command::Episode { command } => {
+            match command {
+                EpisodeCommand::Record {
+                    episode_id,
+                    namespace,
+                    fields,
+                } => {
+                    let mut request = episode_request_from_fields(fields)?;
+                    if let Some(episode_id) = episode_id {
+                        request = request.episode_id(episode_id);
+                    }
+                    if let Some(namespace) = namespace {
+                        request = request.namespace(namespace);
+                    }
+                    let episode = if let Some(token) = &token {
+                        let mut session = hub.session(token)?;
+                        session.record_episode(request)?
+                    } else {
+                        hub.record_episode(request)?
+                    };
+                    if as_json {
+                        return emit_json(&episode);
+                    }
+                    println!(
+                        "已记录 Episode {} [{}] {} @{} importance={} status={} :: {}",
+                        episode.episode_id,
+                        episode.namespace,
+                        episode.kind,
+                        episode.occurred_at,
+                        episode.importance,
+                        episode_status_label(episode.status),
+                        episode.summary
+                    );
+                    Ok(0)
+                }
+                EpisodeCommand::Get { episode_id } => {
+                    let episode = if let Some(token) = &token {
+                        let mut session = hub.session(token)?;
+                        session.get_episode(&episode_id)?
+                    } else {
+                        hub.get_episode(&episode_id).cloned()
+                    };
+                    match episode {
+                        Some(episode) => {
+                            if as_json {
+                                return emit_json(&episode);
+                            }
+                            println!("{}", serde_json::to_string_pretty(&episode)?);
+                            Ok(0)
+                        }
+                        None => Err(Box::new(MemoryError::NotFound(format!(
+                            "Episode 不存在: {episode_id}"
+                        )))),
+                    }
+                }
+                EpisodeCommand::List { namespace } => {
+                    let mut episodes = if let Some(token) = &token {
+                        let session = hub.session(token)?;
+                        session.list_episodes()
+                    } else {
+                        hub.list_episodes(None)
+                    };
+                    if let Some(namespace) = namespace {
+                        episodes.retain(|episode| episode.namespace == namespace);
+                    }
+                    if as_json {
+                        return emit_json(&episodes);
+                    }
+                    if episodes.is_empty() {
+                        println!("（没有事件）");
+                        return Ok(0);
+                    }
+                    for episode in episodes {
+                        println!(
+                            "{} [{}] {} @{} importance={} status={} :: {}",
+                            episode.episode_id,
+                            episode.namespace,
+                            episode.kind,
+                            episode.occurred_at,
+                            episode.importance,
+                            episode_status_label(episode.status),
+                            episode.summary.replace('\n', " ⏎ ")
+                        );
+                    }
+                    Ok(0)
+                }
+                EpisodeCommand::Search {
+                    query,
+                    top_k,
+                    namespace,
+                    kind,
+                    participants,
+                    roles,
+                    location,
+                    from,
+                    to,
+                    min_importance,
+                    include_withdrawn,
+                } => {
+                    let mut options = EpisodeSearchOptions::default();
+                    if let Some(top_k) = top_k {
+                        options = options.top_k(top_k);
+                    }
+                    if let Some(namespace) = namespace {
+                        options = options.namespace(namespace);
+                    }
+                    if let Some(kind) = kind {
+                        options = options.kind(kind);
+                    }
+                    for participant in participants {
+                        options = options.participant(participant);
+                    }
+                    for role in parse_episode_roles(&roles)? {
+                        options = options.role(role.participant, role.role);
+                    }
+                    if let Some(location) = location {
+                        options = options.location(location);
+                    }
+                    options.from_occurred_at = from;
+                    options.to_occurred_at = to;
+                    if let Some(min_importance) = min_importance {
+                        options = options.min_importance(min_importance);
+                    }
+                    if include_withdrawn {
+                        options = options.include_withdrawn(true);
+                    }
+                    let (hits, hidden) = if let Some(token) = &token {
+                        let mut session = hub.session(token)?;
+                        let outcome = session.search_episodes(&query, &options)?;
+                        (outcome.hits, outcome.hidden)
+                    } else {
+                        (hub.search_episodes(&query, &options)?, 0usize)
+                    };
+                    if as_json {
+                        if token.is_some() {
+                            return emit_json(&json!({"hits": hits, "hidden": hidden}));
+                        }
+                        return emit_json(&hits);
+                    }
+                    if hits.is_empty() {
+                        if hidden > 0 {
+                            println!("可读范围内没有命中；另有 {hidden} 条命中在令牌未授权的命名空间内。");
+                        } else {
+                            println!("没有命中。");
+                        }
+                        return Ok(0);
+                    }
+                    for (index, hit) in hits.iter().enumerate() {
+                        println!(
+                            "{}. [{:.4}] {} [{}] {} @{} status={} importance={}",
+                            index + 1,
+                            hit.score,
+                            hit.episode.episode_id,
+                            hit.episode.namespace,
+                            hit.episode.kind,
+                            hit.episode.occurred_at,
+                            episode_status_label(hit.episode.status),
+                            hit.episode.importance
+                        );
+                        println!("   {}", hit.snippet.replace('\n', " ⏎ "));
+                    }
+                    if hidden > 0 {
+                        println!("另有 {hidden} 条命中在令牌未授权的命名空间内。");
+                    }
+                    Ok(0)
+                }
+                EpisodeCommand::Retract {
+                    episode_id,
+                    reason,
+                    at,
+                } => {
+                    let correction = if let Some(token) = &token {
+                        let mut session = hub.session(token)?;
+                        session.retract_episode(&episode_id, &reason, at)?
+                    } else {
+                        hub.retract_episode(&episode_id, &reason, at)?
+                    };
+                    if as_json {
+                        return emit_json(&correction);
+                    }
+                    println!(
+                        "已撤回 Episode {}：{}（at={}）",
+                        correction.episode_id, correction.reason, correction.at
+                    );
+                    Ok(0)
+                }
+                EpisodeCommand::Correct {
+                    episode_id,
+                    new_id,
+                    reason,
+                    at,
+                    fields,
+                } => {
+                    let mut replacement = episode_request_from_fields(fields)?;
+                    if let Some(new_id) = new_id {
+                        replacement = replacement.episode_id(new_id);
+                    }
+                    let correction = if let Some(token) = &token {
+                        let mut session = hub.session(token)?;
+                        session.correct_episode(&episode_id, replacement, &reason, at)?
+                    } else {
+                        hub.correct_episode(&episode_id, replacement, &reason, at)?
+                    };
+                    if as_json {
+                        return emit_json(&correction);
+                    }
+                    println!(
+                        "已更正 Episode {} → {}：{}（at={}）",
+                        correction.episode_id,
+                        correction.superseded_by.as_deref().unwrap_or("-"),
+                        correction.reason,
+                        correction.at
+                    );
+                    Ok(0)
+                }
+                EpisodeCommand::Remove { episode_id } => {
+                    let removed = if let Some(token) = &token {
+                        let mut session = hub.session(token)?;
+                        session.remove_episode(&episode_id)?
+                    } else {
+                        hub.remove_episode(&episode_id)?
+                    };
+                    if !removed {
+                        return Err(Box::new(MemoryError::NotFound(format!(
+                            "Episode 不存在: {episode_id}"
+                        ))));
+                    }
+                    if as_json {
+                        return emit_json(&json!({"deleted": true, "episode_id": episode_id}));
+                    }
+                    println!("已删除 Episode {episode_id}");
+                    Ok(0)
+                }
+                EpisodeCommand::Consolidate {
+                    category,
+                    min_importance,
+                    namespace,
+                    kinds,
+                    from,
+                    to,
+                    max_items,
+                } => {
+                    let mut policy = ConsolidationPolicy::new(category)
+                        .min_importance(min_importance)
+                        .max_items(max_items);
+                    if let Some(namespace) = namespace {
+                        policy = policy.namespace(namespace);
+                    }
+                    if !kinds.is_empty() {
+                        policy = policy.episode_kinds(kinds);
+                    }
+                    policy.from_occurred_at = from;
+                    policy.to_occurred_at = to;
+                    let report = hub.consolidate_episodes(&policy)?;
+                    if as_json {
+                        return emit_json(&report);
+                    }
+                    println!(
+                    "Episode 巩固完成：扫描 {} 条，新建 {}，关联既有 {}，需要确认 {}，跳过（撤回/更正）{}，跳过（策略）{}，已关联 {}，超出上限 {}。",
+                    report.scanned_episodes,
+                    report.created,
+                    report.linked_existing,
+                    report.needs_confirmation,
+                    report.skipped_withdrawn,
+                    report.skipped_by_policy,
+                    report.already_linked,
+                    report.deferred_by_limit
+                );
+                    for item in &report.items {
+                        println!(
+                            "- {} → {} {}",
+                            item.episode_id,
+                            item.outcome.as_str(),
+                            item.doc_id.as_deref().unwrap_or("-")
+                        );
+                    }
+                    Ok(0)
+                }
+            }
+        }
         Command::Lifecycle {
             now,
             stale_after,

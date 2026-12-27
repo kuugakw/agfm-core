@@ -4,7 +4,7 @@
 >
 > 本文回答两个问题：**另外两条线（DSH 插件、游戏）已经验证过什么，值得搬进通用的 agfm-core？**
 > 以及 **“OS 方向”具体指什么、按什么顺序落地？** 0.2.0 落地的第一块是保护域：命名空间、能力令牌与访问审计；
-> 0.3（`main` 上未发布）落地第二块：生命周期与回收。后续顺序见 §6。
+> 0.3（`main` 上未发布）落地第二块：生命周期与回收；0.4（同样未发布）落地第三块：通用事件记忆 Episode 与显式巩固。后续顺序见 §6。
 >
 > **本质上仍是通用记忆内核。** “OS 方向”是当前的**选题与排序方式**：按操作系统那层被长期验证的职责（隔离、回收、持久化、恢复、审计、稳定接口）来确定先做什么、把广度铺开；
 > 它不是新的领域定位，也不表示只为某类“OS 宿主”服务。正因为 OS 的覆盖面足够宽，**OS 需要的，插件、游戏、Agent、本地服务同样需要**。
@@ -29,7 +29,7 @@
 | 能力（capability）/ 保护域 | 宿主签发、可撤销、可过期的能力令牌；默认拒绝的受限会话 | **0.2.0 已落地** |
 | 审计日志 | `access/audit.log`：签发、撤销、拒绝访问 | **0.2.0 已落地** |
 | 页回收 / 生命周期 | 重要度、强化、衰减、TTL、软归档（不删除） | 0.3 已落地（`main`，未发布） |
-| 进程记账 / 事件日志 | 通用 Episode：参与者、因果前置、更正与撤回 | 路线图 0.4 |
+| 进程记账 / 事件日志 | 通用 Episode：参与者、因果前置、更正与撤回、证据链巩固 | 0.4 已落地（`main`，未发布） |
 | 对象命名空间 / 符号链接 | 概念关系图：有类型关系与有界多跳联想 | 路线图 0.5 |
 | 休眠 / 检查点 / fork | 全量记忆检查点、恢复、时间线分支 | 路线图 0.6 |
 | 系统调用 ABI | 引擎无关的**版本化 JSON 命令协议**（独立包，不进核心依赖） | 路线图 0.7 |
@@ -118,11 +118,33 @@
 **没有照搬的插件细节**：重要度自动合成（verified / provenance / evidence / churn / age 加权打分）、按重要度自动缩放 TTL、按模型来源 / 确认状态筛选 TTL 资格、
 自动调度与面板——core 只提供显式字段 + 策略 + 逐条报告，合成与调度由宿主决定（也可以用显式 `importance(n)`、`ttl(n)` 自己表达）。
 
-### 0.4 — 通用事件记忆（来源：游戏线 Episode / `caused_by` / `participant_roles`）
+### 0.4 — 通用事件记忆（已落地于 `main`，未发布；来源：游戏线 Episode / `caused_by` / `participant_roles`）
 
 - 通用 `Episode`：时间、作用域、参与者（可带角色）、重要性、直接因果、来源；撤回与更正保留历史；
 - 显式 `consolidate`：把 Episode 摘要为知识，证据幂等、冲突不自动确认、不调用 LLM；
 - 这层补的是 staging / archival 只有过程、knowledge 只有结论之间的空白。
+
+**落地结果（0.4，`main` 上未发布）**：
+
+- `Episode`（`src/episode.rs`）：`episode_id / namespace / occurred_at: i64 / recorded_at（RFC 3339）/ summary / kind /
+  participants / participant_roles（EpisodeRole::{Actor, Patient, Target, Beneficiary, Witness}）/ caused_by / location /
+  importance / tags / source / details`；`namespace` 就是 core 的命名空间（复用 0.2 保护域），时间改为宿主定义的逻辑时钟 `occurred_at`，
+  不是 `game_time`；只追加，已存在 ID 不覆盖，事件原子写 `episodes/`；
+- 撤回 / 更正保留历史：`EpisodeStatus::{Active, Retracted, Superseded}` + `status_reason / status_changed_at / superseded_by / supersedes / revision`；
+  `retract_episode(id, reason, at)` / `correct_episode(id, replacement, reason, at)`，旧原文不覆盖、更正强制同命名空间、同参数重试幂等（含中断窗口）；
+- 检索：`EpisodeSearchOptions`（namespace / participants / roles / location / kind / 发生时间闭区间 / min_importance / top_k）+
+  词面 BM25；空查询为按发生时间倒序的浏览；默认只返回 Active，`include_withdrawn(true)` 可查旧事件；`EpisodeHit { episode, score, snippet }`；
+- 保护域扩展到 Episode：`MemorySession::record_episode / get_episode / list_episodes / search_episodes / retract_episode / correct_episode / remove_episode`，
+  按事件自身 namespace 检查 read / write；受限检索返回 `EpisodeSearchOutcome { hits, hidden }`；越权 PermissionDenied + denied 审计；
+- 显式巩固（`src/consolidation.rs`）：`ConsolidationPolicy { min_importance, category, namespace, episode_kinds,
+  from_occurred_at, to_occurred_at, max_items }` + `MemoryHub::consolidate_episodes` / `remember_from_episode`；
+  Active Episode 的摘要原样成为知识正文，namespace 沿用事件，`source = "episode:<id>"`，证据 `kind=episode + reference=id` 幂等；
+  相似冲突只报告 `needs_confirmation`，不自动确认；`ConsolidationReport` 逐条可审计；不调用 LLM；
+- `episodes/` 纳入 `clear_all` 事务、`HubStats` 的 `episodes / episodes_by_namespace`、`doctor` 的 `episodes` 层（ID↔文件名、重复、越界 importance、非法 namespace）；
+  磁盘 schema 升为 **4**；
+- CLI：`agfm episode record|get|list|search|retract|correct|remove|consolidate`；带 `--token` 的读写走受限会话，`episode consolidate` 是宿主命令；
+- 本次**没有做**：Episode 的知识式生命周期清扫（pinned / TTL / archived）、跨 Episode 因果闭包 / 图查询、自动巩固或 LLM 摘要、
+  撤回 / 更正对已巩固知识的自动级联。设计见 [`DESIGN.md`](DESIGN.md) §3.12，用户文档见 README §11。
 
 ### 0.5 — 概念关系图（来源：游戏线 `graph` 与插件关系图）
 

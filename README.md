@@ -14,6 +14,7 @@
 > **OS 方向**：三条线里，插件面向 DSH、游戏线面向游戏，agfm-core 是宿主无关的通用**记忆内核**。
 > 0.2.0 起提供**保护域**：命名空间 + 能力令牌 + 访问审计——同一个 workspace 里的知识可以按命名空间隔离、按需最小授权。
 > `main` 上已有未发布的 0.3 **生命周期与回收**：重要度 / `pinned`、逻辑时钟驱动的衰减与显式 TTL、不删除的软归档、强化复活。
+> 以及未发布的 0.4 **通用事件记忆**：Episode（时间 / 命名空间作用域 / 参与者角色 / 直接因果 / 撤回与更正）与显式巩固为知识。
 >
 > **本质上仍是通用的**：OS 是当前方向，不是领域限定。之所以按 OS 来排，是因为它的广度——**OS 需要的隔离、回收、恢复、可审计、稳定接口，插件、游戏和其它本地应用同样需要**。
 
@@ -25,7 +26,7 @@
 >
 > 0.2.1 把游戏线对**共同底座**（staging / context / knowledge / snapshot / behavior / doctor / util / lock 等共享模块）做的通用加固回灌 core；共享模块清单与剩余差异见 [`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)。
 >
-> **未发布（0.3，开发中）**：`main` 新增生命周期字段与 API，磁盘 schema 升为 **3**（旧 workspace 打开时自动升级 meta；0.2.x 二进制会拒绝 v3，升级前请备份）。Cargo 版本仍是 0.2.1，没有打 tag 或发版。
+> **未发布（0.3 / 0.4，开发中）**：`main` 新增生命周期字段与 API、`episodes/` 事件记忆，磁盘 schema 升为 **4**（旧 workspace 打开时自动升级 meta；0.4 之前的二进制会拒绝 v4，升级前请备份）。Cargo 版本仍是 0.2.1，没有打 tag 或发版。
 
 ---
 
@@ -42,6 +43,7 @@ MemoryHub（Rust 库 / agfm CLI）
    ├── 分类归档 archival  按粗分类整理后的档案（幂等、可重放）
    ├── 快照 snapshots     任意状态的精确快照 / 精确恢复
    ├── 知识库 knowledge   领域事实、应用设定、错误修复……可检索、可审查、可更新
+   ├── 事件记忆 episodes  何时、谁参与、发生了什么、因何而起（0.4，未发布）；可撤回 / 更正、显式巩固为知识
    ├── 决策审查 decisions 高风险动作的正反合 + 可逆性 / 恢复路径闸门
    ├── 行为三态 behaviors 可复用、可完成、可退场的做事方法
    ├── 上下文 context     有 token 上界的当前窗口，清空前自动快照
@@ -249,6 +251,15 @@ agfm -w project_001_memory lifecycle 25 --stale-after 10               # 预览�
 agfm -w project_001_memory lifecycle 25 --stale-after 10 --apply       # 应用：status=archived，文件与全文保留
 agfm -w project_001_memory recall "临时结论" --include-archived        # 默认检索跳过 archived
 agfm -w project_001_memory knowledge reinforce tmp_1 --now 25          # 重要度 +1、锚点刷新、已归档则复活
+
+# 通用事件记忆 Episode（0.4，未发布）：时间 / 命名空间 / 参与者角色 / 直接因果 / 撤回与更正
+agfm -w project_001_memory episode record "用户把部署窗口改到周三" --occurred-at 10 \
+  --episode-id evt_1 --kind decision --importance 4 --role "user:actor" --tag deploy
+agfm -w project_001_memory episode search "部署窗口" --participant user --role user:actor
+agfm -w project_001_memory episode correct evt_1 --new-id evt_2 --reason "日期记错" --at 12 \
+  "用户把部署窗口改到周四" --occurred-at 11 --kind decision --importance 4 --role "user:actor"
+agfm -w project_001_memory episode search "部署窗口" --include-withdrawn   # 旧事件保留，默认检索隐藏
+agfm -w project_001_memory episode consolidate --category project_facts --min-importance 4  # 显式巩固为知识
 ```
 
 所有子命令都支持 `--json` 输出（stdout 为机器可读 JSON）；默认输出中文摘要。`--json` 下的运行期错误和
@@ -274,6 +285,8 @@ agfm -w project_001_memory knowledge reinforce tmp_1 --now 25          # 重要�
 | `recall <query> [--top-k N] [--category C] [--mode hybrid\|bm25\|vector] [--include-archived]` | 检索知识（默认跳过已软归档） |
 | `knowledge list\|get\|confirm\|reinforce\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`reinforce <doc_id> --now N` 记使用反馈 / 复活；`update` 显式更新元数据（含 `--importance / --pinned / --archive / --activate / --ttl / --clear-ttl`） |
 | `lifecycle <now> --stale-after N [--archive-at-or-below 0..5] [--keep-expired] [--apply]` | 生命周期清理：默认**只预览**；`--apply` 才软归档（保留全文，不删除）；`--keep-expired` 不按 TTL 归档 |
+| `episode record\|get\|list\|search\|retract\|correct\|remove` | 通用事件记忆：`record <summary> --occurred-at N` 记录；`search <query>`（空 query 为浏览；`--include-withdrawn` 可查旧事件）；`retract <id> --reason R --at N`；`correct <id> --reason R --at N <新 summary> --occurred-at N` |
+| `episode consolidate --category C [--min-importance N] [--namespace NS] [--kind K]... [--from N] [--to N] [--max-items N]` | 显式把重要 Active Episode 的摘要巩固为知识；走冲突闸门，不自动确认、不调用 LLM；**宿主命令**，不接受 `--token` |
 | `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |
 | `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
 | `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态 |
@@ -285,12 +298,14 @@ agfm -w project_001_memory knowledge reinforce tmp_1 --now 25          # 重要�
 | `capability grant --label L --right read\|write\|confirm... --namespace NS... [--expires-at RFC3339]` | 签发能力令牌（明文只显示这一次；`list` 不回显 secret） |
 | `capability list` / `capability revoke <token_id>` / `capability audit [--limit N]` | 查看公开元数据 / 撤销 / 查看访问审计 |
 
-全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让知识命令以令牌身份运行：
-`remember / recall / knowledge list|get|confirm|reinforce|update|remove` 只作用于令牌被授予的命名空间与权利；
+全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让知识与 Episode 命令以令牌身份运行：
+`remember / recall / knowledge list|get|confirm|reinforce|update|remove` 与 `episode get|list|search|record|retract|correct|remove` 只作用于令牌被授予的命名空间与权利；
+`episode consolidate` 是宿主批量命令，带令牌会被拒绝；`lifecycle` 同理。
 其它命令带令牌会被拒绝（`PermissionDenied`，退出码 1）——staging / 快照 / 上下文等仍是宿主私有。
 `remember / recall / knowledge list` 另支持 `--namespace <NS>` 过滤（宿主全权时按命名空间筛选；带令牌时还需该命名空间在授权范围内）。
 带令牌的 `recall --json` 输出 `{"hits":[...],"hidden":N}`；不带令牌仍是原来的命中数组。`hidden` 是在未授权命名空间里
 按同一检索模式本应命中的条数，只给数量、不泄露正文。
+带令牌的 `episode search --json` 同样输出 `{"hits":[...],"hidden":N}`；事件字段与知识一样按 `namespace` 隔离。
 
 `--state`、`--metadata` 接受 JSON 字符串或 `@文件路径`。
 
@@ -308,6 +323,7 @@ agfm -w project_001_memory knowledge reinforce tmp_1 --now 25          # 重要�
 | 分类归档 | `archival/<category>.jsonl` | 幂等、可重放的事务整理结果；每批带 `START_MARKER` 审计 |
 | 快照 | `snapshots/<id>.json` | 全量 JSON 状态 + 可选上下文；精确恢复 |
 | 知识库 | `knowledge/<stem>_<hash>.json` | 一条一句的结构化知识；JSON 是唯一事实来源 |
+| 事件记忆（0.4，未发布） | `episodes/<stem>_<hash>.json` | 一条事件：发生时间、命名空间、参与者角色、直接因果、来源；撤回 / 更正保留历史与审计 |
 | 决策 | `workflow/reviews/<decision_id>.json` | 正反理由、可逆性声明、结论与审计 |
 | 行为三态 | `workflow/behaviors/<stem>_<hash>.json` | `in_progress / done / retired` + `transitions.log` |
 | 上下文 | `context_state.json` | 有 token 上界的当前窗口 |
@@ -600,6 +616,102 @@ let revived = hub.reinforce_knowledge("tmp_1", 25)?;    // 复活：importance+1
 - **边界**：这是逻辑回收，不是后台 GC；不自动删除任何文件，不按真实时间流逝自动运行，不提供“过期即从磁盘消失”的保证；
   `clear_all` 仍清全部业务数据，`remove_knowledge` 仍是硬删除。TTL 起始锚点需要宿主在创建时传 `last_reinforced_at(now)` 或之后调用一次强化，否则 TTL 不生效。
 
+### 11. 通用事件记忆 Episode 与显式巩固（0.4，`main` 上未发布）
+
+staging / archival 保存原始过程，knowledge 保存结论；**Episode 补中间那层：宿主明确记录“何时、谁参与、发生了什么、因何而起”的可检索事件**。
+它同样是通用结构（不是游戏专属）：示例里的“部署窗口”“工单变更”与游戏里的“角色承诺”用的是同一套字段。来源是游戏线 `episode.rs`，
+core 把 `game_time` 改成宿主定义的逻辑时钟 `occurred_at: i64`，把 `scope` 改成 core 的 `namespace`。
+
+```rust
+use agfm_core::{ConsolidationPolicy, EpisodeRequest, EpisodeRole, EpisodeSearchOptions};
+
+let episode = hub.record_episode(
+    EpisodeRequest::new(10, "用户把部署窗口改到周三")
+        .episode_id("evt-1")
+        .namespace("alpha")
+        .kind("decision")
+        .role("user", EpisodeRole::Actor)
+        .importance(4)
+        .tag("deploy"),
+)?;
+let hits = hub.search_episodes("部署窗口", &EpisodeSearchOptions::default().namespace("alpha"))?;
+
+// 更正：旧事件保留原文并指向替代；替代事件用新 ID，默认检索只看新事件。
+let correction = hub.correct_episode(
+    "evt-1",
+    EpisodeRequest::new(11, "用户把部署窗口改到周四")
+        .kind("decision")
+        .role("user", EpisodeRole::Actor)
+        .importance(4),
+    "日期记错",
+    12,
+)?;
+
+// 显式巩固：把重要的 Active 事件摘要原样写成知识，证据是 episode；冲突只报告、不自动确认。
+let report = hub.consolidate_episodes(
+    &ConsolidationPolicy::new("project_facts").min_importance(4).namespace("alpha"),
+)?;
+```
+
+**Episode 卡片**（`episodes/<stem>_<hash>.json`，一条事件一个文件，原子写）：
+
+| 字段 | 缺省 / 含义 |
+|---|---|
+| `episode_id` | 自动 `ep_<16hex>` 或显式 ID；**只追加**，已存在返回 `InvalidInput`，绝不覆盖 |
+| `namespace` | 与知识共用命名空间、能力令牌保护域与过滤；不是普通标签 |
+| `occurred_at` | 宿主定义的逻辑时钟 `i64`（与 0.3 的 `now` 同类；内核不解释成秒 / 回合） |
+| `recorded_at` | 实际保存时间（RFC 3339），只作审计与排序平局 |
+| `summary` / `kind` | 摘要（主要检索正文、显式巩固时就是知识正文）/ 类型（默认 `event`）；均须非空 |
+| `participants` / `participant_roles` | 参与者 + `EpisodeRole::{Actor, Patient, Target, Beneficiary, Witness}` 类型化角色；被指派者自动并入 `participants` |
+| `caused_by` | **直接**因果前置 Episode ID（不含传递闭包）；必须引用同命名空间里已存在的事件，不能引用自己 |
+| `location` / `importance` / `tags` / `source` / `details` | 可选地点；重要度 1..=5（排序、巩固阈值）；标签；来源；任意结构化详情（原样保存、不索引） |
+| `status` | `active`（默认）/ `retracted`（已撤回）/ `superseded`（已被更正）；后两者默认检索与巩固都跳过 |
+| `status_reason` / `status_changed_at` | 最后一次撤回 / 更正的原因与逻辑时钟值 |
+| `superseded_by` / `supersedes` | 旧事件指向替代事件；替代事件回指旧事件 |
+| `revision` | 创建为 1；原事件每次撤回 / 更正 +1；**正文从不被覆盖** |
+
+- **`EpisodeRequest::new(occurred_at, summary)`**：可链式 `.episode_id / namespace / kind / participant(s) / role(participant, role) / caused_by / location / importance / tag(s) / source / details`。
+  规范化：trim 摘要 / kind / 参与者 / 标签 / 因果引用；参与者、标签、角色按规范化文本去重；任意空字符串、越界 importance、未创建命名空间、已存在 ID → `InvalidInput`（不写盘）。
+  `Episode::evidence()` 生成 `Evidence { kind: "episode", reference: episode_id, at: Some(recorded_at) }`。
+- **检索**：`hub.search_episodes(query, &EpisodeSearchOptions)` → `Vec<EpisodeHit { episode, score, snippet }>`。
+  选项全部 AND：`top_k`（默认 10）、`namespace`、`participants`（必须全部出席）、`participant_roles`（必须全部匹配）、
+  `location`、`kind`、`from_occurred_at / to_occurred_at`（闭区间）、`min_importance`、`include_withdrawn`。
+  空查询 `""` 是按 `occurred_at` 倒序的浏览（同时间看 importance / 记录时间 / ID）；非空查询做词面 BM25（摘要、kind、参与者、地点、标签），
+  没有共同 token 的事件不返回；它不是语义检索。默认只返回 `active`；`include_withdrawn(true)` 才纳入已撤回 / 已更正的旧事件；
+  `get_episode` / `list_episodes` 始终能取到旧事件与全文。`list_episodes(namespace)` 按发生时间升序。
+- **撤回** `hub.retract_episode(id, reason, at)` / CLI `episode retract <id> --reason R --at N`：只把原事件标为 `retracted` 并记录原因 / 时间 / `revision+1`；
+  原文、参与者、角色等全部保留。同一原因重试幂等（不改写第一次的审计时间）；不能把已撤回改成别的原因，不能再撤回已更正的事件。
+- **更正** `hub.correct_episode(id, replacement: EpisodeRequest, reason, at)` / CLI `episode correct …`：替代事件强制落在旧事件的命名空间，
+  旧事件变成 `superseded` 并写 `superseded_by / status_reason / status_changed_at / revision+1`，新事件 `supersedes = 旧 ID`。
+  旧事件必须 Active；替代事件不能沿用旧 ID；可以继续更正替代事件形成链式历史。
+  相同参数重试幂等，包括“替代已落盘、旧还没标记”的中断窗口：重试复用内容相同、`supersedes` 指向旧事件的替代事件再完成旧标记，不重复追加。
+  返回值 `EpisodeCorrection { episode_id, superseded_by: Option<String>, reason, at }`。
+- **显式巩固** `hub.consolidate_episodes(&ConsolidationPolicy)`（CLI `episode consolidate …`）：
+  `ConsolidationPolicy::new(category)` 默认 `min_importance = 4`、`max_items = 20`、所有 kind / 时间 / 命名空间；可 `.min_importance / namespace / episode_kind(s) / occurred_range / max_items`。
+  - 只处理 `status=active` 的事件；`retracted` / `superseded` 一律跳过（`skipped_withdrawn`），不会自动把旧结论沉淀成新知识；
+  - 知识的 `namespace` 永远等于来源事件命名空间；`text` 就是 `episode.summary`（不生成新事实、**不调用 LLM**）；`category` 由策略指定；
+    `importance = episode.importance`、`tags` 沿用、`source = "episode:<id>"`、`provenance = model`、`verified = false`（默认未确认），
+    `last_reinforced_at = None`（不伪造生命周期锚点）；
+  - 走既有 `remember` 冲突闸门：新正文 → 新建并带证据（`created`）；完全同文 → 复用既有知识并补证据（`linked_existing`）；
+    相似但不同 → 只报告 `needs_confirmation`（带既有 `doc_id / similarity / conflict_reason`），**不自动确认、不覆盖、不添加证据**；
+  - 证据 `kind=episode + reference=id` 就是幂等账本：已有任意知识以该证据引用事件 → `already_linked`，不占尝试额度、不再创建；
+    重复调用 / 重启后不会重复；单次可能部分成功，I/O 失败重试会跳过已关联条目；
+  - `ConsolidationReport { scanned_episodes, skipped_withdrawn, skipped_by_policy, already_linked, deferred_by_limit, created,
+    linked_existing, updated, needs_confirmation, items }`；`items` 逐条给出 `ConsolidationItem { episode_id, outcome, doc_id, similarity, conflict_reason }`。
+    `max_items` 只限制本次未关联的尝试条数；`already_linked` 与策略不匹配的不占额度。
+  - `hub.remember_from_episode(episode_id, RememberRequest)` 是单条版本：要求请求与事件同命名空间、事件 Active；补上 episode 证据后走 `remember`；
+    `unchanged` 且缺证据时用 `KnowledgeUpdate::evidence` 补（revision 可能 +1）；按 `kind + reference` 幂等。
+- **访问控制**（同样适用于 Episode）：`MemorySession::record_episode / get_episode / list_episodes / search_episodes / retract_episode /
+  correct_episode / remove_episode`。按事件自身 `namespace` 检查对应权利：读需要 `read`，记录 / 撤回 / 更正 / 删除需要 `write`；
+  只读令牌不能写；越权 `PermissionDenied` + denied 审计、磁盘不变。受限 `search_episodes` 返回 `EpisodeSearchOutcome { hits, hidden }`，
+  `hidden` 只给不可读命名空间里本应命中的数量、不泄露正文。`consolidate_episodes` / `remember_from_episode` 与 `lifecycle` 一样是**宿主命令**，不通过 `MemorySession` 暴露，CLI 带令牌会被拒绝。
+- **存储 / 体检 / 清空**：`episodes/` 下每条一个 JSON；JSON 损坏、`episode_id` 与文件名不匹配、重复 ID 的文件会被加载跳过并进入受保护路径，写入 / 删除拒绝覆盖，
+  `doctor` 的 `episodes` 层报告（并报告越界 `importance`、非法 `namespace`）；`get/list` 仍能看到字段越界但可解析的事件。`clear_all` 把 `episodes/` 纳入同一 rename 事务并在提交后清空；
+  `hub.stats()` 新增 `episodes` 与 `episodes_by_namespace`。
+- **边界**：Episode 目前没有知识那样的 `pinned / status=archived / ttl` 生命周期清扫（`importance` 只用于排序和巩固阈值；撤回 / 更正是事实性退场，不是软归档）；
+  不自动巩固、不自动摘要、不抽取实体或因果；**撤回 / 更正不会自动改写已经巩固的知识**（知识仍带着指向旧事件的证据，是否需要复核 / 归档由宿主决定）；
+  没有跨 episode 的因果传递闭包或图查询（留给 0.5 关系图）；单篇文件存储，不是大规模事件流数据库。
+
 ---
 
 ## 配置
@@ -639,7 +751,7 @@ let hub = MemoryHub::with_config(config)?;
 
 ```text
 my_workspace/
-├── meta.json                    # {"format":"agfm-core","schema_version":3,...}
+├── meta.json                    # {"format":"agfm-core","schema_version":4,...}
 ├── .agfm.lock                   # 独占锁文件（内容无意义，不要删）
 ├── context_state.json           # 结构化上下文状态
 ├── access/                      # 保护域（0.2.0 起）：clear_all 不清
@@ -655,6 +767,8 @@ my_workspace/
 │   └── before_config_change_20261217_193000.json
 ├── knowledge/
 │   └── k_921036f3a1b2_3f6a1c2d.json  # 0.3 起含 lifecycle 字段
+├── episodes/                    # 0.4（未发布）通用事件记忆
+│   └── ep_0123456789abcdef_<hash>.json
 └── workflow/
     ├── behaviors/<stem>_<hash>.json
     ├── reviews/decision_<16hex>.json
@@ -663,22 +777,24 @@ my_workspace/
 
 **保证**
 
-- 所有整文件 JSON 状态（meta / context / 知识 / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
+- 所有整文件 JSON 状态（meta / context / 知识 / Episode / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
 - 命名空间、能力令牌与审计同样是磁盘上的 JSON / JSONL；secret 只保存 SHA-256 摘要，`list_capabilities` / 审计 / 日志都不回显明文；
   能力核验失败、越权访问一律 `PermissionDenied`，受限会话不改写磁盘；
 - 生命周期软归档只改 `status / revision / updated_at / changes`，正文与向量原样保留；`sweep_lifecycle` 对每个候选单独原子写盘，
   中途失败时已经归档的保持归档、重试只处理剩余候选；预览（`apply=false`）不写盘；
+- Episode 逐条原子写盘；撤回 / 更正只追加审计字段（`status / status_reason / status_changed_at / superseded_by / revision`），原文不覆盖；
+  更正必要时先写替代事件再标记旧事件，相同参数重试幂等（复用内容相同的替代事件），不重复追加；损坏 / 错绑的 Episode 文件进入受保护路径、永不覆盖；
 - 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge` 删除失败时保持内存与磁盘一致；`clear_context` 清空失败时会回滚本次自动快照；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
 - 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
 - 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
 - `full_cleanup()` 先归档；本次归档有 `failed` 条目（包括无法解析的坏行）时跳过过期文件清理；当前正在写的文件永不清理；
-- `clear_all()` 是跨全部 Store 的 rename 事务：先把 staging、archival、snapshots、knowledge、workflow 数据与 `context_state.json` 原子移入 workspace 下的 `.agfm-clear-tx/` 备份并写 `preparing` 清单，全部移走后才写 `committed`；移动或提交前失败会全部移回原处，内存状态不变。成功提交后重置各 Store、创建空目录并清理备份；进程中途退出时，下次打开会自动回滚未提交事务或完成已提交事务的清理。`meta.json`、锁与空目录结构保留，hub 可继续使用。
+- `clear_all()` 是跨全部 Store 的 rename 事务：先把 staging、archival、snapshots、knowledge、episodes、workflow 数据与 `context_state.json` 原子移入 workspace 下的 `.agfm-clear-tx/` 备份并写 `preparing` 清单，全部移走后才写 `committed`；移动或提交前失败会全部移回原处，内存状态不变。成功提交后重置各 Store、创建空目录并清理备份；进程中途退出时，下次打开会自动回滚未提交事务或完成已提交事务的清理。`meta.json`、锁与空目录结构保留，hub 可继续使用。
 
 **不保证**
 
 - 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
 - 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提：上层 Store 的构造器仅 crate 内部可见，外部统一通过 `MemoryHub` 使用，且其写 API 要求 `&mut self`（`&self` 方法只读）；
-- 0.2.0 的访问控制只覆盖**知识层**的命名空间与能力令牌：令牌是宿主签发的句柄而不是用户身份认证，不能防宿主自己拿
+- 访问控制覆盖**知识层与 Episode 事件层**的命名空间与能力令牌：令牌是宿主签发的句柄而不是用户身份认证，不能防宿主自己拿
   `MemoryHub` 越权；staging / 上下文 / 快照 / 决策 / 行为仍是宿主私有。没有数据加密 / 脱敏；数据目录里可能是完整用户对话；
 - `doctor` 只检查元数据、类型与可解析性，不做跨层一致性校验，例如不会验证归档 dedup 是否覆盖 staging 全部记录。
 
@@ -689,7 +805,7 @@ agfm -w project_001_memory doctor
 ```
 
 `diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
-knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、access（命名空间 / 能力 / 审计）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
+knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、episodes（`episode_id` ↔ 文件名绑定、重复 ID、越界 `importance` / 非法 `namespace`）、access（命名空间 / 能力 / 审计）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
 `DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
 `access/namespaces.json` 或 `access/capabilities.json` 语义非法 / 损坏时 `MemoryHub::open` fail-closed 返回 `Corrupt`。
 诊断不构造 `MemoryHub`、不创建目录或文件，也不会写文件内容，因此在 `meta.json` 或 `context_state.json` 已损坏时
@@ -703,7 +819,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 ## 与 `ai-game-for-memory` 并行及数据兼容
 
-`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.3（未发布）起 core 的 schema 为 3**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
+`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.4（未发布）起 core 的 schema 为 4**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
 
 - **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.1"`，代码里的 `use ai_game_for_memory::...` 改为
   `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
@@ -719,6 +835,8 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 - **schema v2 → v3（0.3，未发布）**：知识 JSON 新增生命周期字段 `importance / pinned / status / reinforcement_count / last_reinforced_at / ttl`（旧文件全部有缺省值，
   读取即 `active / 3 / 未固定 / 无锚点 / 无 TTL`）。打开 v2 workspace 自动把 `meta.json` 的 `schema_version` 写为 3；0.2.x 二进制会拒绝 schema v3
   （避免旧二进制读入后丢掉生命周期字段）。仍然只建议升级前备份，并由新版本打开完成 meta 升级。
+- **schema v3 → v4（0.4，未发布）**：workspace 新增 `episodes/` 目录（通用事件记忆）；知识文档的字段形状不变。
+  打开 v3 workspace 自动把 `meta.json` 的 `schema_version` 写为 4；0.4 之前的二进制（0.2.x / 0.3.x）会拒绝 schema v4，避免旧版本忽略事件目录或新字段。
 - **其它磁盘内容**：staging、archival、snapshots、workflow 与 `context_state.json` 的格式未变。
 
 原包 `ai-game-for-memory` 继续独立开发；其 0.1.0–0.1.2 发布记录作为 `agfm-core` 的共同历史来源保留。
@@ -747,7 +865,7 @@ cargo test
 cargo run --example demo
 ```
 
-测试共 **167** 项：47 个单元测试 + 119 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / 访问控制 / 共同底座回归 / 生命周期 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
+测试共 **180** 项：47 个单元测试 + 132 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / 访问控制 / 共同底座回归 / 生命周期 / 事件记忆 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
 
 - 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
 - 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；
@@ -770,6 +888,13 @@ cargo run --example demo
   archive_at_or_below 阈值与 0 关闭、pinned 跳过自动但允许手动、TTL 到期与强化续期、强化 +1 / 封顶 / 拒绝时钟倒退、
   元数据更新、报告命名空间、令牌强化只按文档命名空间记账（越权拒绝并审计）、确认覆盖按请求重置生命周期并复活、
   doctor 报告越界字段、`lifecycle` CLI 的预览 / 应用 / include-archived / reinforce。
+- **通用事件记忆（0.4，未发布；新增 13 项）**：`tests/episode.rs` 11 项 + `tests/cli_episode.rs` 2 项——
+  事件记录 / 字段规范化 / 重复 ID 不覆盖 / 因果必须引用同命名空间已存在事件、角色与参与者 /
+  空查询倒序浏览与 BM25、全部过滤条件与参数校验、撤回幂等且默认隐藏 / `include_withdrawn` 可查、
+  更正保留旧原文与双向指针 / 强制同命名空间 / 链式更正 / 相同参数幂等与中断后重试、显式巩固
+  （证据幂等 / 同文复用 / 相似冲突只报告 needs_confirmation / 不确认不覆盖）、策略过滤与 `max_items`、
+  `remember_from_episode` 同命名空间与 Active 约束、Episode 持久化 / `clear_all` / schema v4、
+  doctor 的错绑与越界字段、受限会话的命名空间读写 / hidden 计数 / 越权审计，以及 `episode` CLI 全流程与令牌边界。
 
 CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 
@@ -785,16 +910,19 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 4. 决策审查是流程而不是安全边界；风险标签与可逆性声明由调用方负责；
 5. 没有多写者 / 分布式 / 加密 / 事务 WAL / 大规模（百万级文档）性能验证；
 6. token 是启发式估算，不是任何模型的真实 tokenizer；
-7. 0.2.0 的命名空间 / 能力令牌只保护**知识层**：令牌是宿主签发的句柄，不是用户身份认证；宿主持有 `MemoryHub` 即全权；
+7. 命名空间 / 能力令牌覆盖**知识层与 Episode 事件层**（0.2.0 知识层，0.4 扩展到 Episode）：令牌是宿主签发的句柄，不是用户身份认证；宿主持有 `MemoryHub` 即全权；
    没有速率限制、配额、加密；审计是旁路尽力记录，不是防篡改日志；命名空间不可删除、`doc_id` 全 workspace 唯一。
 8. 生命周期是**逻辑回收**，不是后台 GC：不自动按墙钟运行、不自动删除；`ttl` / 衰减都依赖宿主传入的 `now` 与 `last_reinforced_at` 锚点
    （没有锚点就不衰减、TTL 不生效）；TTL 不按重要度自动缩放；归档文档仍参与同命名空间 + 同分类的冲突闸门。
+9. Episode 目前没有知识那样的 `pinned / archived / ttl` 生命周期清扫（`importance` 只参与排序与巩固阈值）；撤回 / 更正是事实性退场、不是软归档。
+   不自动巩固、不自动摘要、不抽取实体或因果；**撤回 / 更正不会自动改写已经巩固的知识**（知识仍带指向旧事件的证据，由宿主复核 / 归档）；
+   没有跨 Episode 的传递闭包 / 图查询；事件检索是词面的，不是语义的。
 
 **后续可做（按价值排序）**
 
 - [x] 显式的命名空间 / 权限（0.2.0：命名空间 + 能力令牌 + 访问审计 + 跨命名空间受限检索与 hidden 计数）；
 - [x] 生命周期与回收（0.3，未发布；来自游戏线 `lifecycle` + 插件重要度 / TTL）：重要度、强化、显式逻辑时钟衰减、TTL、软归档；
-- [ ] 通用事件记忆 Episode（0.4，来自游戏线）：参与者 / 因果前置 / 更正撤回 / 显式巩固；
+- [x] 通用事件记忆 Episode（0.4，未发布；来自游戏线）：命名空间作用域 / 参与者角色 / 直接因果 / 更正撤回 / 显式巩固；
 - [ ] 知识关系图（0.5，概念 + 有类型关系 + 多跳联想）——两条线都验证有价值，但要面向通用场景简化；
 - [ ] 全量记忆检查点与时间线分支（0.6，来自游戏线 `checkpoint`）；
 - [ ] 版本化命令协议（0.7，来自游戏线 `EngineEnvelope` / bridge，独立 opt-in 包）；

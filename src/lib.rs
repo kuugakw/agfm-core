@@ -9,6 +9,8 @@
 //!   （[`GrantRequest`] / [`AccessRight`]）、受限会话 [`MemorySession`] 与访问审计 [`AccessAuditEvent`]；
 //! - 0.3 起加入**生命周期与回收**：重要度 / `pinned` / 软归档、逻辑时钟驱动的
 //!   `sweep_lifecycle` 预览与应用、`reinforce_knowledge` 强化与复活（见 [`lifecycle`]）；
+//! - 0.4 起加入**通用事件记忆**：[`Episode`]、参与者角色、直接因果、撤回 / 更正、
+//!   显式巩固为知识（见 [`episode`] / [`consolidation`]）；
 //! - 完整文档见仓库 README、`docs/DESIGN.md` 与 `docs/OS_DIRECTION.md`。
 //!
 //! ```
@@ -43,9 +45,11 @@ pub mod access;
 pub mod archival;
 pub mod behavior;
 pub mod config;
+pub mod consolidation;
 pub mod context;
 pub mod decision;
 pub mod doctor;
+pub mod episode;
 pub mod error;
 pub mod hub;
 pub mod knowledge;
@@ -65,9 +69,18 @@ pub use access::{
 pub use archival::{ArchivalStats, ArchivalStore};
 pub use behavior::{Behavior, BehaviorStore, BehaviorTransition};
 pub use config::Config;
+pub use consolidation::{
+    ConsolidationItem, ConsolidationOutcome, ConsolidationPolicy, ConsolidationReport,
+};
 pub use context::{ContextEntry, ContextInfo, ContextState, ContextWindow};
 pub use decision::{DecisionAudit, DecisionGate, DecisionRequest, DecisionReview, DecisionStore};
 pub use doctor::{diagnose_workspace, DoctorReport, HealthIssue};
+pub use episode::{
+    Episode, EpisodeCorrection, EpisodeHit, EpisodeParticipantRole, EpisodeRequest, EpisodeRole,
+    EpisodeSearchOptions, EpisodeSearchOutcome, EpisodeStatus, EpisodeStore,
+    DEFAULT_EPISODE_IMPORTANCE, DEFAULT_EPISODE_TOP_K, MAX_EPISODE_IMPORTANCE,
+    MIN_EPISODE_IMPORTANCE,
+};
 pub use error::{MemoryError, Result};
 pub use hub::{
     CleanupReport, HubStats, MemoryHub, FORMAT_NAME, LEGACY_FORMAT_NAME, SCHEMA_VERSION,

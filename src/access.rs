@@ -6,7 +6,7 @@
 //!   新建文档必须写明命名空间，默认命名空间是 [`DEFAULT_NAMESPACE`]；
 //! - **能力令牌**（capability）：宿主签发的随机不透明令牌，只携带被授予的权利与命名空间；
 //!   磁盘上只保存令牌 secret 的 SHA-256 摘要，令牌可撤销、可过期；再次取出明文只能在签发时；
-//! - **会话**（[`MemorySession`]）：以令牌身份操作知识层的受限句柄。越权一律返回
+//! - **会话**（[`MemorySession`]）：以令牌身份操作知识层与事件层（Episode）的受限句柄。越权一律返回
 //!   [`MemoryError::PermissionDenied`]，并尽力写入 `access/audit.log` 审计；
 //! - **审计**：命名空间创建、令牌签发 / 撤销、拒绝访问记入追加写 JSONL。审计是旁路记录，不参与授权决策。
 //!
@@ -15,13 +15,13 @@
 //! | 权利 | 允许 | 说明 |
 //! |---|---|---|
 //! | `read` | `search` / `get` / `list` | `write` / `confirm` 也蕴含 `read` |
-//! | `write` | `remember` / `update_metadata` / `remove` | 含新建、覆盖、删除 |
+//! | `write` | `remember` / `update_metadata` / `reinforce` / `remove` / `record_episode` / `retract_episode` / `correct_episode` / `remove_episode` | 含新建、覆盖、强化、撤回 / 更正、删除 |
 //! | `confirm` | `confirm_knowledge` | 独立的升级确认权，不应随写入权默认下发 |
 //!
 //! 令牌是宿主（内核）签发的句柄，不是身份认证：库无法证明“谁在调用”，只能证明“调用方持有哪张令牌”。
 //! 宿主必须像保管文件描述符一样保管令牌明文；`list_capabilities` 永远不回显 secret。
 //!
-//! 本版保护域覆盖**知识层**（跨进程共享、可检索的那部分）。staging / 上下文 / 快照 / 决策 / 行为
+//! 本版保护域覆盖**知识层与 Episode 事件层**（跨进程共享、可检索的那部分）。staging / 上下文 / 快照 / 决策 / 行为
 //! 仍是宿主进程私有的工作记忆，只能通过未受限的 [`MemoryHub`] 访问。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +33,9 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::episode::{
+    Episode, EpisodeCorrection, EpisodeRequest, EpisodeSearchOptions, EpisodeSearchOutcome,
+};
 use crate::error::{MemoryError, Result};
 use crate::hub::MemoryHub;
 use crate::knowledge::{
@@ -966,5 +969,97 @@ impl<'a> MemorySession<'a> {
         };
         self.check(AccessRight::Write, &doc.namespace, Some(doc_id))?;
         self.hub.knowledge.remove(doc_id)
+    }
+
+    /// 记录一条 Episode；需要目标命名空间的 `write` 权利。
+    pub fn record_episode(&mut self, request: EpisodeRequest) -> Result<Episode> {
+        let namespace = request.namespace.clone();
+        self.check(
+            AccessRight::Write,
+            &namespace,
+            request.episode_id.as_deref(),
+        )?;
+        self.hub.access.require_namespace(&namespace)?;
+        self.hub.episodes.record(request)
+    }
+
+    /// 按 ID 取一条 Episode；目标不在令牌可读范围时返回 `PermissionDenied`。
+    pub fn get_episode(&mut self, episode_id: &str) -> Result<Option<Episode>> {
+        let Some(episode) = self.hub.episodes.get(episode_id).cloned() else {
+            return Ok(None);
+        };
+        self.check(AccessRight::Read, &episode.namespace, Some(episode_id))?;
+        Ok(Some(episode))
+    }
+
+    /// 列出令牌可读命名空间内的 Episode（包含撤回 / 更正的旧事件）。
+    pub fn list_episodes(&self) -> Vec<Episode> {
+        self.hub
+            .episodes
+            .list(None)
+            .into_iter()
+            .filter(|episode| self.capability.namespaces.contains(&episode.namespace))
+            .collect()
+    }
+
+    /// 检索 Episode：只返回令牌可读命名空间的命中，并在 `hidden` 中报告未授权命名空间里本应命中的数量。
+    pub fn search_episodes(
+        &mut self,
+        query: &str,
+        options: &EpisodeSearchOptions,
+    ) -> Result<EpisodeSearchOutcome> {
+        if let Some(namespace) = &options.namespace {
+            self.check(AccessRight::Read, namespace, None)?;
+        }
+        let readable = self.capability.namespaces.clone();
+        self.hub
+            .episodes
+            .search_scoped(query, options, Some(&readable))
+    }
+
+    /// 撤回一条 Episode（保留原文）；需要该事件所在命名空间的 `write` 权利。
+    pub fn retract_episode(
+        &mut self,
+        episode_id: &str,
+        reason: &str,
+        at: i64,
+    ) -> Result<EpisodeCorrection> {
+        let episode = self
+            .hub
+            .episodes
+            .get(episode_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("Episode 不存在: {episode_id}")))?;
+        self.check(AccessRight::Write, &episode.namespace, Some(episode_id))?;
+        self.hub.episodes.retract(episode_id, reason, at)
+    }
+
+    /// 用新 Episode 更正旧 Episode；需要旧事件所在命名空间的 `write` 权利。
+    pub fn correct_episode(
+        &mut self,
+        episode_id: &str,
+        replacement: EpisodeRequest,
+        reason: &str,
+        at: i64,
+    ) -> Result<EpisodeCorrection> {
+        let episode = self
+            .hub
+            .episodes
+            .get(episode_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("Episode 不存在: {episode_id}")))?;
+        self.check(AccessRight::Write, &episode.namespace, Some(episode_id))?;
+        self.hub
+            .episodes
+            .correct(episode_id, replacement, reason, at)
+    }
+
+    /// 删除一条 Episode；需要该事件所在命名空间的 `write` 权利。不存在返回 `Ok(false)`。
+    pub fn remove_episode(&mut self, episode_id: &str) -> Result<bool> {
+        let Some(episode) = self.hub.episodes.get(episode_id).cloned() else {
+            return Ok(false);
+        };
+        self.check(AccessRight::Write, &episode.namespace, Some(episode_id))?;
+        self.hub.episodes.remove(episode_id)
     }
 }

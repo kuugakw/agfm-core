@@ -27,8 +27,8 @@
 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
 0.2.1 起把游戏线对与 core 共用的通用模块（staging / context / knowledge / snapshot / behavior / doctor / util / lock）
 做的加固回灌过来；共享模块清单、回灌约定与未跟进差异见 [`SHARED_CORE.md`](SHARED_CORE.md)。
-`main` 上还有未发布的 0.3 **生命周期与回收**（`src/lifecycle.rs` + 知识字段 + `sweep_lifecycle` / `reinforce_knowledge`），
-设计见 §3.11。
+`main` 上还有未发布的 0.3 **生命周期与回收**（`src/lifecycle.rs` + 知识字段 + `sweep_lifecycle` / `reinforce_knowledge`）
+与 0.4 **通用事件记忆**（`src/episode.rs`、`src/consolidation.rs`），设计见 §3.11 / §3.12。
 
 ### 非目标（v0.1）
 
@@ -57,7 +57,7 @@
 ```
 
 `MemoryHub` 打开 workspace 时按固定顺序做：校验配置 → 创建目录 → 取独占文件锁 → 检查 / 写入
-`meta.json`（`schema_version`，旧 schema 自动迁移到当前 v3）→ 恢复中断的 clear 事务 → 初始化七个组件与保护域 `AccessStore`。
+`meta.json`（`schema_version`，旧 schema 自动迁移到当前 v4）→ 恢复中断的 clear 事务 → 初始化各 Store（含 EpisodeStore）与保护域 `AccessStore`。
 组件之间不互相引用，编排只在 `MemoryHub` 层发生
 （快照包含上下文、清上下文前打快照、归档消耗 staging 等）。
 
@@ -296,6 +296,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `clear_all` 的 `CLEAR_TARGETS` 不包含 `access/`，`reset_after_clear_commit` 也不动 `AccessStore`。
 - **schema v3（0.3，未发布）**：`SCHEMA_VERSION = 3`。知识新增生命周期字段（见 §3.11），旧文档全部按缺省值读取；
   打开 v2 workspace 会把 `meta.json` 的 `schema_version` 升到 3；0.2.x 二进制拒绝打开 v3，避免读入后写回丢掉生命周期字段。
+- **schema v4（0.4，未发布）**：`SCHEMA_VERSION = 4`，workspace 新增 `episodes/`（见 §3.12）；打开 v3 自动升 meta 到 4，
+  0.4 之前的二进制（0.2.x / 0.3.x）拒绝打开 v4，避免忽略事件目录 / 字段。
 - **CLI 边界**：全局 `--token` / `AGFM_TOKEN` 只让 `remember / recall / knowledge ...` 走 `MemorySession`；
   其它命令带令牌直接 `PermissionDenied`，`doctor` 同理。`recall --json` 带令牌输出 `{hits, hidden}`，不带令牌保持原数组。
 
@@ -337,6 +339,77 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **schema v3**：`SCHEMA_VERSION=3`（生命周期字段是新持久字段）。打开 v2 时把 meta 升到 3；0.2.x 二进制拒绝 v3，避免旧二进制丢掉生命周期字段。
 - **不保证**：不是后台 GC；不按真实时间自动运行；不自动删除；没有配额 / 批量事务（0.8）。
 
+### 3.12 通用事件记忆 Episode 与显式巩固（0.4，`main` 上未发布）
+
+来源：游戏线 `episode.rs`（Episode / `caused_by` / `participant_roles`）与 `consolidation.rs`。通用化：`game_time` → 宿主定义的
+逻辑时钟 `occurred_at: i64`，`scope` → core 已有的 `namespace`（复用保护域，不再是无法强制执行的标签），去掉 `game/*` 领域语义。
+它补的是 staging / archival（只有原始过程）与 knowledge（只有结论）之间：“宿主明确记录的可检索事件”。游戏、Agent、本地服务用的是同一套结构。
+
+- **存储** `episodes/<hashed_stem(episode_id, "episode")>.json`，一条事件一个 JSON、原子写；`EpisodeStore` 内存态是
+  `BTreeMap<id, Episode>` + 词面索引。加载与知识同构：JSON 损坏、`episode_id` / 文件名不匹配、重复 ID 的路径进入
+  `protected_paths` 并跳过，写入（`upsert_episode`）与删除都拒绝覆盖受保护 / 被其它 ID 占用 / 未加载却已存在的路径（`Corrupt`）。
+  `record` 只追加：显式 ID 已存在 → `InvalidInput`；自动 ID `ep_<16hex>`（避开已存在 ID 与已占用路径）；写盘成功后才更新索引与内存。
+- **`Episode` 字段**：`episode_id / namespace / occurred_at: i64 / recorded_at: String（RFC 3339 实际保存时间） / summary /
+  kind（默认 event） / participants / participant_roles {participant, role} / caused_by / location? / importance（1..=5，默认 3） /
+  tags / source? / details?: Value`，以及审计字段 `status: EpisodeStatus::{Active, Retracted, Superseded} / status_reason? /
+  status_changed_at? (i64) / superseded_by? / supersedes? / revision: u32`。`EpisodeRole::{Actor, Patient, Target, Beneficiary, Witness}`
+  有 `as_str` / `Display` / `FromStr`；`Episode::evidence()` → `Evidence { kind: "episode", reference: episode_id, at: Some(recorded_at) }`。
+- **`EpisodeRequest::new(occurred_at, summary)`** 的默认值与 builder（`episode_id / namespace / kind / participant(s) / role /
+  caused_by / location / importance / tag(s) / source / details`）。`normalized_request`：namespace 名合法、importance 合法、summary /
+  kind trim 后非空、参与者 / 标签 / 因果引用不得为空（trim）；参与者与标签按规范化文本去重，角色按 (participant, role) 去重并自动并入
+  participants；`caused_by` 去重后逐条要求**同命名空间里已存在**、不是自己。
+- **撤回** `EpisodeStore::retract(id, reason, at)` / `MemoryHub::retract_episode`：要求事件存在、reason 非空。Active →
+  `status=Retracted, status_reason=reason, status_changed_at=at, revision+=1` 原子写回；summary 等原字段不变。
+  已 Retracted：同一 reason 幂等（返回第一次的 `at`，不改 revision），不同 reason → `InvalidInput`；已 Superseded → `InvalidInput`。
+- **更正** `EpisodeStore::correct(old_id, replacement: EpisodeRequest, reason, at)`：`replacement.namespace` 被强制为旧事件的
+  namespace（忽略请求里的 namespace）；校验 / 规范化后新 ID 不得等于旧 ID；新事件 `supersedes=Some(old_id)`、`revision=1`，
+  旧事件 `status=Superseded, superseded_by=Some(new_id), status_reason, status_changed_at=at, revision+=1`，旧 summary 等原样保留。
+  旧事件必须是 Active（Retracted → `InvalidInput`；Superseded 只能用相同参数重试）。相同参数重试：如果旧事件已 Superseded，只需
+  `reason` 相同、目标替代事件存在且内容（除去 ID 与审计字段）等于请求、指针一致 → 返回原 correction 与原 `at`；否则 `InvalidInput`。
+  旧事件仍 Active 时先查“上次已写替代但旧还没标记”的窗口：显式新 ID 命中内容相同的 Active 替代事件（`supersedes=old_id`）或
+  自动 ID 时枚举 `supersedes=old_id` 且内容相同的 Active 事件 → 复用，不重复写；然后完成旧事件标记。写旧事件失败后重试因此幂等。
+  允许继续对替代事件做更正，形成有向历史链。`EpisodeCorrection { episode_id, superseded_by: Option<String>, reason, at }`。
+- **检索** `EpisodeSearchOptions`（全部 AND，derive Default）：`top_k: Option<usize>`（缺省 10，0 → InvalidInput）、
+  `namespace`（精确；校验名字）、`participants: Vec<String>`（全部出席，canonical 等值）、`participant_roles`（全部匹配）、
+  `location`、`kind`、`from_occurred_at / to_occurred_at`（闭区间，from>to → InvalidInput）、`min_importance`（1..=5）、
+  `include_withdrawn`（默认 false → 仅 `status == Active`；true 纳入 Retracted / Superseded）。空查询是浏览（按 occurred_at 倒序、
+  importance 降序、recorded_at、ID）；非空查询词面 BM25（k1=1.2, b=0.2；索引 summary / kind / participants / location / tags；
+  语料 = 过滤后的候选；没有共同 token 不返回）；纯标点 / 空 token 返回空。`EpisodeHit { episode, score, snippet }`。
+  `search` 截断到 top_k；`search_scoped(query, options, readable: Option<&BTreeSet<String>>)` 是受限版本：先 rank 全量候选，
+  `hidden` = 不可读命名空间里本应命中的条数（截断前），`hits` 只含可读命名空间并截断到 top_k，返回 `EpisodeSearchOutcome { hits, hidden }`。
+- **访问控制**：`MemorySession::{record_episode, get_episode, list_episodes, search_episodes, retract_episode, correct_episode, remove_episode}`。
+  `record_episode` 检查目标 namespace 的 `write` + 命名空间已存在；`get / retract / correct / remove` 先取已存事件再按其 `namespace`
+  检查 `read` / `write`；`list_episodes` 静默过滤到令牌可读命名空间；`search_episodes` 若 options.namespace 有值先检查其 `read`，
+  否则把令牌命名空间集合交给 `search_scoped`。越权 `PermissionDenied` + denied 审计且不改磁盘；反馈 / 审计都不泄露另一命名空间正文。
+  `consolidate_episodes`、`remember_from_episode` 与 `lifecycle` 一样只由宿主 `MemoryHub` 提供（不在 `MemorySession` 暴露）。
+- **显式巩固** `consolidation.rs`：`ConsolidationPolicy { min_importance（默认 4）, category, namespace: Option<String>, episode_kinds,
+  from_occurred_at, to_occurred_at, max_items（默认 20） }`，`new(category)` / builders / `validate()`（category 非空、importance 合法、
+  namespace 合法、kind 非空、from<=to、max_items>0）。
+  `ConsolidationOutcome::{Created, LinkedExisting, Updated, NeedsConfirmation}`、`ConsolidationItem { episode_id, outcome, doc_id?,
+  similarity?, conflict_reason? }`、`ConsolidationReport { scanned_episodes, skipped_withdrawn, skipped_by_policy, already_linked,
+  deferred_by_limit, created, linked_existing, updated, needs_confirmation, items }`。
+  `MemoryHub::consolidate_episodes`：按 `episodes.list(None)`（occurred_at、recorded_at、id）遍历；非 Active → skipped_withdrawn；
+  namespace / importance / kind / 时间不匹配 → skipped_by_policy；已有任意知识证据 `kind=episode, reference=id` → already_linked；
+  已尝试满 `max_items` → deferred_by_limit；否则构造 `RememberRequest::new(episode.summary, policy.category.trim())
+  .namespace(episode.namespace).importance(episode.importance).source("episode:<id>")` + 原 tags，不设 `last_reinforced_at`，
+  调 `remember_from_episode`，`Updated` 仅在显式 confirm 语义下可能出现（本路径不传 confirm）。成功（非 NeedsConfirmation）必须能在结果文档
+  证据里找到本事件（否则 `Corrupt`）；按结果状态映射 outcome 并累计计数。
+  `remember_from_episode(episode_id, request)`：事件存在、Active、`request.namespace == episode.namespace`（否则 `InvalidInput`）；
+  若请求证据里还没有 `kind=episode/reference=episode_id` 就 push `episode.evidence()`；`remember(request)`；`Unchanged` 且已有知识
+  缺该证据时克隆 evidence + push 后 `update_knowledge_metadata(KnowledgeUpdate::new().evidence(...))`（可能 revision +1）；
+  证据按 `kind + reference` 判重（`at` 不影响幂等）。知识 `verified=false / provenance=model`，冲突只返回 `NeedsConfirmation`。
+  **不调用 LLM、不生成摘要、不自动确认**；证据链是幂等账本（无额外账本文件）。
+- **统计 / 清空 / 体检 / schema**：`HubStats` 新增 `episodes / episodes_by_namespace`；`CLEAR_TARGETS` 加入 `"episodes"`（事务 rename
+  回滚 / 提交语义不变），提交后 `EpisodeStore::reset_after_clear` 并重建空目录；`doctor` 新增 `episodes` 层
+  `check_bound_json_files::<Episode>` + `check_episode_fields`（越界 importance、非法 namespace）。`SCHEMA_VERSION=4`：
+  打开 v3 写回 v4，0.4 之前二进制拒绝 v4（避免忽略 `episodes/` 或新字段）。
+- **CLI**：`episode record|get|list|search|retract|correct|remove|consolidate`，字段见 README §11；`--role P:ROLE` 与 `EpisodeRole::from_str`；
+  带 `--token` 的 `episode get|list|search|record|retract|correct|remove` 走 `MemorySession` 并按事件命名空间授权；
+  `episode consolidate` 与 `lifecycle` 是宿主命令、带令牌拒绝；带令牌 `episode search --json` 输出 `{hits, hidden}`。
+- **不保证 / 未做**：Episode 暂无知识式的 `pinned / status=Archived / ttl` 生命周期清扫（`importance` 只用于排序与巩固阈值）；
+  撤回 / 更正不自动改写已经巩固的知识（知识仍带指向旧事件的证据，由宿主复核 / 归档）；无跨 Episode 因果闭包或图查询（0.5）；
+  无自动巩固 / 摘要 / 实体抽取 / LLM；事件检索是词面的；单篇 JSON、全量内存索引，无百万级事件流性能保证。
+
 ## 4. 不变量
 
 1. 同一 workspace 同时只有一个 `MemoryHub`；锁在 drop 时释放。各上层 Store 的构造器是 crate 内部可见，
@@ -357,11 +430,17 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     越权返回 `PermissionDenied` 且不改磁盘；`hidden` 只给数量、不带正文。
 13. secret 明文只出现在 `GrantedCapability.token` 一次；磁盘（`capabilities.json`）、`list_capabilities`、
     审计与日志都不包含 secret；`doctor` 对 `access/` 的校验与 `open` 共用 `validate()`。
-14. 磁盘 schema 版本单调升级：打开旧 schema 会写回当前 `SCHEMA_VERSION`（v3）；遇到更高版本的 workspace 拒绝打开。
+14. 磁盘 schema 版本单调升级：打开旧 schema 会写回当前 `SCHEMA_VERSION`（v4）；遇到更高版本的 workspace 拒绝打开。
 15. 生命周期只软归档、不删除：`sweep_lifecycle(apply=false)` 不改盘 / 内存；`apply=true` 只改 `status / revision / updated_at / changes`，
     `importance` 原值与正文保留；`pinned` 跳过自动归档；归档后默认检索不返回，`include_archived(true)` 可查；
     没有锚点不衰减、TTL 不生效；`reinforce` 不倒退逻辑时钟；已归档的再次 sweep 不重复处理。
 16. 使用反馈（`reinforce`）按**文档所在命名空间**记账：`MemorySession` 需要该命名空间的 `write`，越权不改文档并记 denied 审计。
+17. Episode 只追加：已存在 `episode_id` 的记录不可覆盖；`caused_by` 只引用同命名空间里已存在的事件；`Episode.evidence()` 的
+    `kind=episode + reference` 是巩固幂等 / 证据关联的唯一依据（`at` 不同不影响判重）。
+18. 撤回 / 更正只追加审计字段、不修改旧 `summary` 等原始内容；`retract` 同原因幂等、`correct` 同参数幂等（包含替代已写、旧未标记的重试窗口）；
+    已撤回 / 已更正的事件不参与默认检索与自动巩固；替代事件强制留在旧事件命名空间。
+19. Episode 的每个 `MemorySession` 操作按事件自身的 `namespace` 检查权利（写需 `write`，读需 `read`）；`hidden` 只给数量、不泄露正文；
+    批量巩固 / 生命周期清扫只是宿主 `MemoryHub` 能力。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -385,7 +464,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - 单元测试贴着实现（47）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（119）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（132）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -405,6 +484,11 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   元数据更新（importance / pinned / archive / activate / ttl / clear_ttl）、报告带命名空间、
   令牌强化按文档命名空间记账（越权拒绝并审计）、确认覆盖按请求重置生命周期并复活、doctor 报告越界字段、
   `lifecycle` / `knowledge reinforce` / `--include-archived` 的 CLI 端到端。
+- 通用事件记忆（0.4，未发布；新增 13 项）：`tests/episode.rs` 11 项 + `tests/cli_episode.rs` 2 项——事件字段 / 规范化 /
+  重复 ID 拒绝覆盖 / 因果约束 / 角色；`EpisodeSearchOptions` 全过滤与空查询浏览；撤回幂等、默认隐藏与 `include_withdrawn`；
+  更正的双向指针、保留旧原文、强制同命名空间、链式更正、相同参数幂等与中断后重试；显式巩固的证据幂等 / 同文复用 /
+  冲突只报告不确认 / 策略过滤与 `max_items` / `remember_from_episode` 约束；持久化 / `clear_all` / schema v4 / doctor；
+  受限会话与 hidden / 越权 / 审计；`episode` CLI 全流程与令牌边界。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
 - 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README 里的较长代码块目前由人工检查，
   没有接进 `cargo test`。
@@ -415,11 +499,11 @@ OS 职责顺序与来源映射见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6。简
 
 1. ~~**生命周期与回收（0.3）**~~（已在 `main` 落地，未发布）：重要度 / 强化 / 显式逻辑时钟衰减 / TTL / 软归档（游戏线 `lifecycle` + 插件）；
    不跑后台线程，`pinned` 跳过自动归档，使用反馈按文档所在命名空间记账。见 §3.11。
-2. **通用事件记忆（0.4）**：Episode、参与者角色、直接因果、更正 / 撤回、显式巩固（游戏线）。
+2. ~~**通用事件记忆（0.4）**~~（已在 `main` 落地，未发布）：Episode、参与者角色、直接因果、更正 / 撤回、显式巩固（游戏线）；见 §3.12。
 3. **关系图（0.5）**：轻量概念 / 有类型关系 / 有界多跳，按命名空间可见性过滤（两条线）。
 4. **全量检查点与分支（0.6）**：保存 / 恢复全部业务层，可从旧检查点开时间线分支（游戏线）。
 5. **版本化命令协议（0.7）**：独立 opt-in 包的 JSON 信封，`protocol_version` + 稳定错误 code（游戏线 bridge）。
 6. **配额 / 批事务 / poisoned（0.8）**：每命名空间配额、批量写原子回滚、回滚失败后拒绝继续写（游戏线 + 插件）。
 7. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 8. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 167 项测试 / demo；macOS 未验证。
+9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 180 项测试 / demo；macOS 未验证。

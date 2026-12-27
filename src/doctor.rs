@@ -19,6 +19,7 @@ use crate::access::{AccessAuditEvent, CapabilitiesFile, NamespacesFile};
 use crate::behavior::Behavior;
 use crate::context;
 use crate::decision::DecisionReview;
+use crate::episode::{Episode, MAX_EPISODE_IMPORTANCE, MIN_EPISODE_IMPORTANCE};
 use crate::error::Result;
 use crate::hub::{is_supported_format, FORMAT_NAME, LEGACY_FORMAT_NAME, SCHEMA_VERSION};
 use crate::knowledge::KnowledgeDoc;
@@ -316,6 +317,41 @@ fn check_knowledge_lifecycle_fields(root: &Path, paths: &[PathBuf], issues: &mut
                     format!("ttl={ttl} 必须大于 0；非正 TTL 不会生效，建议用 knowledge update 修正或清除"),
                 );
             }
+        }
+    }
+}
+
+/// 报告 Episode 文档里越界的 `importance` 或非法命名空间（只读，不自动改写）。
+fn check_episode_fields(root: &Path, paths: &[PathBuf], issues: &mut Vec<HealthIssue>) {
+    for path in paths {
+        let Ok(bytes) = fs::read(path) else {
+            continue;
+        };
+        let Ok(episode) = serde_json::from_slice::<Episode>(&bytes) else {
+            continue;
+        };
+        if !(MIN_EPISODE_IMPORTANCE..=MAX_EPISODE_IMPORTANCE).contains(&episode.importance) {
+            push_issue(
+                issues,
+                root,
+                "episodes",
+                path,
+                None,
+                format!(
+                    "importance={} 超出 {MIN_EPISODE_IMPORTANCE}..={MAX_EPISODE_IMPORTANCE}",
+                    episode.importance
+                ),
+            );
+        }
+        if let Err(err) = crate::access::validate_namespace_name(&episode.namespace) {
+            push_issue(
+                issues,
+                root,
+                "episodes",
+                path,
+                None,
+                format!("namespace 非法：{err}"),
+            );
         }
     }
 }
@@ -730,6 +766,19 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
         &mut issues,
     );
     check_knowledge_lifecycle_fields(root, &knowledge_paths, &mut issues);
+    let episodes_dir = root.join("episodes");
+    let episode_paths = list_files(root, &episodes_dir, "json", "episodes", &mut issues);
+    check_bound_json_files::<Episode>(
+        root,
+        &episodes_dir,
+        &episode_paths,
+        "episode",
+        "episodes",
+        |episode| episode.episode_id.clone(),
+        &mut checked,
+        &mut issues,
+    );
+    check_episode_fields(root, &episode_paths, &mut issues);
     let behaviors_dir = root.join("workflow").join("behaviors");
     let behavior_paths = list_files(root, &behaviors_dir, "json", "behaviors", &mut issues);
     check_bound_json_files::<Behavior>(

@@ -1,5 +1,97 @@
 # 更新记录
 
+## 未发布 · 0.4 通用事件记忆（`main` 上的开发内容，未改 Cargo 版本、未打 tag / 发版）
+
+来源：游戏线 `episode.rs` / `caused_by` / `participant_roles` / `consolidation.rs` 的通用化（路线图 0.4）。
+设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.12，来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.4。
+
+### 新增
+
+- `src/episode.rs`：通用 `Episode { episode_id, namespace, occurred_at, summary, kind, participants,
+  participant_roles, caused_by, location, importance, tags, source, details, status, status_reason,
+  status_changed_at, superseded_by, supersedes, revision, recorded_at }`。
+  - `occurred_at: i64` 是宿主定义的逻辑时钟刻度（不是 `game_time`）；`recorded_at` 仍是实际保存的 RFC 3339 时间；
+  - `namespace` 就是 core 的命名空间（与知识共用保护域与过滤），不再是普通的 `scope` 标签；
+  - `EpisodeRole { Actor, Patient, Target, Beneficiary, Witness }`（含 `FromStr` / `Display`）与
+    `EpisodeParticipantRole { participant, role }`；角色指派者自动并入 `participants`；
+  - `EpisodeRequest::new(occurred_at, summary)` + `.episode_id / namespace / kind / participant(s) / role /
+    caused_by / location / importance / tag(s) / source / details`；
+  - 规范化：摘要 / kind 非空、`importance` 1..=5、参与者 / 角色 / 标签 / 因果引用不得为空；
+    参与者与标签按规范化文本去重，角色指派按 (participant, role) 去重；`caused_by` 只能引用**同命名空间里已存在**的事件，不能引用自己；
+  - 只追加：`episode_id` 已存在返回 `InvalidInput`，绝不覆盖；自动 ID 为 `ep_<16hex>`；
+    `episodes/<hashed_stem(episode_id, "episode")>.json`，逐条原子写盘、内存索引增量维护。
+- `EpisodeStore`：`record / get / list / search / search_scoped / retract / correct / remove /
+  namespace_stats / reset_after_clear`；加载时 JSON 损坏、ID 与文件名不匹配、重复 ID 的路径进入
+  `protected_paths`，永不覆盖（`remove` 也拒绝只删受保护路径）。
+- `EpisodeStatus { Active, Retracted, Superseded }`：
+  - `retract_episode(id, reason, at) -> EpisodeCorrection`：原文 / 参与方式全部保留，只追加
+    `status=retracted, status_reason, status_changed_at, revision+=1`；重复撤回相同原因幂等（不改写第一次的审计时间），
+    不能把已撤回改成别的原因、不能撤回已更正的旧事件；
+  - `correct_episode(id, replacement: EpisodeRequest, reason, at) -> EpisodeCorrection`：记录新事件
+    （`supersedes = Some(旧 ID)`），旧事件 `status=superseded`、`superseded_by = Some(新 ID)`、`status_reason / status_changed_at / revision+1`，旧原文不覆盖；
+    替代事件强制落在旧事件的命名空间；旧事件必须是 Active；可以继续更正替代事件形成链式历史；
+    相同参数重试幂等（含上次只写了一半的窗口：先找内容相同、`supersedes` 指向旧事件的替代事件再完成旧事件标记）；
+  - `EpisodeCorrection { episode_id, superseded_by: Option<String>, reason, at }` 是撤回 / 更正的审计结果。
+- `EpisodeSearchOptions`（全部条件 AND）：`top_k`（默认 10）、`namespace`、`participants`（全部出席）、
+  `participant_roles`（全部匹配）、`location`、`kind`、`from_occurred_at / to_occurred_at`（闭区间）、
+  `min_importance`、`include_withdrawn`。`EpisodeHit { episode, score, snippet }`。
+  - 空查询是浏览：按 `occurred_at` 倒序，其次 importance / recorded_at / ID；非空查询做词面 BM25
+    （摘要、kind、参与者、地点、标签），只在同一查询内可比；
+  - 默认只返回 Active；`include_withdrawn(true)` 才纳入已撤回 / 已更正的旧事件；`get / list` 始终包含旧事件；
+  - `search_scoped(query, options, readable)` 返回 `EpisodeSearchOutcome { hits, hidden }`：
+    `hidden` 是未授权命名空间里本应命中的数量（截断前统计，只给数量不泄露正文）。
+- `MemoryHub` 包装：`record_episode / get_episode / list_episodes / search_episodes / retract_episode /
+  correct_episode / remove_episode / episode_count / episode_stats`；`HubStats` 新增 `episodes` 与
+  `episodes_by_namespace`；`clear_all` 的 `CLEAR_TARGETS` 加入 `episodes` 并在提交后重置（空目录保留）；
+  schema 升到 **4**，旧 workspace 打开自动升级 meta。
+- 访问控制扩展到 Episode：`MemorySession::record_episode / get_episode / list_episodes / search_episodes /
+  retract_episode / correct_episode / remove_episode`，按事件自身的 `namespace` 检查 `read` / `write`；
+  只读令牌不能写 / 撤回 / 更正 / 删除；`search_episodes` 返回带 `hidden` 的 `EpisodeSearchOutcome`。
+- `src/consolidation.rs`：`ConsolidationPolicy { min_importance（默认 4）, category, namespace: Option<String>,
+  episode_kinds, from_occurred_at, to_occurred_at, max_items（默认 20） }` + `new(category)` + 链式 builder + `validate()`；
+  `ConsolidationOutcome { Created, LinkedExisting, Updated, NeedsConfirmation }`、
+  `ConsolidationItem { episode_id, outcome, doc_id, similarity, conflict_reason }`、
+  `ConsolidationReport { scanned_episodes, skipped_withdrawn, skipped_by_policy, already_linked, deferred_by_limit,
+  created, linked_existing, updated, needs_confirmation, items }`。
+- `MemoryHub::remember_from_episode(episode_id, RememberRequest)`：要求请求与事件同命名空间、事件仍 Active；
+  把 `Evidence { kind: "episode", reference: episode_id, at: Some(recorded_at) }` 放入请求证据；
+  走既有 `remember` 冲突 / 确认规则；`Unchanged` 且缺证据时通过 `KnowledgeUpdate::evidence` 补齐；
+  按 `kind + reference` 幂等（不重复追加同一条证据）。
+- `MemoryHub::consolidate_episodes(&policy)`：显式把重要 Active Episode 摘要**原样**巩固为知识（不调用 LLM、不自动生成新事实）：
+  - 只处理 Active；已撤回 / 已更正的一律跳过并计入 `skipped_withdrawn`；
+  - 按 `min_importance / namespace / kind / 发生时间` 过滤；`max_items` 只限制本次未关联的尝试条数；
+  - 知识 namespace 永远等于来源事件的 namespace，`source = "episode:<id>"`，`importance = episode.importance`，
+    tags 沿用，`last_reinforced_at` 保持 `None`（不伪造知识生命周期锚点）；
+  - 已有关联（任意知识以 `kind=episode` 引用它）计入 `already_linked` 不再尝试；
+    相同正文复用既有知识并补证据（`linked_existing`）；相似 / 冲突只报告 `needs_confirmation`，不自动确认、不改已有知识、
+    不写证据；证据链就是幂等账本，重复调用 / 重启后不重复创建。
+- CLI：`agfm episode record|get|list|search|retract|correct|remove|consolidate`。
+  - `record <summary> --occurred-at N [--episode-id ID] [--namespace NS] [--kind K] [--participant P]...
+    [--role P:ROLE]... [--caused-by ID]... [--location L] [--importance 1..5] [--tag T]... [--source S] [--details JSON]`；
+  - `search <query> [--top-k N] [--namespace NS] [--kind K] [--participant P]... [--role P:ROLE]... [--location L]
+    [--from N] [--to N] [--min-importance N] [--include-withdrawn]`（空 query 为浏览；带令牌的 `--json` 输出 `{hits, hidden}`）；
+  - `retract <id> --reason R --at N`、`correct <id> [--new-id ID] --reason R --at N <summary> --occurred-at N ...`
+    （更正用与 record 相同的事件字段）、`get <id>`、`list [--namespace NS]`、`remove <id>`；
+  - `consolidate --category C [--min-importance N] [--namespace NS] [--kind K]... [--from N] [--to N] [--max-items N]`；
+  - 全局 `--token` 现在也适用于 episode 的读写（走 `MemorySession`，按事件命名空间授权）；
+    `episode consolidate` 是宿主批量命令，带令牌直接拒绝；`lifecycle` 仍是宿主命令。
+- doctor：新增 `episodes` 层，检查 `episode_id` 非空 / 与文件名一致 / 不重复，并报告越界 `importance` 与非法 `namespace`（只读）。
+
+### 兼容性 / 迁移
+
+- **磁盘 schema 3 → 4**：`SCHEMA_VERSION = 4`，新增 `episodes/` 目录。旧 schema 打开时自动升级 meta；
+  0.2.x / 0.3.x 二进制会因 `schema_version > 自身` 拒绝打开，避免旧版本忽略新目录或新字段。
+  `clear_all` 现在也清空 `episodes/`（命名空间 / 能力令牌仍保留）。
+- `HubStats` 与 `ConsolidationReport` 等新增公开结构字段；`SearchOutcome` / 知识 API 不变。
+- Cargo 版本仍是 `0.2.1`（本轮只提交，不发版、不打 tag、不写发布说明）。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo run --example demo` 通过（Windows + Rust 1.100.1）。
+- `cargo test`：**180** 项（47 单元 + 132 集成 + 1 文档）；本轮新增 13 项：`tests/episode.rs` 11 + `tests/cli_episode.rs` 2。
+
+---
+
 ## 未发布 · 0.3 生命周期与回收（`main` 上的开发内容，未改 Cargo 版本、未打 tag / 发版）
 
 来源：游戏线 `lifecycle` + 插件的重要度 / TTL（路线图 0.3）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.11，

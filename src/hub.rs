@@ -5,6 +5,7 @@
 //! - [`ArchivalStore`] 分类归档
 //! - [`SnapshotStore`] 精确状态快照
 //! - [`KnowledgeStore`] 知识库 + 本地检索
+//! - [`EpisodeStore`] 通用事件记忆（0.4）
 //! - [`DecisionStore`] 决策审查
 //! - [`BehaviorStore`] 行为三态
 //! - [`ContextWindow`] 有上界的上下文窗口
@@ -13,7 +14,7 @@
 //! 打开 workspace 时会获取操作系统级独占文件锁；同一个 workspace 只允许一个
 //! `MemoryHub` 实例（同进程 / 跨进程都会得到 [`MemoryError::Locked`]）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -28,13 +29,19 @@ use crate::access::{
 use crate::archival::{ArchivalStats, ArchivalStore};
 use crate::behavior::{Behavior, BehaviorStore};
 use crate::config::Config;
+use crate::consolidation::{
+    ConsolidationItem, ConsolidationOutcome, ConsolidationPolicy, ConsolidationReport,
+};
 use crate::context::{ContextInfo, ContextWindow};
 use crate::decision::{DecisionRequest, DecisionReview, DecisionStore};
 use crate::doctor::DoctorReport;
+use crate::episode::{
+    Episode, EpisodeCorrection, EpisodeHit, EpisodeRequest, EpisodeSearchOptions, EpisodeStore,
+};
 use crate::error::{MemoryError, Result};
 use crate::knowledge::{
-    KnowledgeDoc, KnowledgeStore, KnowledgeUpdate, RememberRequest, RememberResult, SearchHit,
-    SearchOptions,
+    KnowledgeDoc, KnowledgeStore, KnowledgeUpdate, RememberRequest, RememberResult, RememberStatus,
+    SearchHit, SearchOptions,
 };
 use crate::lifecycle::{LifecyclePolicy, LifecycleReport};
 use crate::lock::WorkspaceLock;
@@ -43,6 +50,7 @@ use crate::model::{
 };
 use crate::snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
 use crate::staging::{StageOptions, StagingLog, StagingRecord, StagingScan};
+use crate::text;
 use crate::util;
 
 /// 当前磁盘格式版本；出现在 `<workspace>/meta.json`。
@@ -50,7 +58,8 @@ use crate::util;
 /// v2 起知识文档带 `namespace`、workspace 多出 `access/` 保护域状态。
 /// v3 起知识文档带生命周期字段（`importance / pinned / status / reinforcement_count /
 /// last_reinforced_at / ttl`）；旧二进制不识别它们，打开 v2 workspace 会先升级 meta 再读取。
-pub const SCHEMA_VERSION: u64 = 3;
+/// v4 起新增 `episodes/` 事件目录（通用事件记忆）；旧二进制不识别它，打开 v3 workspace 会先升级 meta。
+pub const SCHEMA_VERSION: u64 = 4;
 /// 当前磁盘格式的标识名。
 pub const FORMAT_NAME: &str = "agfm-core";
 /// 更名前的磁盘格式标识。已有 workspace 继续可读，不需要手工改 `meta.json`。
@@ -60,11 +69,12 @@ const CLEAR_TX_DIR: &str = ".agfm-clear-tx";
 const CLEAR_TX_FORMAT: &str = "agfm-clear-transaction";
 const CLEAR_TX_VERSION: u32 = 1;
 /// clear_all 纳入同一事务的路径（相对 workspace）。meta.json 与文件锁不在其中。
-const CLEAR_TARGETS: [&str; 8] = [
+const CLEAR_TARGETS: [&str; 9] = [
     "staging",
     "archival",
     "snapshots",
     "knowledge",
+    "episodes",
     "workflow/behaviors",
     "workflow/reviews",
     "workflow/transitions.log",
@@ -255,6 +265,10 @@ pub struct HubStats {
     pub knowledge_docs: usize,
     /// 各知识分类的文档数。
     pub knowledge_by_category: BTreeMap<String, usize>,
+    /// Episode 事件总数（含已撤回 / 已更正的旧事件）。
+    pub episodes: usize,
+    /// 各命名空间的 Episode 数量。
+    pub episodes_by_namespace: BTreeMap<String, usize>,
     /// 行为模式数量。
     pub behaviors: usize,
     /// 上下文窗口信息。
@@ -276,6 +290,7 @@ pub struct MemoryHub {
     archival: ArchivalStore,
     snapshots: SnapshotStore,
     pub(crate) knowledge: KnowledgeStore,
+    pub(crate) episodes: EpisodeStore,
     decisions: DecisionStore,
     behaviors: BehaviorStore,
     context: ContextWindow,
@@ -359,6 +374,7 @@ impl MemoryHub {
             config.conflict_threshold,
             config.hybrid_vector_weight,
         )?;
+        let episodes = EpisodeStore::new(&workspace)?;
         let decisions = DecisionStore::new(&workspace, config.review_high_risk_only)?;
         let behaviors = BehaviorStore::new(&workspace)?;
         let context = ContextWindow::open(
@@ -375,6 +391,7 @@ impl MemoryHub {
             archival,
             snapshots,
             knowledge,
+            episodes,
             decisions,
             behaviors,
             context,
@@ -650,6 +667,245 @@ impl MemoryHub {
     /// 各知识分类的文档数。
     pub fn knowledge_stats(&self) -> BTreeMap<String, usize> {
         self.knowledge.category_stats()
+    }
+
+    // ------------------------------------------------------------------
+    // 通用事件记忆 Episode + 显式巩固（0.4）
+    // ------------------------------------------------------------------
+
+    /// 记录一条事件（只追加：已有 `episode_id` 不会被覆盖）。目标命名空间必须已创建。
+    ///
+    /// 时间 `occurred_at` 是宿主定义的逻辑时钟刻度；摘要 / 类型 / 参与者 / 地点 / 标签
+    /// 进入词面检索索引；`caused_by` 必须引用同命名空间里已存在的事件。
+    pub fn record_episode(&mut self, request: EpisodeRequest) -> Result<Episode> {
+        self.access.require_namespace(&request.namespace)?;
+        self.episodes.record(request)
+    }
+
+    /// 按 ID 取事件（包含已撤回 / 已更正的旧事件）。
+    pub fn get_episode(&self, episode_id: &str) -> Option<&Episode> {
+        self.episodes.get(episode_id)
+    }
+
+    /// 列出事件（可按命名空间过滤；包含已撤回 / 已更正的旧事件），按发生时间升序。
+    pub fn list_episodes(&self, namespace: Option<&str>) -> Vec<Episode> {
+        self.episodes.list(namespace)
+    }
+
+    /// 检索事件：默认只返回 Active；`include_withdrawn(true)` 才纳入已撤回 / 已更正的旧事件。
+    pub fn search_episodes(
+        &self,
+        query: &str,
+        options: &EpisodeSearchOptions,
+    ) -> Result<Vec<EpisodeHit>> {
+        self.episodes.search(query, options)
+    }
+
+    /// 撤回一条事件（保留原文与审计字段）；重复撤回同一原因幂等。
+    pub fn retract_episode(
+        &mut self,
+        episode_id: &str,
+        reason: &str,
+        at: i64,
+    ) -> Result<EpisodeCorrection> {
+        self.episodes.retract(episode_id, reason, at)
+    }
+
+    /// 用一条新事件更正旧事件：旧事件保留原文并标记 `superseded_by`，新事件 `supersedes` 指向旧事件。
+    /// 替代事件强制落在旧事件的命名空间；相同参数重试幂等。
+    pub fn correct_episode(
+        &mut self,
+        episode_id: &str,
+        replacement: EpisodeRequest,
+        reason: &str,
+        at: i64,
+    ) -> Result<EpisodeCorrection> {
+        self.episodes.correct(episode_id, replacement, reason, at)
+    }
+
+    /// 删除一条事件（硬删除）；不存在返回 `Ok(false)`。
+    pub fn remove_episode(&mut self, episode_id: &str) -> Result<bool> {
+        self.episodes.remove(episode_id)
+    }
+
+    /// 事件总数（含已撤回 / 已更正的旧事件）。
+    pub fn episode_count(&self) -> usize {
+        self.episodes.len()
+    }
+
+    /// 各命名空间的 Episode 数量。
+    pub fn episode_stats(&self) -> BTreeMap<String, usize> {
+        self.episodes.namespace_stats()
+    }
+
+    /// 把一条事件巩固为知识，并保证它的 `Evidence { kind: "episode", reference: episode_id, at: recorded_at }`
+    /// 在证据链里。
+    ///
+    /// 正文与元数据仍完全遵守 [`MemoryHub::remember`] 的冲突 / 确认规则；本方法只保证这
+    /// 条证据引用。已撤回 / 已更正的旧事件不能作为巩固来源（`InvalidInput`）。请求必须与
+    /// 事件处于同一命名空间。若 `remember` 返回 `unchanged` 且已有同文知识还缺这条证据，
+    /// 会通过元数据更新补上（可能使该知识 `revision + 1`）；证据累积、按 `kind + reference` 幂等。
+    pub fn remember_from_episode(
+        &mut self,
+        episode_id: &str,
+        mut request: RememberRequest,
+    ) -> Result<RememberResult> {
+        let episode = self
+            .episodes
+            .get(episode_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("事件 `{episode_id}` 不存在")))?;
+        if !episode.is_active() {
+            return Err(MemoryError::InvalidInput(format!(
+                "Episode `{episode_id}` 已撤回 / 已更正，不能作为巩固来源"
+            )));
+        }
+        if request.namespace != episode.namespace {
+            return Err(MemoryError::InvalidInput(format!(
+                "Episode `{episode_id}` 属于命名空间 {}，不能巩固到命名空间 {}",
+                episode.namespace, request.namespace
+            )));
+        }
+        if !request
+            .evidence
+            .iter()
+            .any(|evidence| evidence.kind == "episode" && evidence.reference == episode_id)
+        {
+            request.evidence.push(episode.evidence());
+        }
+        let mut result = self.remember(request)?;
+        if result.status == RememberStatus::Unchanged {
+            let doc = result.doc.clone().ok_or_else(|| {
+                MemoryError::Corrupt("unchanged 结果缺少已有知识文档".to_string())
+            })?;
+            let already_linked = doc
+                .evidence
+                .iter()
+                .any(|evidence| evidence.kind == "episode" && evidence.reference == episode_id);
+            if !already_linked {
+                let mut evidence = doc.evidence.clone();
+                evidence.push(episode.evidence());
+                result.doc = Some(self.update_knowledge_metadata(
+                    &doc.doc_id,
+                    KnowledgeUpdate::new().evidence(evidence),
+                )?);
+            }
+        }
+        Ok(result)
+    }
+
+    /// 按显式策略把重要 Episode 巩固为知识：
+    ///
+    /// - 只处理 Active（可被默认检索）的事件；已撤回 / 已更正的旧事件一律跳过；
+    /// - 知识正文就是 Episode 摘要，不生成新事实、不调用 LLM；每条产出落在来源 Episode 的命名空间；
+    /// - 走 `remember` 的验证 / 冲突规则：相似冲突只报告 `needs_confirmation`，**不会**自动确认覆盖；
+    /// - 成功写入时用 `kind=episode` 证据关联；已有任意 Episode 证据的条目跳过，相同正文复用既有知识并补上证据，
+    ///   所以重复调用 / 重启后不会重复创建（证据幂等，不引入额外账本）；
+    /// - 单次最多尝试 `policy.max_items` 条未关联的候选；单次可能部分成功，I/O 失败后按证据链跳过已关联条目。
+    pub fn consolidate_episodes(
+        &mut self,
+        policy: &ConsolidationPolicy,
+    ) -> Result<ConsolidationReport> {
+        policy.validate()?;
+        let episodes = self.episodes.list(None);
+        let allowed_kinds: HashSet<String> = policy
+            .episode_kinds
+            .iter()
+            .map(|kind| text::canonical_text(kind))
+            .collect();
+        let linked: HashSet<String> = self
+            .knowledge
+            .list(None)
+            .into_iter()
+            .flat_map(|doc| {
+                doc.evidence
+                    .into_iter()
+                    .filter(|evidence| evidence.kind == "episode")
+                    .map(|evidence| evidence.reference)
+            })
+            .collect();
+        let mut report = ConsolidationReport {
+            scanned_episodes: episodes.len(),
+            skipped_withdrawn: 0,
+            skipped_by_policy: 0,
+            already_linked: 0,
+            deferred_by_limit: 0,
+            created: 0,
+            linked_existing: 0,
+            updated: 0,
+            needs_confirmation: 0,
+            items: Vec::new(),
+        };
+        for episode in episodes {
+            if !episode.is_active() {
+                report.skipped_withdrawn += 1;
+                continue;
+            }
+            let namespace_matches = policy
+                .namespace
+                .as_deref()
+                .is_none_or(|wanted| episode.namespace == wanted);
+            let kind_matches = allowed_kinds.is_empty()
+                || allowed_kinds.contains(&text::canonical_text(&episode.kind));
+            let in_range = policy
+                .from_occurred_at
+                .is_none_or(|from| episode.occurred_at >= from)
+                && policy
+                    .to_occurred_at
+                    .is_none_or(|to| episode.occurred_at <= to);
+            if episode.importance < policy.min_importance
+                || !kind_matches
+                || !in_range
+                || !namespace_matches
+            {
+                report.skipped_by_policy += 1;
+                continue;
+            }
+            if linked.contains(&episode.episode_id) {
+                report.already_linked += 1;
+                continue;
+            }
+            if report.items.len() >= policy.max_items {
+                report.deferred_by_limit += 1;
+                continue;
+            }
+            let mut request = RememberRequest::new(episode.summary.clone(), policy.category.trim())
+                .namespace(episode.namespace.clone())
+                .importance(episode.importance)
+                .source(format!("episode:{}", episode.episode_id));
+            for tag in &episode.tags {
+                request = request.tag(tag.clone());
+            }
+            let result = self.remember_from_episode(&episode.episode_id, request)?;
+            if result.status != RememberStatus::NeedsConfirmation {
+                let linked_now = result.doc.as_ref().is_some_and(|doc| {
+                    doc.evidence.iter().any(|evidence| {
+                        evidence.kind == "episode" && evidence.reference == episode.episode_id
+                    })
+                });
+                if !linked_now {
+                    return Err(MemoryError::Corrupt(format!(
+                        "Episode {} 巩固结果缺少 episode 证据引用",
+                        episode.episode_id
+                    )));
+                }
+            }
+            let item = ConsolidationItem::from_remember(
+                episode.episode_id,
+                result.status,
+                result.doc.map(|doc| doc.doc_id),
+                result.similarity,
+                result.conflict_reason,
+            );
+            match item.outcome {
+                ConsolidationOutcome::Created => report.created += 1,
+                ConsolidationOutcome::LinkedExisting => report.linked_existing += 1,
+                ConsolidationOutcome::Updated => report.updated += 1,
+                ConsolidationOutcome::NeedsConfirmation => report.needs_confirmation += 1,
+            }
+            report.items.push(item);
+        }
+        Ok(report)
     }
 
     // ------------------------------------------------------------------
@@ -966,6 +1222,7 @@ impl MemoryHub {
         self.staging.reset_after_clear();
         self.archival.reset_after_clear();
         self.knowledge.reset_after_clear();
+        self.episodes.reset_after_clear();
         self.behaviors.reset_after_clear();
         self.context.reset_after_clear();
         for dir in [
@@ -973,6 +1230,7 @@ impl MemoryHub {
             "archival",
             "snapshots",
             "knowledge",
+            "episodes",
             "workflow/behaviors",
             "workflow/reviews",
         ] {
@@ -995,6 +1253,8 @@ impl MemoryHub {
         let snapshots = self.snapshots.list()?.len();
         let knowledge_by_category = self.knowledge_stats();
         let knowledge_docs = knowledge_by_category.values().sum();
+        let episodes_by_namespace = self.episode_stats();
+        let episodes = episodes_by_namespace.values().sum();
         let behaviors = self.behaviors.list(None).len();
         let active_staging_file = self
             .staging
@@ -1008,6 +1268,8 @@ impl MemoryHub {
             snapshots,
             knowledge_docs,
             knowledge_by_category,
+            episodes,
+            episodes_by_namespace,
             behaviors,
             context: self.context_info(),
             active_staging_file,
