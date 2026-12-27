@@ -1,5 +1,57 @@
 # 更新记录
 
+## agfm-core 0.2.1 — 2026-12-27 · 共同底座对齐：从游戏线回灌通用加固
+
+`agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块。本轮逐文件对账游戏线 `df075b2`（0.8.1 之后）
+与 core 0.2.0 的共享模块，把**不带游戏语义**的通用修复回灌 core。共享模块清单、回灌约定与未跟进差异见
+[`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)，发布说明见
+[`docs/release-notes-agfm-core-v0.2.1.md`](docs/release-notes-agfm-core-v0.2.1.md)。
+
+### 文件与持久化安全
+
+- `util::read_json_file`、snapshot / context / staging / hub 的读取只把 `NotFound` 当不存在（不再用 `Path::exists()` 吞元数据错误）。
+- `safe_stem` 有界（≤223 字节）/ `hashed_stem` 有界（≤250 字节，+`.json` ≤255）；Windows 设备名（CON/PRN/AUX/NUL/COM1–9/LPT1–9）
+  自动哈希；原子写临时文件名不再拼接目标文件名。
+- 新增内部工具 `path_identity`（Windows / macOS 大小写不敏感）、`has_json_extension`、`path_entry_exists`。
+- 知识 / 行为写入前检查路径身份碰撞与已占用 / 受保护文件，命中返回 `Corrupt`（不再覆盖）。
+- 损坏 / 错绑 / 重复的知识文件进入 `protected_paths`（加载跳过、永不覆盖、`clear_all` 解除）；行为文件遇错绑 / 重复 ID 整组 `blocked_ids` 失败关闭。
+- 快照新旧改为 `(绝对秒, 纳秒, 名称冲突序号, id)`，`_2` 不再压过毫秒更晚的快照；损坏候选 ID 本地钟面 DST 回拨取较晚、gap 返回 None。
+- staging `close()` 返回 `Result`：`flush` 失败向上报错并丢弃失败句柄；滚动 / `clear_all` 的关闭失败不再静默；`rollback_last` 关闭失败保留 `last_append`。
+- `fs4` 0.13 → **1.1.1**（`TryLockError`，仅 `WouldBlock` 映射 `Locked` / 诊断占用）；只读诊断共享锁改为只读打开锁文件（只读锁文件不再阻断 doctor）；
+  `sha2` 0.10 → **`=0.11.0`**；新增 SHA-256 已知答案向量测试。
+
+### 知识 / 检索 / 上下文
+
+- 外部向量维度：确认覆盖可用新维度替换条目自己的向量（`validate_vector_dimension_except(..., Some(doc_id))`）；新建才与全库比较；
+  `search` 对 `query_vector` 的维度校验在空查询与 `Bm25` 下也生效。
+- 检索先校验选项：`top_k == 0` / 非法 `namespace` / 空或非有限 `query_vector` 在空查询早退之前返回 `InvalidInput`。
+- 确认覆盖保留旧证据并与请求证据去重合并（清空请显式 `KnowledgeUpdate::evidence(vec![])`）。
+- `update_metadata` 改分类不能再绕过相似闸门：目标分类 + 同命名空间内再做 Jaccard 相似检查；同文检查补上同命名空间约束。
+- 恢复的超限上下文在下一次 `add` 先按当前上限规范化（淘汰 / 截断），调用后严格 `current_tokens <= max_tokens`；
+  新条目被立即淘汰时 `add` 返回 `Ok(false)` 并回滚本次淘汰。
+
+### doctor / 恢复
+
+- doctor 扩展名大小写不敏感；新增 `check_bound_json_files`（知识 `doc_id` / 行为 `behavior_id` 必须非空、与 `hashed_stem` 文件名一致、不重复）；
+  新增 `check_transactions`（遗留 `.agfm-clear-tx` 目录以 `transactions` 层报告不健康，只读）。
+- `recover_clear_transactions` / `rollback_clear_moves` 用 `file_type()` / `symlink_metadata` 区分 `NotFound` 与其它错误；`manifest.json` 只有 `NotFound`
+  才当作尚未移动；已提交事务清理失败不再忽略；`meta.json` 读取用 `NotFound` 分支；`clear_all` 的 staging 关闭失败清理事务壳并返回错误；
+  `MemoryHub::close` 向上返回 staging 的 `flush` 错误。
+
+### 未跟进（有意）
+
+- `config.rs` 默认值调参（60_000 / 0.55 / 0.1）——会改变 0.2.0 默认行为，留作单独决定。
+- 游戏线 `poisoned` 状态机——归路线图 0.8；`chrono → jiff` 迁移（`util::now_local` 返回类型变更）——0.3.0 破坏性变更候选。
+- 游戏语义（scope/holder/perspective/有效期/生命周期字段、Episode、graph、checkpoint、consolidation、GameMemory）不搬。
+
+### 兼容性 / 验证
+
+- 磁盘格式不变（`SCHEMA_VERSION` 仍为 2）；依赖变更见上。
+- `cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo run --example demo` 通过（Windows + Rust 1.100.1 stable）。
+- `cargo test`：**149** 项（43 单元 + 105 集成 + 1 文档）。新增 16 项：`tests/shared_core_regressions.rs` 12 项 + `util`/`staging` 单元 4 项；既有 133 项全通过。
+
+---
+
 ## agfm-core 0.2.0 — 2026-12-26 · OS 方向第一版：保护域（命名空间、能力令牌、访问审计）
 
 从插件线 `dsh-ai-for-memory`（对话隔离 / 单向授权 / hidden 提示 / 模型自述不是事实）与游戏线

@@ -110,18 +110,24 @@ fn rollback_clear_moves(
     let backup_dir = tx_dir.join("backup");
     for (index, original) in entries.iter().enumerate().rev() {
         let backup = backup_dir.join(format!("b{index}"));
-        if !backup.exists() {
-            continue;
+        match fs::symlink_metadata(&backup) {
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
         }
         let destination = workspace.join(original);
-        if destination.exists() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                format!(
-                    "回滚目标 {} 已存在，无法自动恢复事务备份",
-                    destination.display()
-                ),
-            ));
+        match fs::symlink_metadata(&destination) {
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!(
+                        "回滚目标 {} 已存在，无法自动恢复事务备份",
+                        destination.display()
+                    ),
+                ));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
         }
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
@@ -131,10 +137,13 @@ fn rollback_clear_moves(
     Ok(())
 }
 
-fn load_clear_manifest(tx_dir: &Path) -> Result<ClearTxManifest> {
+fn load_clear_manifest(tx_dir: &Path) -> Result<Option<ClearTxManifest>> {
     let path = tx_dir.join("manifest.json");
-    let bytes = fs::read(&path)
-        .map_err(|err| MemoryError::Corrupt(format!("读取 {} 失败: {err}", path.display())))?;
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
     let manifest: ClearTxManifest = serde_json::from_slice(&bytes)
         .map_err(|err| MemoryError::Corrupt(format!("解析 {} 失败: {err}", path.display())))?;
     if manifest.format != CLEAR_TX_FORMAT || manifest.version != CLEAR_TX_VERSION {
@@ -153,7 +162,7 @@ fn load_clear_manifest(tx_dir: &Path) -> Result<ClearTxManifest> {
             path.display()
         )));
     }
-    Ok(manifest)
+    Ok(Some(manifest))
 }
 
 /// 打开 workspace 时恢复中断的 clear_all 事务。
@@ -169,20 +178,29 @@ fn recover_clear_transactions(workspace: &Path) -> Result<()> {
     };
     let mut dirs = Vec::new();
     for entry in entries {
-        dirs.push(entry?.path());
+        let entry = entry?;
+        // 恢复扫描不能使用 Path::is_dir()：它把权限 / 共享冲突等 metadata 错误
+        // 当成“不是目录”并跳过事务。只有明确读到目录类型才入队。
+        if entry.file_type()?.is_dir() {
+            dirs.push(entry.path());
+        }
     }
     dirs.sort();
     for tx_dir in dirs {
-        if !tx_dir.is_dir() {
-            continue;
-        }
-        let manifest_path = tx_dir.join("manifest.json");
-        if !manifest_path.exists() {
-            // 清单是原子写的；没有清单的目录还没来得及移动任何数据。
-            let _ = fs::remove_dir_all(&tx_dir);
-            continue;
-        }
-        let manifest = load_clear_manifest(&tx_dir)?;
+        // 清单是原子写的；确认 NotFound 才能认定还没移动任何数据。权限 /
+        // 共享冲突等元数据错误不能当成“没有清单”，否则会先 open 成功，
+        // 下一次可读时却回滚并覆盖其间新写入。
+        let manifest = match load_clear_manifest(&tx_dir)? {
+            Some(manifest) => manifest,
+            None => {
+                match fs::remove_dir_all(&tx_dir) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
+                }
+                continue;
+            }
+        };
         if manifest.state == ClearTxState::Preparing {
             rollback_clear_moves(workspace, &tx_dir, &manifest.entries).map_err(|err| {
                 MemoryError::Io(std::io::Error::other(format!(
@@ -192,7 +210,11 @@ fn recover_clear_transactions(workspace: &Path) -> Result<()> {
             })?;
         }
         // committed 的数据已经不可见；preparing 已完整回滚。备份现在都只是垃圾。
-        let _ = fs::remove_dir_all(&tx_dir);
+        match fs::remove_dir_all(&tx_dir) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
     }
     let _ = fs::remove_dir(&tx_root);
     Ok(())
@@ -271,8 +293,12 @@ impl MemoryHub {
         let lock = WorkspaceLock::acquire(&workspace)?;
 
         let meta_path = workspace.join("meta.json");
-        if meta_path.exists() {
-            let bytes = fs::read(&meta_path)?;
+        let meta_bytes = match fs::read(&meta_path) {
+            Ok(bytes) => Some(bytes),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(err.into()),
+        };
+        if let Some(bytes) = meta_bytes {
             let mut meta: Value = serde_json::from_slice(&bytes).map_err(|err| {
                 MemoryError::Corrupt(format!("解析 {} 失败: {err}", meta_path.display()))
             })?;
@@ -834,7 +860,7 @@ impl MemoryHub {
         fs::create_dir_all(&tx_root)?;
         let tx_dir = loop {
             let candidate = tx_root.join(util::unique_hex(16));
-            if !candidate.exists() {
+            if !candidate.try_exists()? {
                 break candidate;
             }
         };
@@ -864,7 +890,12 @@ impl MemoryHub {
         util::write_json_atomic(&manifest_path, &manifest)?;
 
         // staging 可能持有当前文件句柄；Windows 上重命名目录前必须先关闭。
-        self.staging.close();
+        if let Err(err) = self.staging.close() {
+            // 此时尚未移动任何业务路径；清掉刚建的事务壳，避免留下无备份的 Preparing 事务。
+            let _ = fs::remove_dir_all(&tx_dir);
+            let _ = fs::remove_dir(&tx_root);
+            return Err(err);
+        }
         let backup_dir = tx_dir.join("backup");
         for (index, original) in entries.iter().enumerate() {
             let source = self.workspace.join(original);
@@ -970,8 +1001,7 @@ impl MemoryHub {
 
     /// 显式关闭：刷新流水文件句柄。之后可继续使用该实例（会自动重新打开）。
     pub fn close(&mut self) -> Result<()> {
-        self.staging.close();
-        Ok(())
+        self.staging.close()
     }
 }
 

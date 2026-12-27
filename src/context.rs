@@ -107,12 +107,15 @@ impl ContextWindow {
             eviction_ratio,
             state: ContextState::default(),
         };
-        if window.path.exists() {
-            let bytes = fs::read(&window.path)?;
-            let state = parse_state_bytes(&bytes).map_err(|err| {
-                MemoryError::Corrupt(format!("解析 {} 失败: {err}", window.path.display()))
-            })?;
-            window.state = normalize_state(state);
+        match fs::read(&window.path) {
+            Ok(bytes) => {
+                let state = parse_state_bytes(&bytes).map_err(|err| {
+                    MemoryError::Corrupt(format!("解析 {} 失败: {err}", window.path.display()))
+                })?;
+                window.state = normalize_state(state);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
         }
         Ok(window)
     }
@@ -200,15 +203,34 @@ impl ContextWindow {
         true
     }
 
-    /// 往上下文窗口追加一条内容；`text` 为空返回 `Ok(false)`。
+    /// 把恢复 / 重开后遗留的超限窗口按当前上限规范化；单条超大条目按当前上限截断。
+    fn normalize_oversized(&mut self) {
+        while self.state.current_tokens > self.max_tokens && self.state.entries.len() > 1 {
+            if !self.evict_once() {
+                break;
+            }
+        }
+        if self.state.current_tokens > self.max_tokens && self.state.entries.len() == 1 {
+            let entry = &mut self.state.entries[0];
+            let fitted = fit_entry(&entry.text, self.max_tokens);
+            entry.tokens = entry_tokens(&fitted);
+            entry.text = fitted;
+            self.recount();
+        }
+    }
+
+    /// 往上下文窗口追加一条内容；`text` 为空或新条目被立即淘汰时返回 `Ok(false)`。
     pub fn add(&mut self, text: &str, source: &str) -> Result<bool> {
         if text.is_empty() {
             return Ok(false);
         }
         let previous = self.state.clone();
+        self.normalize_oversized();
+        let normalized = self.state.clone();
         let formatted = format!("[{source}] {text}");
         let fitted = fit_entry(&formatted, self.max_tokens);
         let tokens = entry_tokens(&fitted);
+        let timestamp = util::now_timestamp();
 
         while self.state.current_tokens + tokens > self.max_tokens && !self.state.entries.is_empty()
         {
@@ -217,9 +239,9 @@ impl ContextWindow {
             }
         }
         self.state.entries.push(ContextEntry {
-            timestamp: util::now_timestamp(),
+            timestamp: timestamp.clone(),
             source: source.to_string(),
-            text: fitted,
+            text: fitted.clone(),
             tokens,
         });
         self.state.current_tokens += tokens;
@@ -227,6 +249,15 @@ impl ContextWindow {
             if !self.evict_once() {
                 break;
             }
+        }
+        let retained = self.state.entries.last().is_some_and(|entry| {
+            entry.timestamp == timestamp && entry.source == source && entry.text == fitted
+        });
+        if !retained {
+            // 新条目在本次批淘汰中被丢弃：不留下为它清除旧条目的副作用，并如实返回 false。
+            self.state = normalized;
+            self.commit(previous)?;
+            return Ok(false);
         }
         self.commit(previous)?;
         Ok(true)

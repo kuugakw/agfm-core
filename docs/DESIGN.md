@@ -24,6 +24,8 @@
 0.2.0 起增加 **OS 方向**：agfm-core 是宿主无关的通用记忆内核（插件线面向 DSH、游戏线面向游戏）。
 第一块落地的是**保护域**（命名空间 + 能力令牌 + 访问审计）；来源与后续路线图见
 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
+0.2.1 起把游戏线对与 core 共用的通用模块（staging / context / knowledge / snapshot / behavior / doctor / util / lock）
+做的加固回灌过来；共享模块清单、回灌约定与未跟进差异见 [`SHARED_CORE.md`](SHARED_CORE.md)。
 
 ### 非目标（v0.1）
 
@@ -332,10 +334,10 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 
 ## 6. 测试策略
 
-- 单元测试贴着实现（39）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
+- 单元测试贴着实现（43）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（93）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（105）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -346,6 +348,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   跨命名空间冲突隔离与 `doc_id` 全局唯一、权利分离与蕴含、令牌校验 / 撤销 / 过期 / 篡改、重开保留与 secret 不落盘、
   审计、`clear_all` 保留保护配置、doctor 的 `access` 层与 fail-closed、v1 → v2 迁移、CLI 的 namespace / capability /
   `--token` / `--namespace` / `hidden` JSON。
+- 共同底座回灌（0.2.1 新增 `tests/shared_core_regressions.rs` 12 项 + `util` / `staging` 单元 4 项）：损坏 / 错绑 / 碰撞文件拒绝覆盖、
+  确认覆盖改自己的向量维度、检索选项先校验、超限上下文规范化、证据合并、doctor 的 ID↔文件名绑定与事务目录、只读锁文件、
+  长文件名有界、快照绝对时间排序、改分类相似闸门。详见 [`SHARED_CORE.md`](SHARED_CORE.md)。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
 - 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README 里的较长代码块目前由人工检查，
   没有接进 `cargo test`。
@@ -363,4 +368,4 @@ OS 职责顺序与来源映射见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6。简
 6. **配额 / 批事务 / poisoned（0.8）**：每命名空间配额、批量写原子回滚、回滚失败后拒绝继续写（游戏线 + 插件）。
 7. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 8. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 133 项测试 / demo；macOS 未验证。
+9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 149 项测试 / demo；macOS 未验证。

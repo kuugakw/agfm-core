@@ -1,0 +1,110 @@
+# 共同底座：agfm-core 与 ai-game-for-memory 的共享引擎层
+
+> 面向维护者。`agfm-core` 与游戏线 `ai-game-for-memory` 从同一套 Rust 通用引擎派生，有十几个文件级的“共同底座”。
+> 本文记录这套共享模块的现状、0.2.1 从游戏线回灌的通用修复，以及哪些差异是**有意保留**的。
+>
+> 对账基线（2026-12-27）：游戏线 `df075b2`（0.8.1 之后、含未发布改动的工作树提交），core 基线 0.2.0（`6608c54`）。
+> 反哺方向与路线图见 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
+
+## 1. 哪些是共用的
+
+两个仓库各自独立发布（不同 crate 名、不同仓库），**没有共享 crate**；共同底座是“同源派生、逐文件演进”的两份拷贝。
+按 0.2.0 时的对账，共享模块可分三类：
+
+| 类别 | 模块 | 状态 |
+|---|---|---|
+| 仍基本同源 | `archival.rs`（完全一致）、`text.rs`（仅测试措辞不同）、`error.rs` / `model.rs`（core 只多了 `PermissionDenied` 与 lint 标注） | 无需动作 |
+| 分叉，但游戏线含**通用**修复 | `util.rs`、`lock.rs`、`staging.rs`、`context.rs`、`snapshot.rs`、`behavior.rs`、`decision.rs`、`doctor.rs`、`knowledge.rs`、`hub.rs` | **0.2.1 已回灌通用部分**（见 §2） |
+| 游戏语义 / 游戏接入 | `episode.rs`、`graph.rs`、`lifecycle.rs`、`checkpoint.rs`、`consolidation.rs`、`game/*`、`bridge/` | 不照搬；对应的通用化在路线图 0.3–0.7 |
+
+core 独有的 `access.rs`（0.2.0 保护域）不在游戏线里；游戏线无需回灌它。
+
+## 2. 0.2.1 从游戏线回灌的通用修复
+
+全部去掉游戏语义（Episode、视角、有效期、生命周期字段、GameMemory…），只保留“任何使用这套 JSON 引擎的宿主都会踩到”的修复。
+来源是游戏线 0.2.1–0.8.x 之间的加固提交（`b993f0c`、`8e59166`、`2b3e21e`、`5d7a797`、`bd329a7` 等）。
+
+### 文件与持久化安全（`util.rs` / `lock.rs` / `behavior.rs` / `snapshot.rs` / `decision.rs`）
+
+- **只把 `NotFound` 当不存在**：`read_json_file`、snapshot / staging / context / hub 的读取不再用 `Path::exists()` 把权限 / 共享冲突等
+  元数据错误吞成“没有文件”。
+- **长文件名有界**：`safe_stem` 最多 223 字节、`hashed_stem` 最多 250 字节（加 `.json` ≤ 255），仍以原始 ID 的 8 位哈希结尾并保持区分度；
+  原子写的临时文件名不再拼接目标文件名（长目标名不再卡在临时文件阶段）。
+- **Windows 设备名**：`CON / PRN / AUX / NUL / COM1–9 / LPT1–9`（不区分大小写）经 `safe_stem` 时自动哈希，不再变成设备。
+- **路径身份**：`util::path_identity` 在 Windows / macOS 上按大小写不敏感比较；`has_json_extension` 大小写不敏感；
+  `path_entry_exists` 区分 `NotFound` 与其它元数据错误。
+- **哈希碰撞 / 占用拒绝**：`KnowledgeStore::upsert_doc` 与 `BehaviorStore::commit_change` 在新写入前检查目标路径是否已被其它 ID 占用
+  （哈希碰撞或受保护文件），命中返回 `MemoryError::Corrupt`，不再覆盖原文件。
+- **损坏 / 错绑文件保护**：`knowledge/` 里 JSON 损坏、`doc_id` 与文件名不匹配或重复的文件进入 `protected_paths`，加载时跳过但**永不覆盖**；
+  `clear_all` 才清掉并解除保护。行为文件遇到错绑 / 重复 ID 时整组 `blocked_ids` 失败关闭（不挑其中一份）。
+- **快照排序按绝对时刻**：`recency_key` 改为 `(绝对秒, 纳秒, 名称冲突序号, id)`；同名 `_2` 不再压过毫秒更晚的快照；
+  损坏候选只有 ID 时的本地钟面解析在 DST 回拨取较晚实例、gap 返回 `None`（保守报损坏，不选旧快照）。
+- **staging `close()` 返回 `Result`**：`flush` 失败不再被吞掉，失败句柄被丢弃；滚动边界与 `clear_all` 的关闭失败会向上返回；
+  `rollback_last` 关闭失败时保留 `last_append` 供重试。
+- **`fs4` 1.1.1**：锁 API 迁移到 `TryLockError`（只有 `WouldBlock` 映射为 `Locked` / 诊断占用）；只读诊断的共享锁改为只读打开锁文件，
+  只读目录 / 只读锁文件也能体检。`sha2` 升到 `=0.11.0`（与游戏线一致，仍兼容 Rust 1.85）。
+- **SHA-256 已知答案向量**：新增标准 KAT 测试。
+
+### 知识层（`knowledge.rs`）
+
+- **外部向量维度校验时机**：确认覆盖已有条目时允许替换它自己的向量维度（`validate_vector_dimension_except(..., Some(doc_id))`）；
+  真正新建时才与全库比较；`search` 在空查询与 `Bm25` 模式下也校验 `query_vector` 的维度（不再绕过校验）。
+- **检索参数先校验**：`top_k == 0`、非法 `namespace`、空 / 非有限 `query_vector` 在空查询早退之前就返回 `InvalidInput`。
+- **确认覆盖保留证据**：`updated_doc` 不再用请求里的 `evidence` 整条替换，而是保留旧证据并与新证据去重合并；
+  要清空请显式 `KnowledgeUpdate::evidence(vec![])`（`remember` 的文档同步更新）。
+- **改分类不能绕过相似闸门**：`update_metadata` 把条目移入目标分类时，除同文拒绝外，还在同命名空间 + 目标分类内做
+  Jaccard 相似检查（≥ `conflict_threshold` 拒绝）；同文检查补上同命名空间约束（之前跨命名空间的同文会误判）。
+
+### 上下文（`context.rs`）
+
+- **恢复后的超限窗口会规范化**：带更小 `max_tokens` 重开、旧窗口超限时，下一次 `add` 先把旧条目按当前上限淘汰 / 截断，
+  保证调用后 `current_tokens <= max_tokens`（此前只有上限更大时才安全）。
+- `add` 在“新条目被本次淘汰立即丢弃”时返回 `Ok(false)`，并回滚本次淘汰的副作用（游戏线按重要度淘汰；core 当前按最旧淘汰，
+  等 0.3 生命周期落地后再接重要度优先级）。
+
+### 体检（`doctor.rs`）
+
+- 扩展名比较大小写不敏感。
+- 新增 `check_bound_json_files`：`knowledge/*.json` 的 `doc_id` 与 `behavior_id` 必须非空、与 `hashed_stem` 文件名一致、不能重复；
+  读盘加载会拒绝的“错绑文件”现在体检也能报出。
+- 新增 `check_transactions`：遗留的 `.agfm-clear-tx/<tx>/manifest.json` 会以 `transactions` 层报告为不健康（只读，不代为恢复）。
+- 文档补充只读锁的边界：锁文件不存在时不创建它，与首次 `open` 存在窄竞态。
+
+### 恢复与清空（`hub.rs`）
+
+- `recover_clear_transactions` / `rollback_clear_moves` 用 `file_type()` / `symlink_metadata` 而非 `is_dir()` / `exists()`：
+  权限 / 共享冲突错误不再被当成“没有事务 / 不是目录”而跳过。
+- `manifest.json` 只有确认 `NotFound` 才当作“还没来得及移动数据”；其它错误向上返回；清理已提交事务的 `remove_dir_all` 失败不再忽略。
+- `meta.json` 读取用 `fs::read` 的 `NotFound` 分支判断“首次创建”；`clear_all` 的事务目录名用 `try_exists()?`；
+  `staging.close()` 在移动业务路径前失败时清掉刚建的事务壳并返回错误。
+- `MemoryHub::close` 把 staging 的 `flush` 错误向上返回。
+
+### 未变（有意）
+
+- `archival.rs` 完全同源，未改。
+- `config.rs` 的默认值调参（游戏线把 `context_max_tokens` 调成 60_000、`conflict_threshold` 0.55、`hybrid_vector_weight` 0.1，
+  来自与插件的对照）**没有跟进**：它会改变 0.2.0 用户的检索 / 上下文默认行为，留作单独的调参决定。
+- 游戏线的 `poisoned` 状态机（回滚失败后拒绝后续写入直到重开）没有回灌：它牵涉每个写 API 的前置检查，按路线图 0.8 的
+  “配额 / 批量事务 / poisoned 隔离”整体设计；本轮只吸收了失败不再被静默吞掉的恢复路径修复。
+- 游戏线的 `chrono → jiff` 迁移没有做：`util::now_local()` 的公开返回类型会变，属于 0.3.0 的破坏性变更候选
+  （游戏线给出的动因是 chrono 不再维护，RUSTSEC-2026-0543 为 INFO，不是漏洞）。
+- 游戏语义 `scope / holder / perspective / uncertainty / valid_from / valid_until`、`lifecycle` 字段、`Episode`、`graph`、
+  `checkpoint`、`consolidation`、`GameMemory` 均未搬入 core；它们的通用化按 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6 的路线图推进
+  （0.3 生命周期 → 0.4 Episode → 0.5 关系图 → 0.6 检查点 → 0.7 协议 → 0.8 配额 / poisoned）。
+
+## 3. 回灌约定（以后怎么保持同步）
+
+1. **判定标准**：改动若不提游戏概念（NPC / 视角 / 回合 / 存档…），就是候选的通用修复；先看它是否修的是两个仓库共有的文件
+   （上表第二类），是则回灌 core。
+2. **回灌要带回归测试**：从游戏线测试里剥掉游戏 API，适配 core 的公共 API；本轮新增 `tests/shared_core_regressions.rs` 12 项。
+3. **core 的 OS 方向能力（0.2.0 起）不回灌游戏线**：`access.rs`、命名空间 / 能力令牌是 core 独有的保护域；游戏线将来如需使用应显式依赖。
+4. **每次发版前对账**：`git log --since=<上次对账> -- <共享模块>` 检查游戏线的新通用修复；这份文档的基线随版本更新。
+
+## 4. 本轮回归覆盖
+
+`tests/shared_core_regressions.rs`（12 项）：损坏知识文件不被覆盖、哈希碰撞拒写（知识 + 行为）、确认覆盖改自己的向量维度、
+空查询 / `Bm25` 的选项校验、超限上下文下一次 `add` 规范化、确认覆盖合并证据、重复知识 / 行为文件 fail-closed 且 doctor 报告、
+doctor 报告未恢复事务目录、只读锁文件不阻断只读 doctor、长名称（快照 / 知识 / 行为）文件名有界、快照按绝对时刻排序、
+改分类不能绕过相似闸门（含跨命名空间隔离）。
+
+加上单元测试新增：`util` 的 SHA-256 KAT、Windows 设备名、长 stem 有界（3 项）与 `staging` 的 flush 失败（1 项）。

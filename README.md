@@ -1,9 +1,9 @@
 # AGFM Core
 
 [![tests](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml)
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/Rust-1.85.1%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.2.0-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.0)
+[![Release](https://img.shields.io/badge/release-0.2.1-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1)
 [![crates.io](https://img.shields.io/crates/v/agfm-core.svg)](https://crates.io/crates/agfm-core)
 
 > 给**本地 / 离线 AI 应用与 Agent**用的通用分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
@@ -16,9 +16,11 @@
 
 **仓库**：<https://github.com/kuugakw/agfm-core> · **crate**：`agfm-core` · **库导入名**：`agfm_core` · **命令行**：`agfm`
 
-> 本版是 **AGFM Core 0.2.0**（OS 方向第一版：保护域），从 `ai-game-for-memory 0.1.2` 的通用引擎派生，在本仓库独立演进。原仓库与原包继续保留，两条线并行开发。`main` 是 Rust 主线；冻结的 Python 原型保留在 `prototype` 分支，只作参考、不再更新。
+> 本版是 **AGFM Core 0.2.1**（OS 方向第一版保护域 + 共同底座对齐），从 `ai-game-for-memory 0.1.2` 的通用引擎派生，在本仓库独立演进。原仓库与原包继续保留，两条线并行开发。`main` 是 Rust 主线；冻结的 Python 原型保留在 `prototype` 分支，只作参考、不再更新。
 >
 > 0.2.0 的磁盘 schema 从 **1 升为 2**（知识带 `namespace`、新增 `access/`）。打开 v1 workspace 会自动迁移；升级前请备份。为什么从插件线与游戏线吸收这些，见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
+>
+> 0.2.1 把游戏线对**共同底座**（staging / context / knowledge / snapshot / behavior / doctor / util / lock 等共享模块）做的通用加固回灌 core；共享模块清单与剩余差异见 [`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)。
 
 ---
 
@@ -209,8 +211,8 @@ cargo run --example demo
 ### 作为命令行工具使用
 
 ```bash
-# 从 crates.io 安装 v0.2.0（仓库根目录也可用 cargo install --path .）
-cargo install agfm-core --version 0.2.0 --locked
+# 从 crates.io 安装 v0.2.1（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.2.1 --locked
 
 agfm -w project_001_memory stage action "打开设置页" --source app_loop
 agfm -w project_001_memory archive
@@ -361,10 +363,10 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 - 没有实际变化时原样返回且不增加 `revision`；有变化时原子写回、`revision + 1`、追加一条
   `changes.reason = "metadata_updated"`，并重建分类 / 标签 / 向量索引；
 - 校验全部在写盘前完成：空分类、越界置信度、空 / 非有限 / 错维外部向量、无此 `doc_id` 都返回错误且不改内存；
-  把条目移入已有规范化同文条目的分类也会被拒绝；
+  把条目移入已有规范化同文条目的分类会被拒绝；移入后与目标分类已有条目相似度 ≥ 阈值（同命名空间内）同样拒绝，改分类不能绕过相似闸门；
 - 正文、`doc_id`、`created_at` 不变；改正文仍走 `remember` 的冲突确认 / 覆盖路径。
 
-**冲突与更新闸门**（默认 `conflict_threshold = 0.6`，按同分类 token 集合的 Jaccard 相似度）
+**冲突与更新闸门**（默认 `conflict_threshold = 0.6`，按同命名空间 + 同分类 token 集合的 Jaccard 相似度）
 
 | 情况 | 未 `confirm` | `confirm = true` |
 |---|---|---|
@@ -377,6 +379,8 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 规范化比较使用 NFKC + 小写 + 压缩空白；相似度只管“像到需要问一下”，被拦下的写入不会留任何痕迹。
 `conflict_threshold = 0` 只关闭“相似但不相同”的拦截，同分类规范化完全相同仍然去重。
 `Unchanged` 只按正文判断：它不会应用本次请求里的 `verified / provenance / source / tags / evidence` 等元数据修改。
+`confirm = true` 的覆盖会按请求写回其它元数据，但已有 `evidence` 保留并与请求证据去重合并；
+要清空证据请用 `update_knowledge_metadata(doc_id, KnowledgeUpdate::new().evidence(vec![]))`。
 已有条目要升级确认状态可用 `confirm_knowledge`（只改验证状态与确认来源），或通过上面的
 `update_knowledge_metadata` 显式更新任意受支持的元数据。
 `confirm` 的语义是“批准覆盖冲突报告里返回的那条已有知识”，不是跳过所有校验：空文本、空分类、越界
@@ -611,7 +615,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 `agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.2.0 起 core 的 schema 为 2**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
 
-- **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.0"`，代码里的 `use ai_game_for_memory::...` 改为
+- **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.1"`，代码里的 `use ai_game_for_memory::...` 改为
   `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
 - **命令行**：二进制仍叫 `agfm`，环境变量仍是 `AGFM_WORKSPACE`，子命令与 JSON 输出不变。
 - **默认数据目录**：从 `ai_game_for_memory_data/` 改为 `agfm_core_data/`。旧目录不会被自动移动；用
@@ -650,7 +654,7 @@ cargo test
 cargo run --example demo
 ```
 
-测试共 **133** 项：39 个单元测试 + 93 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / 访问控制 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
+测试共 **149** 项：43 个单元测试 + 105 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / 访问控制 / 共同底座回归 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
 
 - 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
 - 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；
@@ -664,6 +668,10 @@ cargo run --example demo
   `write`/`confirm` 蕴含 `read` 但互不包含、令牌签发校验与去重、撤销幂等、过期 / 篡改 / 无效令牌拒绝、重开保留与 secret 不落盘、
   审计事件与“不含 secret / 正文”、`clear_all` 保留保护状态、doctor 的 `access` 层与 fail-closed、v1 → v2 迁移、
   以及 `namespace` / `capability` / `--token` / `--namespace` / `hidden` JSON 的 CLI 端到端。
+- **共同底座回灌（0.2.1，新增 16 项）**：`tests/shared_core_regressions.rs` 12 项——损坏知识文件不被覆盖、哈希碰撞拒写（知识 + 行为）、
+  确认覆盖改自己的向量维度、空查询 / `Bm25` 的选项校验、超限上下文下一次 `add` 规范化、确认覆盖合并证据、重复知识 / 行为文件
+  fail-closed 且 doctor 报告、doctor 报告未恢复事务目录、只读锁文件不阻断只读 doctor、长名称文件名有界、快照绝对时间排序、
+  改分类不能绕过相似闸门；另有 `util` 的 SHA-256 KAT / Windows 设备名 / 长 stem 有界与 `staging` flush 失败 4 项单元测试。
 
 CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 
@@ -699,7 +707,9 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 
 OS 方向的来源分析、已吸收的机制与完整路线图见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
 设计取舍的详细解释见 [`docs/DESIGN.md`](docs/DESIGN.md)；版本变化见 [`CHANGELOG.md`](CHANGELOG.md)；
-本版发布说明见 [`docs/release-notes-agfm-core-v0.2.0.md`](docs/release-notes-agfm-core-v0.2.0.md)。
+本版发布说明见 [`docs/release-notes-agfm-core-v0.2.1.md`](docs/release-notes-agfm-core-v0.2.1.md)；
+上一版见 [`docs/release-notes-agfm-core-v0.2.0.md`](docs/release-notes-agfm-core-v0.2.0.md)。
+共同底座的共享模块清单与回灌约定见 [`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)。
 
 ---
 

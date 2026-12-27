@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Datelike, Timelike};
+use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -96,7 +96,7 @@ impl SnapshotStore {
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().is_none_or(|ext| ext != "json") {
+            if !util::has_json_extension(&path) {
                 continue;
             }
             let Some(stem) = path.file_stem() else {
@@ -139,7 +139,7 @@ impl SnapshotStore {
         );
         let mut snapshot_id = base_id.clone();
         let mut suffix = 1u32;
-        while self.path_for(&snapshot_id).exists() {
+        while self.path_for(&snapshot_id).try_exists()? {
             suffix += 1;
             snapshot_id = format!("{base_id}_{suffix}");
         }
@@ -169,10 +169,11 @@ impl SnapshotStore {
             return Ok(None);
         }
         let path = self.path_for(snapshot_id);
-        if !path.exists() {
-            return Ok(None);
-        }
-        let bytes = fs::read(&path)?;
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
         match serde_json::from_slice::<Snapshot>(&bytes) {
             Ok(snapshot) => Ok(Some(snapshot)),
             Err(err) => Err(MemoryError::Corrupt(format!(
@@ -187,15 +188,15 @@ impl SnapshotStore {
         if id_or_name.is_empty() {
             return Ok(None);
         }
-        if is_safe_snapshot_id(id_or_name) && self.path_for(id_or_name).exists() {
+        if is_safe_snapshot_id(id_or_name) && self.path_for(id_or_name).try_exists()? {
             return Ok(Some(id_or_name.to_string()));
         }
         let ids = self.ids()?;
         let name_stem = util::safe_stem(id_or_name, "snapshot");
-        let mut by_name: Option<(String, u32, String)> = None;
-        let mut by_prefix: Option<(String, u32, String)> = None;
-        let mut blocked_name: Option<((String, u32, String), String)> = None;
-        let mut blocked_prefix: Option<((String, u32, String), String)> = None;
+        let mut by_name: Option<RecencyKey> = None;
+        let mut by_prefix: Option<RecencyKey> = None;
+        let mut blocked_name: Option<(RecencyKey, String)> = None;
+        let mut blocked_prefix: Option<(RecencyKey, String)> = None;
         for id in &ids {
             let prefix_match = id.starts_with(id_or_name);
             let family_match =
@@ -233,19 +234,19 @@ impl SnapshotStore {
                 by_prefix = Some(key);
             }
         }
-        if let Some((wall_time, ordinal, id)) = by_name {
-            let best_key = (wall_time, ordinal, id.clone());
+        if let Some((seconds, nanos, ordinal, id)) = by_name {
+            let best_key = (seconds, nanos, ordinal, id.clone());
             if let Some((blocked_key, message)) = blocked_name {
-                if blocked_key > best_key {
+                if blocked_may_be_newer(&blocked_key, &best_key) {
                     return Err(MemoryError::Corrupt(message));
                 }
             }
             return Ok(Some(id));
         }
-        if let Some((wall_time, ordinal, id)) = by_prefix {
-            let best_key = (wall_time, ordinal, id.clone());
+        if let Some((seconds, nanos, ordinal, id)) = by_prefix {
+            let best_key = (seconds, nanos, ordinal, id.clone());
             if let Some((blocked_key, message)) = blocked_prefix {
-                if blocked_key > best_key {
+                if blocked_may_be_newer(&blocked_key, &best_key) {
                     return Err(MemoryError::Corrupt(message));
                 }
             }
@@ -320,7 +321,7 @@ impl SnapshotStore {
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "json") {
+            if util::has_json_extension(&path) {
                 match fs::remove_file(&path) {
                     Ok(()) => removed += 1,
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -332,15 +333,44 @@ impl SnapshotStore {
     }
 }
 
-fn recency_key(snapshot: &Snapshot, id: &str) -> (String, u32, String) {
+/// 排序依次使用：绝对时刻的秒、绝对时刻的纳秒、同一名称族内的冲突序号、ID。
+///
+/// 文件名冲突序号只属于名称族内部，不能压过真实内嵌时间；否则同秒内较旧的 `_2`
+/// 会排在毫秒更晚的无后缀快照之前，ID 前缀 / 全量列表都会选错“最新”。
+type RecencyKey = (i64, u32, u32, String);
+
+fn recency_key(snapshot: &Snapshot, id: &str) -> RecencyKey {
     let info = snapshot_id_info(id);
     let ordinal = info.as_ref().map_or(1, |info| info.2);
-    let wall_time = DateTime::parse_from_rfc3339(&snapshot.timestamp)
-        .map(|time| time.naive_local().format("%Y%m%d%H%M%S").to_string())
-        .ok()
-        .or_else(|| info.map(|info| info.1))
-        .unwrap_or_default();
-    (wall_time, ordinal, id.to_string())
+    if let Ok(time) = DateTime::parse_from_rfc3339(&snapshot.timestamp) {
+        return (
+            time.timestamp(),
+            time.timestamp_subsec_nanos(),
+            ordinal,
+            id.to_string(),
+        );
+    }
+    if let Some(seconds) = info.as_ref().and_then(|info| local_wall_seconds(&info.1)) {
+        // ID-only 候选没有小数秒 / 偏移。秒内取最大的纳秒占位，排到有效快照之后；
+        // 宁可多报损坏，也不静默选到更旧的有效快照。
+        return (seconds, u32::MAX, ordinal, id.to_string());
+    }
+    (i64::MIN, 0, ordinal, id.to_string())
+}
+
+fn local_wall_seconds(wall: &str) -> Option<i64> {
+    if wall.len() != 14 || !wall.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let naive = chrono::NaiveDateTime::parse_from_str(wall, "%Y%m%d%H%M%S").ok()?;
+    // ID-only 候选没有偏移；按本地时区解析。DST 回拨的重复本地时刻显式取较晚实例，
+    // 不存在的时间（gap）返回 None，与排序的保守语义一致。
+    // 它仅用于给损坏旧候选保守排序，不用于正常时间戳解析。
+    match Local.from_local_datetime(&naive) {
+        chrono::LocalResult::Single(time) => Some(time.timestamp()),
+        chrono::LocalResult::Ambiguous(_, latest) => Some(latest.timestamp()),
+        chrono::LocalResult::None => None,
+    }
 }
 
 /// 从 `stem_YYYYMMDD_HHMMSS[_N]` 形式的快照 ID 解析名称主干、本地时间与数值序号。
@@ -373,10 +403,34 @@ fn snapshot_id_info(id: &str) -> Option<(&str, String, u32)> {
     None
 }
 
-fn recency_key_from_id(id: &str) -> Option<(String, u32, String)> {
+fn recency_key_from_id(id: &str) -> Option<RecencyKey> {
     let (_, wall_time, ordinal) = snapshot_id_info(id)?;
-    // 与有效快照的 recency_key 使用同一排序空间：创建时的本地墙上时间 + 数值序号 + id。
-    Some((wall_time, ordinal, id.to_string()))
+    // 与有效快照的 recency_key 使用同一排序空间：绝对秒 + 保守的秒内纳秒 + 名称冲突序号。
+    Some((
+        local_wall_seconds(&wall_time)?,
+        u32::MAX,
+        ordinal,
+        id.to_string(),
+    ))
+}
+
+/// 损坏候选只有 ID 的秒级本地钟面，没有内嵌小数秒。不同名称族的序号不能拿来证明
+/// “更旧”；同一秒只能保守地视为可能更新。同一名称族内序号就是名称冲突创建次序，
+/// 较低序号可确定为旧，避免较旧的同名坏文件阻断较新的有效快照。
+fn blocked_may_be_newer(blocked: &RecencyKey, best: &RecencyKey) -> bool {
+    if blocked.0 != best.0 {
+        return blocked.0 > best.0;
+    }
+    let (Some(blocked_info), Some(best_info)) =
+        (snapshot_id_info(&blocked.3), snapshot_id_info(&best.3))
+    else {
+        return true;
+    };
+    if blocked_info.0 == best_info.0 {
+        blocked.2 > best.2
+    } else {
+        true
+    }
 }
 
 fn is_safe_snapshot_id(id: &str) -> bool {
