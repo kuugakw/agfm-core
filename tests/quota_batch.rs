@@ -163,6 +163,35 @@ fn existing_state_above_a_new_quota_stays_readable_and_can_be_deleted() {
         .unwrap();
     assert_eq!(restored.checkpoint_id, checkpoint.checkpoint_id);
     assert!(hub.get_knowledge("after_cleanup").is_some());
+    assert_eq!(
+        hub.config().workspace_admission_bytes,
+        Some(before_checkpoint + 1)
+    );
+    // 运行时调整：非法值不改现状；None 关闭后可写；重新设到当前占用后又拒绝增长。
+    assert!(matches!(
+        hub.set_workspace_admission_bytes(Some(0)),
+        Err(MemoryError::Config(_))
+    ));
+    assert_eq!(
+        hub.config().workspace_admission_bytes,
+        Some(before_checkpoint + 1)
+    );
+    assert!(matches!(
+        hub.remember(RememberRequest::new("超线仍拒绝", "lore").doc_id("still_blocked")),
+        Err(MemoryError::QuotaExceeded(_))
+    ));
+    hub.set_workspace_admission_bytes(None).unwrap();
+    assert_eq!(hub.config().workspace_admission_bytes, None);
+    hub.remember(RememberRequest::new("运行时可写", "lore").doc_id("runtime"))
+        .unwrap();
+    assert!(hub.get_knowledge("runtime").is_some());
+    let runtime_limit = hub.workspace_usage().unwrap().total_bytes;
+    hub.set_workspace_admission_bytes(Some(runtime_limit))
+        .unwrap();
+    assert!(matches!(
+        hub.remember(RememberRequest::new("重新启用", "lore").doc_id("reenabled")),
+        Err(MemoryError::QuotaExceeded(_))
+    ));
 }
 
 #[test]

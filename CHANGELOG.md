@@ -4,6 +4,21 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 运行时启用 / 调整 workspace 写入门槛
+
+来源：上一提交的 workspace 高水位准入只能在构造 `Config` 或 CLI 环境变量时设定；长生命周期宿主要临时调高、
+调低或关闭门槛只能重建 Hub（会释放 workspace 锁并重建内存索引）。本次补当前句柄的运行时调整，不改变持久化策略。
+
+### 新增
+
+- `MemoryHub::set_workspace_admission_bytes(&mut self, limit: Option<u64>) -> Result<()>`：
+  `Some(bytes)` 启用 / 替换门槛，`None` 关闭；`Some(0)` 返回 `Config` 错误且旧门槛保持不变。成功只修改当前句柄的
+  `Config.workspace_admission_bytes`，立即影响后续增长性写入，不写盘、不持久化、不触发配额账本重算，也不改变
+  `QuotaPolicy`；重新打开仍以 `Config` / `AGFM_WORKSPACE_ADMISSION_BYTES` 为准。仍受 `ensure_usable` 约束。
+- 扩展现有 `quota_batch` 用例（总数仍 253）：门槛生效且当前占用已超限时，`Some(0)` 不改现状、增长仍被拒；
+  `None` 关闭后同一句柄写入成功；再设到当前 `workspace_usage().total_bytes` 后下一次增长又被拒绝。
+  fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
+
 ## 未发布 · passage 窗口分词索引缓存，跨查询复用
 
 来源：passage 结果 LRU 只复用相同 query / 选项的重复查询；换一个查询词仍会为所有命中过滤的文档重新切窗，
@@ -47,7 +62,7 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   临时增大占用）；之后增长性写入被拒绝。它与 `QuotaPolicy` 独立，不改变后者账本 / 协议 `get_quota` / 默认关闭行为。
 - CLI：`AGFM_WORKSPACE_ADMISSION_BYTES=<bytes>` 为 `agfm` 命令设置同一门槛；非整数 / 空值报配置错误，`0` 由配置
   校验拒绝。doctor 的只读诊断仍在构造 Hub 前执行。协议 v6 不加字段 / 命令；Rust 可用 `EngineMemory::open_with_config`
-  传入该 `Config`，CLI 之外的已打开 Hub 不提供运行时修改此门槛的方法。
+  传入该 `Config`，已打开的原生 Hub 可用 `set_workspace_admission_bytes` 运行时调整（见上一条）。
 - 扩展现有 `quota_batch` 与 CLI 集成用例（总数仍 253）：达到 `total_bytes` 时拒绝 remember 且无数据 / 批事务残留；
   超限下仍能读取；纯删除 batch 成功释放空间后恢复写入；线下创建检查点跨线后仍可默认保护式 restore 并保留数据；
   CLI 环境变量拒绝 JSON 错误与只读 recall 成功。Config 单元测试覆盖 `Some(0)` 拒绝与 builder 读回。

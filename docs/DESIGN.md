@@ -748,7 +748,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   remove* / unrelate / delete* / revoke / retire / archive / cleanup / clear_all / restore_* / set_quota_policy 不走
   门；`clear_context` 的默认自动快照走 create_snapshot。门槛是**高水位准入**：一次从线下开始的写入 / 事务复制副本 /
   快照可能跨线，之后增长写入被拒绝；不冒充硬上限、磁盘配额保留量或速率限制，也不改变 `QuotaPolicy` 的精确账本。
-  CLI 用 `AGFM_WORKSPACE_ADMISSION_BYTES` 设置；没有运行时修改门槛的 Hub / 协议方法。
+  CLI 用 `AGFM_WORKSPACE_ADMISSION_BYTES` 设置。`MemoryHub::set_workspace_admission_bytes(Option<u64>)` 在当前句柄
+  运行时替换（`ensure_usable`，拒绝 `Some(0)` 且保持旧值，`None` 关闭），只改 `self.config` 字段、不写盘、不重算账本，
+  后续检查立即读新值；协议仍无运行时设置命令，重开以 `Config` / 环境变量为准。
 - **批量写 / 删**：`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`；
   `BatchWrite::{Remember, RecordEpisode, RemoveKnowledge { doc_id }, RemoveEpisode { episode_id }, UpsertConcept(ConceptRequest),
   Relate(RelationRequest), RemoveConcept { concept_id }, Unrelate { relation_id }}`。知识与 Episode 逐条调用同一核心语义

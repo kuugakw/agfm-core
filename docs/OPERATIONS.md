@@ -130,6 +130,8 @@ my_workspace/
   放行的删除 / 清理 / 恢复路径见 [使用手册第 14 节](USAGE.md)。它是准入闸门：线下开始的一次写入 / 批事务备份 /
   快照副本仍可能跨线，不保证绝对不超；不会阻止 `remove*` / 删除型 `write_batch` / `full_cleanup` / `clear_all` /
   只读型恢复。`clear_context` 默认自动快照属于增长写入，需先释放空间或关闭自动快照。不改变 `QuotaPolicy` 的精确账本。
+  运行时可用 `MemoryHub::set_workspace_admission_bytes(Option<u64>)` 调整；`None` 关闭、`Some(0)` 为 `Config` 错误且
+  保持旧值；只影响当前句柄、不写盘、不持久化，重开仍以 `Config` / 环境变量为准。
 - 批量写 / 删（0.8，未发布）`MemoryHub::write_batch` 接受知识写入、Episode 记录、概念 upsert、关系 relate，以及按 ID 删除
   知识 / Episode / 概念 / 关系：批前把 `knowledge/`、`episodes/` 与 `graph/` 完整复制到
   `.agfm-batch-tx/<id>/backup`（清单 v2），写 `preparing` 清单后再改 live；全部成功写 `committed` 并清备份，任一条失败则恢复

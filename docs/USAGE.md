@@ -722,6 +722,9 @@ Ok(())
   **它是准入闸门而不是绝不超过的硬上限**：检查时低于门槛的一次写入 / 批事务 / 快照副本仍可能跨线；事务备份也计入
   后续测量的实际常规文件逻辑字节。已有数据仍可打开、读取与缩容；与 `QuotaPolicy` 的账本 / 协议 `get_quota` 独立。
   CLI 用环境变量 `AGFM_WORKSPACE_ADMISSION_BYTES=<bytes>` 设置；Rust 也可用 `EngineMemory::open_with_config` 传入。
+  已打开的 `MemoryHub` 可调用 `set_workspace_admission_bytes(Option<u64>)` 运行时启用 / 调整 / 关闭：`Some(0)` 是
+  `Config` 错误且旧值不变，`None` 关闭；成功只改当前句柄并立即作用于后续写入，不写盘、不持久化、不重算配额账本，
+  重新打开仍以 `Config` / CLI 环境变量为准。
 - **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
   `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest), RemoveKnowledge { doc_id }, RemoveEpisode { episode_id },
   UpsertConcept(ConceptRequest), Relate(RelationRequest), RemoveConcept { concept_id }, Unrelate { relation_id }}`，

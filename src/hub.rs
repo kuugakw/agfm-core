@@ -1096,6 +1096,21 @@ impl MemoryHub {
         crate::usage::measure(&self.workspace)
     }
 
+    /// 运行时启用、调整或关闭当前句柄的 workspace 高水位写入门槛。
+    ///
+    /// `None` 关闭；`Some(0)` 返回 `Config` 错误且当前门槛不变。成功后仅影响后续增长性写入，
+    /// 不写盘、不持久化、不改 `QuotaPolicy` 的精确账本；重新打开后仍以 `Config` / CLI 环境变量为准。
+    pub fn set_workspace_admission_bytes(&mut self, limit: Option<u64>) -> Result<()> {
+        self.ensure_usable()?;
+        if limit == Some(0) {
+            return Err(MemoryError::Config(
+                "workspace_admission_bytes 必须大于 0（None 表示关闭写入门槛）".into(),
+            ));
+        }
+        self.config.workspace_admission_bytes = limit;
+        Ok(())
+    }
+
     /// 在运行中替换写侧配额策略；不重写已有记录。
     ///
     /// 新上限低于当前使用量是合法的：已有数据仍可读取 / 删除，后续写入只在结果不超限时接受。
