@@ -7,6 +7,7 @@
 //! p50 / p95。写入耗时单独打印，不计入查询延迟。结束后删除临时 workspace。
 //! `conflict_threshold` 缺省 0.0（不启用相似冲突闸门）；传 0.6 可测默认策略，
 //! 此时每篇会额外带四个仅本篇出现的字母 token，避免合成语料互相要求 confirm。
+//! 本示例关闭 `search_cache_entries`，计时的是冷查询的候选评分 / 命中构造；预热也不会变成缓存命中。
 
 use std::env;
 use std::fs;
@@ -138,7 +139,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = TempWorkspace(
         env::temp_dir().join(format!("agfm-retrieval-bench-{}-{stamp}", process::id())),
     );
-    let config = Config::new(&workspace.0).with_conflict_threshold(conflict_threshold);
+    let config = Config::new(&workspace.0)
+        .with_conflict_threshold(conflict_threshold)
+        .with_search_cache_entries(0);
 
     let setup_started = Instant::now();
     let mut hub = MemoryHub::with_config(config)?;

@@ -250,7 +250,7 @@ cargo run --release --example retrieval_bench -- [docs] [queries] [top_k] [confl
 不同机器 / 负载不可直接比较）：2000 文档写入 19.04s；100 次查询、top_k=10 时 BM25 mean 3.11ms /
 p50 3.00ms / p95 3.58ms，向量 mean 3.64ms / p50 3.56ms / p95 4.14ms，
 hybrid mean 4.26ms / p50 4.18ms / p95 4.69ms。检索现在只为最终 top_k 命中构造 snippet 与正文克隆。
-这不是万级 / 十万级吞吐压测，也不代表外部 embedding 或真实语料。
+这不是持续吞吐压测，也不代表外部 embedding 或真实语料。
 
 附加的一次性万级查询冒烟：`cargo run --release --example retrieval_bench --locked -- 10000 50 10`。
 同一台机器、release 的一次观测为建库（逐条 remember，含写入与冲突闸门）359.53s；50 次查询、top_k=10：
@@ -270,6 +270,11 @@ Jaccard；阈值 0 仍跳过相似检测。基准第 4 参数可传 `0.6` 跑默
 `needs_confirmation`，阈值 > 0 时每篇额外带四个仅本篇出现的字母 token，因此不能直接与默认 0.0 语料比较。
 一次 `2000 100 10 0.6`：2000 条建成、setup 13.78s（前一次 17.63s）；该次查询 BM25 mean 3.48ms / p95 4.47ms、
 向量 4.01 / 4.59ms、hybrid 4.54 / 4.83ms。主机负载会造成波动，只作观测。
+示例现在显式 `with_search_cache_entries(0)`，避免 warmup 的重复查询在正式计时里变成 LRU 命中；上段是关闭缓存后的冷查询。
+同配置一次 `10000 50 10 0.6`：10000 条建成、setup **153.11s**；50 次冷查询、top_k=10、空结果 0、每模式返回 500 条：
+BM25 mean 25.68ms / p50 26.99 / p95 28.26ms，向量 21.45 / 21.32 / 22.36ms，hybrid 25.28 / 25.17 / 26.10ms。
+同主机另一次开启 LRU 的运行 setup=162.62s（建库不做检索，不受缓存影响，只是负载波动）。这些是默认 0.6 阈值下的一次
+合成语料观测，不能与更早 0.0 阈值或不同负载的建库数字严格比较，也不是十万级 / SLA / 吞吐承诺。
 
 ---
 

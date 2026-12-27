@@ -4,6 +4,18 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 检索基准关闭结果缓存并补万级默认阈值观测
+
+- `examples/retrieval_bench.rs` 显式 `.with_search_cache_entries(0)`：示例先跑 10 次 warmup，再对相同查询序列计时；
+  默认 LRU 会让部分正式计时变成缓存命中，因此关闭缓存，所有延迟都测冷查询的候选评分 / 命中构造。LRU 语义另由测试覆盖。
+- Windows + Rust 1.100.1 release 一次 `10000 50 10 0.6`（LRU 关闭）：10000 条建成、setup **153.11s**；
+  50 次冷查询、top_k=10、空结果 0、每模式返回 500 条：BM25 mean 25.68ms / p50 26.99 / p95 28.26ms，
+  向量 21.45 / 21.32 / 22.36ms，hybrid 25.28 / 25.17 / 26.10ms。
+- 同主机另一次开启 LRU 的 warmup 重复查询运行 setup=162.62s（setup 不做检索、不受缓存影响，仅显示负载波动）。
+  更早默认阈值 0.0 的 10k 建库观测为 359.53s → 200.16s；这些都是不同时间 / 主机负载下的单次合成语料观测，
+  不能作为固定提速、生产 SLA 或十万级 / 外部 embedding / 真实语料验证。
+- 仅改基准配置与 docs，不改运行时 API / 默认缓存 / 协议 / 版本 / 测试断言；验证 fmt / clippy / 253 测试 / 文档链接 / demo 通过。
+
 ## 未发布 · 中断事务残留年龄与阈值告警
 
 来源：`doctor` 能报告未恢复的 `.agfm-restore-tx` / `.agfm-clear-tx` / `.agfm-batch-tx`，但此前所有残留
