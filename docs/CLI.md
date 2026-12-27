@@ -4,17 +4,13 @@
 > 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
 > [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
 
-**状态约定**：未标注的命令和参数属于已发布的 **0.2.1**；标有 **0.3 / 0.4 / 0.5 / 0.6 预览**的内容只在 `main` 上，
-未随 crates.io 0.2.1 或 GitHub Release `agfm-core-v0.2.1` 发布。
-0.7 的独立协议包见 [协议参考](PROTOCOL.md)；0.8 的 `QuotaPolicy`、`write_batch` 与 poisoned 加固是 Rust API，
-不新增配额 / 批写 CLI 参数或命令（CLI 超配额时仍以普通错误退出并显示“超出配额”）；0.8 另提供只读 `usage`
-命令观测整个 workspace 的实际占用。
+**状态约定**：0.2.1 是历史发布；0.3.0–0.7.0 已发布。下文标注 0.3.0–0.6.0 的 CLI 扩展已随对应版本发布；`main` 保留的 0.8 预览是 Rust API 与只读 `usage` 扩展，配额 / 批写不新增 CLI 参数或命令。
 
 ## 安装
 
 ```bash
-# 从 crates.io 安装 v0.2.1（仓库根目录也可用 cargo install --path .）
-cargo install agfm-core --version 0.2.1 --locked
+# 从 crates.io 安装 v0.7.0（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.7.0 --locked
 ```
 
 默认 workspace 是当前目录下的 `agfm_core_data/`。`-w / --workspace` 可放在子命令前后，也可用环境变量
@@ -88,9 +84,9 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 --clear-confidence / --tag / --clear-tags`；未传字段保持原值，`--tag` 传入时完整替换标签。
 `evidence` 与外部 `vector` 的更新使用 Rust API 的 `KnowledgeUpdate::evidence / vector / clear_vector`。
 
-## `main` 预览扩展（未发布）
+## 0.3.0–0.6.0 新增命令（已发布）
 
-以下命令、参数与权限扩展来自 `main` 上的 0.3 / 0.4 / 0.5 / 0.6 开发内容，不在已发布的 0.2.1 内。
+以下命令、参数与权限扩展来自 0.3.0–0.6.0，均已发布；0.2.1 的原有命令保持不变。
 
 ### 0.3 生命周期与回收
 
@@ -221,7 +217,7 @@ schema），再重新体检。它要求 workspace 已初始化，未初始化时
 
 - **0.2.1 已发布**：`remember / recall / knowledge list|get|confirm|update|remove` 可在令牌权利与命名空间范围内运行；
   `remember / recall / knowledge list` 另支持 `--namespace <NS>` 过滤（宿主全权时按命名空间筛选；带令牌时还需该命名空间在授权范围内）。
-- **`main` 预览新增**：`knowledge reinforce` 与 Episode / 概念图命令也接受令牌；
+- **0.3.0–0.6.0 新增**：`knowledge reinforce` 与 Episode / 概念图命令也接受令牌；
   `episode get|list|search|record|retract|correct|remove` 按事件命名空间校验；`graph concept … / graph relation … / graph associate`
   按概念 / 关系自身命名空间校验。
 - 宿主命令 `episode consolidate`、`lifecycle` 与 `checkpoint` 带令牌会被拒绝；其它非知识命令带令牌也会被拒绝

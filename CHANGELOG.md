@@ -1,7 +1,7 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。`未发布` 条目只存在于 `main`，**不在最新发布 0.2.1 内**；
-> 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
+> 按时间倒序记录全部变化。标注 `未发布` 的条目属于 **0.8 开发内容**，不在任何发布包内；
+> 最新发布版本是 **0.7.0**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.7.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
 ## 未发布 · 运行时启用 / 调整 workspace 写入门槛
@@ -1150,7 +1150,7 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
   （计数与隔离、超限旧数据可读可删、单条字节与更新拒绝、批成功 / 失败回滚、批长度 / 配额回滚后继续使用、doctor 报告）；
   `hub::poison_tests` 扩展到 close / clear_all / write_batch。
 
-## 未发布 · 0.7 版本化宿主协议（`main` 预览，未随 0.2.1 发布）
+## agfm-core 0.7.0 — 2026-12-27 · 版本化宿主协议
 
 来源：游戏线 `bridge` 的 `EngineEnvelope` / 命令适配器经验在 core 的通用化（路线图 0.7）。
 设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.15，协议契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)。
@@ -1179,8 +1179,8 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
 
 ### 兼容性 / 迁移
 
-- 不改变磁盘格式：`SCHEMA_VERSION` 仍为 **6**；核心包 Cargo 版本仍为 **0.2.1**；协议包 0.1.0 是独立包版本，
-  且 `publish = false`（0.7 预览，未发布，不由核心 0.2.1 发布物包含）。
+- 不改变磁盘格式：`SCHEMA_VERSION` 仍为 **6**；核心包 Cargo 版本为 **0.7.0**；协议包 0.1.0 是独立包版本，
+  且 `publish = false`（协议 crate 0.1.0 不单独发布到 crates.io；核心 0.7.0 发布物不包含 `protocol/`）。
 - 根目录 `Cargo.toml` 新增 `[workspace]` / `members` / `default-members` / `resolver = "2"`；根 `cargo test` / clippy
   现在同时验证两个 workspace 成员。`Cargo.lock` 加入 `agfm-core-protocol`。
 - 协议 v1 只镜像闭环所需子集；概念图 / 生命周期 / 决策 / 行为 / 普通快照 / Episode 更正撤回巩固 / 能力令牌 / doctor
@@ -1194,7 +1194,7 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
   协议测试 `protocol/tests/protocol.rs` 覆盖类型化与 JSON 入口、全链路写入 / 检索 / 上下文 / 检查点分支恢复 / 重开、
   坏请求与稳定错误码不产生部分写入、严格信封解析、规范编码与 workspace 锁归属。
 
-## 未发布 · 0.6 全量记忆检查点与时间线分支（`main` 预览，未随 0.2.1 发布）
+## agfm-core 0.6.0 — 2026-12-27 · 全量记忆检查点与时间线分支
 
 来源：游戏线 `checkpoint.rs` 的通用化（路线图 0.6）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.14，
 使用说明见 [`docs/USAGE.md`](docs/USAGE.md) 第 13 节，命令见 [`docs/CLI.md`](docs/CLI.md)。
@@ -1231,7 +1231,6 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
 - **磁盘 schema 5 → 6**：workspace 新增 `checkpoints/` 目录；旧业务文件形状不变，`open` 自动升级 meta。
   升级前备份整个 workspace，升级和回退都先关闭所有 `MemoryHub` 实例；0.6 之前的二进制不能打开 v6。
 - 新增公开字段（`HubStats`、`CleanupReport`）会破坏下游的 struct literal 构造；builder 用法与已有方法不变。
-- Cargo 版本仍是 `0.2.1`（`main` 预览；不单独发版、不打 tag、不写发布说明；不包含在 0.2.1 发布内）。
 
 ### 验证
 
@@ -1241,7 +1240,7 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
 - 覆盖全层恢复与索引重建、默认自动保护、分支切换 / 独立 / 删除保护、损坏副本与损坏 manifest、
   schema 5→6、prepare / committed 中断事务恢复、非 UTF-8 manifest 路径、poisoned hub 与 CLI 端到端。
 
-## 未发布 · 0.5 概念关系图（`main` 预览，未随 0.2.1 发布）
+## agfm-core 0.5.0 — 2026-12-27 · 概念关系图
 
 来源：游戏线 `graph.rs` 与插件关系图经验的通用化（路线图 0.5）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.13，
 来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.5。
@@ -1309,7 +1308,6 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
 - **磁盘 schema 4 → 5**：`SCHEMA_VERSION = 5`，新增 `graph/` 目录与知识文档的 `concepts` 字段。旧 workspace 打开自动升级 meta；
   0.4 之前的二进制会拒绝 v5，避免忽略图或丢失知识的概念引用。`clear_all` 现在也清空 `graph/`。
 - `KnowledgeDoc` 新增默认空字段，旧知识 JSON 无需迁移；`RememberRequest` / `KnowledgeUpdate` 新增字段（builder 用法，旧 struct literal 需补 `concepts`）。
-- Cargo 版本仍是 `0.2.1`（`main` 预览；本轮只提交，不单独发版、不打 tag、不写发布说明；不包含在 0.2.1 发布内）。
 
 ### 验证
 
@@ -1318,7 +1316,7 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
 
 ---
 
-## 未发布 · 0.4 通用事件记忆（`main` 预览，未随 0.2.1 发布）
+## agfm-core 0.4.0 — 2026-12-27 · 通用事件记忆
 
 来源：游戏线 `episode.rs` / `caused_by` / `participant_roles` / `consolidation.rs` 的通用化（路线图 0.4）。
 设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.12，来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.4。
@@ -1401,7 +1399,6 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
   0.2.x / 0.3.x 二进制会因 `schema_version > 自身` 拒绝打开，避免旧版本忽略新目录或新字段。
   `clear_all` 现在也清空 `episodes/`（命名空间 / 能力令牌仍保留）。
 - `HubStats` 与 `ConsolidationReport` 等新增公开结构字段；`SearchOutcome` / 知识 API 不变。
-- Cargo 版本仍是 `0.2.1`（`main` 预览；本轮只提交，不单独发版、不打 tag、不写发布说明；不包含在 0.2.1 发布内）。
 
 ### 验证
 
@@ -1410,7 +1407,7 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
 
 ---
 
-## 未发布 · 0.3 生命周期与回收（`main` 预览，未随 0.2.1 发布）
+## agfm-core 0.3.0 — 2026-12-27 · 生命周期与回收
 
 来源：游戏线 `lifecycle` + 插件的重要度 / TTL（路线图 0.3）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.11，
 来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.3。
@@ -1454,7 +1451,6 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
   `importance=3 / pinned=false / status=active / reinforcement_count=0 / last_reinforced_at=None / ttl=None`；打开旧 workspace 时 meta 自动升到 3，
   0.2.x 二进制会拒绝 v3（避免旧二进制读后写丢字段）。升级前请备份并关闭所有 `MemoryHub`。
 - 取消 `SearchHit` / `KnowledgeDoc` 纯字面量构造的外部兼容（新增公开字段）；`RememberRequest::new` / `KnowledgeUpdate::new` / `SearchOptions::default` 用法不变。
-- Cargo 版本仍是 `0.2.1`（`main` 预览；本轮只提交代码，不单独发版、不打 tag、不写发布说明；不包含在 0.2.1 发布内）。
 
 ### 验证
 

@@ -1,11 +1,11 @@
-# AGFM Core 协议参考（v6，`main` 预览）
+# AGFM Core 协议参考（`main` v6 预览；0.7.0 发布 v1）
 
 > 面向宿主 / 语言桥的接入者。文档总索引见 [docs/README](README.md)；
 > 功能语义见 [使用手册](USAGE.md)，CLI 见 [CLI 参考](CLI.md)。
 
-**状态**：独立的 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml)（包版本 `0.8.0`，`publish = false`，未发布），
-当前线协议 **`protocol_version = 6`**。这是 `main` 预览，不属于 crates.io 0.2.1 发布；
-核心包 `agfm-core` 的 Cargo 版本仍为 `0.2.1`。
+**状态**：0.7.0 已发布核心包所附的协议 **v1**（18 个命令；源码在 `protocol/`，协议 crate 0.1.0，`publish = false`，不单独发布到 crates.io）。
+当前 `main` 的独立 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml) 版本为 `0.8.0`（`publish = false`）、线协议 **`protocol_version = 6`**；v2–v6 的新增均仍属于 **0.8 预览，尚未发布**。
+`main` 的核心 Cargo 清单仍用开发占位版本 `0.2.1`，不代表已发布版本。
 0.7 引入协议 v1（18 个命令）；v2 增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 增加
 `get_quota` 与 `set_quota_policy`（21 个）；v4 增加 `get_workspace_usage`（共 22 个命令）；v5 为
 `write_batch` 增加知识 / Episode 删除操作；当前 v6 为 `write_batch` 增加概念图写入 / 删除操作。
