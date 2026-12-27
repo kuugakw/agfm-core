@@ -30,7 +30,7 @@
   它不是核心 crate 的依赖，也不改变磁盘 schema。v2 在 v1 的 18 个命令上加 `write_batch` 与 `quota_exceeded`；
   v3 再加 `get_quota` / `set_quota_policy`（21 个），v4 加 `get_workspace_usage`（共 22 个命令），
   v5 为 `write_batch` 增加删除知识 / Episode 的操作，v6 为 `write_batch` 增加概念图操作；Rust 侧新增 `ScopedEngineMemory` 令牌作用域句柄
-  （开放权限内的知识与 Episode 单条命令及 `write_batch`，批次逐项预检）；见 [协议参考](PROTOCOL.md)。
+  （开放权限内的知识、Episode 与概念图单条命令及 `write_batch`，批次逐项预检）；见 [协议参考](PROTOCOL.md)。
 - **0.8 预览：写侧配额、批量写 / 删事务与 poisoned 加固**：显式 `QuotaPolicy`（知识 / Episode 每命名空间计数、
   单条与合计持久化 JSON 字节、批量操作数）、运行中 `quota_policy()` / `quota_usage()` / `set_quota_policy()`
   （默认仅当前句柄；`Config::with_quota_policy_persistence(true)` 可持久化到 `quota_policy.json`）、

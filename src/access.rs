@@ -24,7 +24,7 @@
 //! 本版保护域覆盖**知识层、Episode 事件层与概念关系图**（跨进程共享、可检索的那部分）。staging / 上下文 / 快照 / 决策 / 行为
 //! 仍是宿主进程私有的工作记忆，只能通过未受限的 [`MemoryHub`] 访问。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1067,7 +1067,7 @@ impl<'a> MemorySession<'a> {
         self.hub.episodes.remove(episode_id)
     }
 
-    /// 在一个核心批事务中写入 / 删除知识或 Episode，并先逐项校验令牌的 `write` 权利。
+    /// 在一个核心批事务中写入 / 删除知识、Episode 或概念关系图，并先逐项校验令牌的 `write` 权利。
     ///
     /// 预检覆盖每一项目标：`Remember` / `RecordEpisode` 按请求的命名空间与 ID 检查 `write` 并要求命名空间存在；
     /// `RemoveKnowledge` / `RemoveEpisode` 对“批开始前已存在”的目标按其实际命名空间检查，目标不存在时与单条
@@ -1075,10 +1075,16 @@ impl<'a> MemorySession<'a> {
     /// 因此权限拒绝不会产生部分写入；之后仍享受整批回滚、配额与长度限制。`max_batch_operations` 等核心校验在
     /// 预检之后由 `write_batch` 执行。空批不检查任何权限并返回空报告。
     ///
-    /// 这是知识 + Episode 的令牌作用域批事务；图操作请用单条 `MemorySession::upsert_concept` / `relate` /
-    /// `remove_concept` / `unrelate`，本方法对批次中的图操作返回 `PermissionDenied`（不修改任何数据）。
-    /// `write` 权利包含删除，不需要 `confirm`。
+    /// 图操作按批次顺序做虚拟视图预检：`UpsertConcept` 按目标命名空间检查 `write` 并要求命名空间存在；
+    /// `Relate` 按起点概念（批开始前或本批此前 `UpsertConcept`）所在命名空间检查 `write`；`RemoveConcept` 对
+    /// 此前可见的概念按实际命名空间检查，不存在时不做权限检查；`Unrelate` 对当前已存在的关系按其命名空间检查，
+    /// 缺失或被本批先前操作移除的关系不需要权限。后续图操作能看到本批此前的新增 / 删除（例如先 upsert 概念再 relate，
+    /// 或先 remove 概念后同 ID upsert 视为重新创建）；若预检放行后核心仍因图语义失败（如端点缺失 / 自环 / 跨命名空间、
+    /// 非法名称），同样整批回滚。`write` 权利包含删除，不需要 `confirm`。
     pub fn write_batch(&mut self, writes: Vec<BatchWrite>) -> Result<BatchReport> {
+        // 仅记录批内图概念可见性的覆盖：Some(namespace) = 本批此前 upsert，None = 本批此前 remove。
+        // 关系无需单独覆盖：先前 Relate 若能创建，其起点命名空间的写权利已经预检通过；缺失关系删除为 false。
+        let mut concept_scopes: HashMap<String, Option<String>> = HashMap::new();
         for write in &writes {
             match write {
                 BatchWrite::Remember(request) => {
@@ -1117,14 +1123,56 @@ impl<'a> MemorySession<'a> {
                         self.check(AccessRight::Write, &namespace, Some(episode_id))?;
                     }
                 }
-                BatchWrite::UpsertConcept(_)
-                | BatchWrite::Relate(_)
-                | BatchWrite::RemoveConcept { .. }
-                | BatchWrite::Unrelate { .. } => {
-                    return Err(MemoryError::PermissionDenied(
-                        "令牌作用域的 write_batch 暂只支持知识与 Episode；图操作请使用单条 MemorySession 方法"
-                            .to_string(),
-                    ));
+                BatchWrite::UpsertConcept(request) => {
+                    self.check(
+                        AccessRight::Write,
+                        &request.namespace,
+                        Some(request.concept_id.trim()),
+                    )?;
+                    self.hub.access.require_namespace(&request.namespace)?;
+                    concept_scopes.insert(
+                        request.concept_id.trim().to_string(),
+                        Some(request.namespace.clone()),
+                    );
+                }
+                BatchWrite::Relate(request) => {
+                    let from = request.from.trim();
+                    let namespace = match concept_scopes.get(from) {
+                        Some(namespace) => namespace.clone(),
+                        None => self
+                            .hub
+                            .graph
+                            .get_concept(from)
+                            .map(|concept| concept.namespace.clone()),
+                    };
+                    if let Some(namespace) = namespace {
+                        self.check(AccessRight::Write, &namespace, Some(from))?;
+                    }
+                }
+                BatchWrite::RemoveConcept { concept_id } => {
+                    let id = concept_id.trim();
+                    let namespace = match concept_scopes.get(id) {
+                        Some(namespace) => namespace.clone(),
+                        None => self
+                            .hub
+                            .graph
+                            .get_concept(id)
+                            .map(|concept| concept.namespace.clone()),
+                    };
+                    if let Some(namespace) = namespace {
+                        self.check(AccessRight::Write, &namespace, Some(id))?;
+                    }
+                    concept_scopes.insert(id.to_string(), None);
+                }
+                BatchWrite::Unrelate { relation_id } => {
+                    let namespace = self
+                        .hub
+                        .graph
+                        .get_relation(relation_id)
+                        .map(|relation| relation.namespace.clone());
+                    if let Some(namespace) = namespace {
+                        self.check(AccessRight::Write, &namespace, Some(relation_id))?;
+                    }
                 }
             }
         }

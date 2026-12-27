@@ -1216,12 +1216,34 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     );
     assert_eq!(denied_batch["ok"], false);
     assert_eq!(denied_batch["error"]["code"], "permission_denied");
+    let allowed_graph_batch = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 6, "op": "write_batch",
+            "params": {"writes": [
+                {"op": "upsert_concept", "params": {"concept_id": "alpha_one", "name": "Alpha One", "namespace": "alpha"}},
+                {"op": "upsert_concept", "params": {"concept_id": "alpha_two", "name": "Alpha Two", "namespace": "alpha"}},
+                {"op": "relate", "params": {"from": "alpha_one", "to": "alpha_two", "kind": "supports"}}
+            ]}
+        }),
+    );
+    assert_eq!(
+        allowed_graph_batch["ok"], true,
+        "graph={allowed_graph_batch}"
+    );
+    let graph_outcomes = allowed_graph_batch["result"]["report"]["outcomes"]
+        .as_array()
+        .unwrap();
+    assert_eq!(graph_outcomes.len(), 3);
+    assert_eq!(graph_outcomes[0]["kind"], "concept_upserted");
+    assert_eq!(graph_outcomes[1]["kind"], "concept_upserted");
+    assert_eq!(graph_outcomes[2]["kind"], "relation_related");
     let denied_graph_batch = scoped_call(
         &mut scoped,
         json!({
             "protocol_version": 6, "op": "write_batch",
             "params": {"writes": [
-                {"op": "upsert_concept", "params": {"concept_id": "token_graph", "name": "Scoped Graph"}}
+                {"op": "upsert_concept", "params": {"concept_id": "beta_graph", "name": "Beta Graph", "namespace": "beta"}}
             ]}
         }),
     );

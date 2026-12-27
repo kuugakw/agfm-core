@@ -4,6 +4,38 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 令牌作用域的 `write_batch` 支持概念图
+
+来源：协议 v6 已允许 `ScopedEngineMemory` 提交图 batch（由核心 `MemorySession::write_batch` 预检），但
+`MemorySession::write_batch` 仍一律拒绝图操作，导致受限令牌句柄无法使用同一批事务提交概念 / 关系。
+本次补齐受限会话的图 batch 权限预检；协议版本、命令数与包版本均不变。
+
+### 变更
+
+- `MemorySession::write_batch` 不再拒绝 `UpsertConcept` / `Relate` / `RemoveConcept` / `Unrelate`；先逐项按令牌
+  `write` 权利预检，再调用同一个 `MemoryHub::write_batch` 核心事务。
+- 图预检按输入顺序维护批内概念可见性：
+  - `UpsertConcept` 按请求的目标命名空间检查 `write`，并要求命名空间存在；
+  - `Relate` 按起点概念所在命名空间检查 `write`；起点可以是批开始前已有或本批此前 upsert 的新概念；
+  - `RemoveConcept` 按当时可见概念的实际命名空间检查 `write`；不存在与单条删除一样是成功的 `removed:false`、不要求权限；
+    本批删除后再 upsert 同 ID 按重新创建处理；
+  - `Unrelate` 对当前已存在关系按其命名空间检查 `write`；缺失关系不要求权限，本批此前 `Relate` 新建的关系
+    已由该 `Relate` 的预检授权。
+- 任一越权项在写盘前整批返回 `PermissionDenied`，不产生部分写入；预检放行后若核心图语义失败（端点缺失、自环、
+  跨命名空间、非法名称等），仍由核心事务整批回滚。`max_batch_operations`、写侧配额、`.agfm-batch-tx` 三目录备份 /
+  恢复、outcome 与全权 `write_batch` 一致。
+- 协议 v6 / crate `0.8.0` 与核心包 `0.2.1` 未变；`ScopedEngineMemory` 的 `write_batch` 现在可提交权限内的
+  概念图批次，越权 / 未授权命名空间仍返回 `permission_denied`。协议 doc / 使用 / 设计 / 运行 / README 同步。
+- 扩展现有 `tests/batch_graph.rs`（权限内图 batch 成功，越权概念删除 / 关系起点 / 关系删除让整批不落盘、重开后状态一致）与协议
+  `ScopedEngineMemory` 测试（权限内图 batch 成功、未授权命名空间图 batch 被拒）。测试总数不变（251）。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**251** 项（core 239 项：56 单元 + 173 集成 + 10 文档；协议 crate 12 项：
+  10 集成 + 2 文档）。
+
 ## 未发布 · 协议 v6：`write_batch` 暴露概念图操作
 
 来源：核心 `write_batch` 已支持概念 / 关系的写入与删除，但协议 `BatchWriteParams` 仍只映射知识 / Episode；

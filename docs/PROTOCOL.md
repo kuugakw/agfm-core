@@ -94,7 +94,7 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 `MemoryHub::session(token)` 验证令牌可以创建会话，之后每条 `execute` / `execute_json` 都重新经核心
 `MemorySession` 校验当前权利、命名空间与撤销状态；令牌撤销 / 过期后后续命令被拒绝。同一 workspace 仍只有一个持有者。
 
-该句柄不暴露 `hub()`，只接受令牌可授权范围内的知识与 Episode 单条命令及 `write_batch`：
+该句柄不暴露 `hub()`，只接受令牌可授权范围内的知识与 Episode 单条命令及 `write_batch`（v6 起包括概念图操作）：
 `remember`、`recall`、`get_knowledge`、`list_knowledge`、`confirm_knowledge`、`record_episode`、`search_episodes`、`write_batch`。
 每次调用都会走核心的权限检查与访问审计：越权命名空间 / 文档返回 `permission_denied`；`recall` / `search_episodes`
 只返回令牌可读的 `hits`，协议结果不携带核心 `SearchOutcome.hidden`，因此不会把未授权命中的数量回给调用方。
@@ -105,10 +105,13 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 
 `write_batch` 在受限句柄下先由核心 `MemorySession` **逐项预检**后才调用同一个核心批事务：`remember` / `record_episode`
 按目标命名空间与 ID 检查 `write` 并要求命名空间存在；删除一项时，若目标在批开始前存在则按其实际命名空间检查 `write`，
-不存在则与单条删除一样是成功的 `removed:false`、不要求权限。任何一项越权都在写盘前整批返回 `permission_denied`，
-不会留下部分写入；全部预检通过后仍受核心的冲突闸门、因果校验、`max_batch_operations`、配额、`.agfm-batch-tx`
-回滚 / 恢复约束，outcome 与全权 `write_batch` 相同。`write` 权利包含删除，不需要 `confirm`；批次仍只覆盖知识与 Episode。
-受限句柄不新增线字段或命令；v6 的概念图 batch 操作不由此句柄开放（仍只允许知识与 Episode 批次）。
+不存在则与单条删除一样是成功的 `removed:false`、不要求权限。图操作按批次顺序在虚拟视图上预检：`upsert_concept`
+按目标命名空间检查 `write` 并要求命名空间存在；`relate` 按起点概念（批开始前或本批此前新增）所在命名空间检查 `write`；
+`remove_concept` 对当时可见概念按其命名空间检查，不存在不要求权限；`unrelate` 对当前已存在关系按其命名空间检查，
+缺失不要求权限（本批先前 `relate` 新建的关系已由该 `relate` 的预检授权）。任何一项越权都在写盘前整批返回
+`permission_denied`，不会留下部分写入；全部预检通过后仍受核心的冲突闸门、因果校验、`max_batch_operations`、配额、
+`.agfm-batch-tx` 回滚 / 恢复约束，outcome 与全权 `write_batch` 相同。`write` 权利包含删除，不需要 `confirm`；
+批次覆盖知识、Episode 与概念图三个 Store。受限句柄不新增线字段或命令；v6 的图 batch 与全权句柄使用同一套 op / outcome。
 `execute_json` / `encode_command` 的版本、信封与错误规则和 `EngineMemory` 相同。该边界不阻止宿主的其它代码或
 同一进程内其它 API 持有完整 `MemoryHub`，也不提供操作系统沙箱 / 线程安全 / C ABI。
 
@@ -221,7 +224,8 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
   `concept_upserted`（含 `concept`）、`relation_related`（含 `relation`）、`concept_removed`（含 `concept_id` 与 `removed`）
   或 `relation_unrelated`（含 `relation_id` 与 `removed`）。删除不存在的知识 / Episode / 概念 / 关系是成功的
   `removed:false`；`removed:true` 表示确实删除了已加载目标。它只覆盖知识、Episode 与概念关系图的写入 / 硬删除
-  （`.agfm-batch-tx` 有限批事务，备份三个目录），不是全 workspace 事务。令牌作用域句柄只开放知识与 Episode 批次。
+（`.agfm-batch-tx` 有限批事务，备份三个目录），不是全 workspace 事务。令牌作用域句柄也开放图批次，
+并逐项按上述规则检查权限。
 - **`get_quota` / `set_quota_policy`**（v3 新增）：`policy` 字段为 `max_knowledge_docs_per_namespace` /
   `max_episodes_per_namespace` / `max_record_bytes` / `max_total_record_bytes` / `max_batch_operations`；缺省或 `null`
   表示不限制，`0` 是非法配置（`config` 错误）。`set_quota_policy` **整体替换**当前策略，不是局部补丁；先校验新策略，

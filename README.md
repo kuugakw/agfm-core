@@ -58,8 +58,8 @@ MemoryHub（Rust 库 / agfm CLI）
 协议当前为 **v6**（crate 0.8.0）：v2 增加 `write_batch` 与 `quota_exceeded`；v3 增加 `get_quota` / `set_quota_policy`；
 v4 增加 `get_workspace_usage`；v5 为 `write_batch` 增加知识 / Episode 删除；v6 为 `write_batch` 增加概念图操作
 （仍 22 个命令；旧版本请求被明确拒绝）。
-Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内的知识与 Episode 单条命令及 `write_batch`，
-不暴露 `MemoryHub`，写 / 删批次逐项预检；宿主管理命令一律 `permission_denied`；线格式未变。
+Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内的知识、Episode 与概念图单条命令及 `write_batch`，
+不暴露 `MemoryHub`，写 / 删批次逐项预检（含概念图）；宿主管理命令一律 `permission_denied`。
 0.8 预览增加显式写侧配额（知识 / Episode 计数、单条持久化大小、批量长度）、`write_batch` 原子批量写 / 删事务、
 workspace 实际占用观测与检索优化（全语料 df / total_len 增量缓存，BM25 / 哈希向量从 postings 取候选），
 并把 poisoned 隔离补到 `close` 等所有变更入口；见 [使用手册第 14 节](docs/USAGE.md)。

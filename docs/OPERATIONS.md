@@ -130,7 +130,7 @@ my_workspace/
   旧 v1 清单仍按 knowledge / episodes 两个旧目标恢复，不触碰 graph。回滚 / 重载失败会让 `MemoryHub` 进入 poisoned。
   `doctor` 把 `.agfm-batch-tx` 残留报告为 `transactions` 问题。这个事务不覆盖上下文、归档、审计、快照、决策、行为、
   检查点或其它 Store；每次批操作复制三个目录，成本与目录大小同量级。令牌作用域 `MemorySession::write_batch` 仍只支持
-  知识 / Episode，批次内图操作返回 `PermissionDenied`；协议 v6 的 `write_batch` 已暴露图操作（仅全权句柄）。
+  知识、Episode 与概念图批次（图操作按命名空间逐项预检 `write`）；协议 v6 的 `write_batch` 与全权句柄使用同一套图 op / outcome。
 - poisoned（0.6 引入、0.8 补齐 `close`）：恢复 / 清空 / 批量事务回滚失败后，所有改变状态的 API 都返回错误直到 drop 后重新 `open`；
   只读查询、统计与 `doctor` 仍可用于诊断。`close()` 在 poisoned 状态下也返回错误，不应用它代替重新打开。
 

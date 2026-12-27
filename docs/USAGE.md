@@ -9,8 +9,8 @@
 - **`main` 预览（未发布）**：0.3 生命周期、0.4 Episode、0.5 概念关系图、0.6 全量记忆检查点与时间线分支（schema 6）。见第 10–13 节。
   它们**不在 crates.io 0.2.1 / 该 GitHub Release 内**，核心 Cargo 版本只是为了开发仍保持 0.2.1。
 - **0.7 引入、当前 v6 的宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.8.0，`protocol_version = 6`）** 不是新的存储层，
-  不改变磁盘 schema；仅持能力令牌时用 Rust 侧 `ScopedEngineMemory`（不暴露 `MemoryHub`，开放权限内的知识与
-  Episode 单条命令及逐项预检的 `write_batch`，宿主管理命令拒绝；不是操作系统沙箱）；见 [协议参考](PROTOCOL.md)。
+  不改变磁盘 schema；仅持能力令牌时用 Rust 侧 `ScopedEngineMemory`（不暴露 `MemoryHub`，开放权限内的知识、
+  Episode 与概念图单条命令及逐项预检的 `write_batch`，宿主管理命令拒绝；不是操作系统沙箱）；见 [协议参考](PROTOCOL.md)。
 - **0.8 预览（未发布）**：写侧资源配额、知识 / Episode / 概念关系图的原子批量写 / 删事务与 poisoned 加固；见第 14 节。
   不改变磁盘 schema（仍为 6）。
 
@@ -698,8 +698,10 @@ Ok(())
   outcome 分别为 `concept_upserted { concept }` / `relation_related { relation }` / `concept_removed { concept_id, removed }` /
   `relation_unrelated { relation_id, removed }`；同批后面的 `relate` 可见前面新增概念，缺失目标 `removed:false`。
   Rust 侧 `ScopedEngineMemory` 也开放 `write_batch`：经 `MemorySession::write_batch` 逐项预检，越权整批拒绝，
-  通过后走同一个核心事务；令牌作用域的 `MemorySession::write_batch` 仍只开放知识 + Episode，批次中的图操作返回
-  `PermissionDenied`（图请用单条 `upsert_concept / relate / remove_concept / unrelate`）；宿主管理命令仍不接受能力令牌。
+  通过后走同一个核心事务。令牌作用域同样支持图 batch：`UpsertConcept` 按目标命名空间、`Relate` 按起点概念所在
+  命名空间、`RemoveConcept` 按虚拟可见概念的命名空间、`Unrelate` 对当前已存在关系按其命名空间检查 `write`；
+  后续图操作可见本批此前的新增 / 删除。预检放行后若核心图语义失败（端点缺失、跨命名空间、自环等）也整批回滚。
+  宿主管理命令仍不接受能力令牌。
 - **批事务边界**：包含知识 / Episode / 概念关系图的写入与删除，不包含上下文、归档、访问审计、快照、决策、行为、检查点或
   其它 Store；空批是成功的空报告且不落盘；`max_batch_operations` 按输入条数在准备事务前检查（删除与图操作也计数）。
   批前备份是明文完整目录副本，大 workspace 上批量操作会有与涉及目录同量级的额外 I/O / 空间成本，不是批量 WAL / 增量日志。

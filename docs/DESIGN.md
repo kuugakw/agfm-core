@@ -588,12 +588,14 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `search_episodes` / `write_batch`；越权命名空间或文档返回 `permission_denied`，`recall` / `search_episodes` 的
   协议结果只含可读 `hits`、不携带核心的 `hidden` 计数。`status`、配额 / workspace 观测、`stage` / `archive`、
   命名空间、上下文、检查点等宿主管理命令仍一律 `permission_denied`。
-  `MemorySession::write_batch` 先对批内每项做 `write` 预检：写入按目标命名空间与 ID，删除按批开始前已存在目标的
-  实际命名空间（不存在与单条删除同为成功 `removed:false`、不要求权限）；任何一项失败在写盘前整批返回
+  `MemorySession::write_batch` 先对批内每项做 `write` 预检：知识 / Episode 写入按目标命名空间与 ID，删除按批开始前已存在
+  目标的实际命名空间（不存在与单条删除同为成功 `removed:false`、不要求权限）；图操作按批次顺序维护虚拟可见性：
+  `UpsertConcept` 按目标命名空间、`Relate` 按起点概念（批前或本批此前新增）、`RemoveConcept` 按当时可见概念命名空间、
+  `Unrelate` 对当前已存在关系按关系命名空间检查 `write`，并要求命名空间存在；图批内的新增 / 删除对后续项可见。
+  任何一项失败在写盘前整批返回
   `permission_denied`，无部分写入。全部通过后调用同一个核心 `MemoryHub::write_batch` 事务，仍受冲突、因果、配额、
-  `max_batch_operations` 与回滚 / 恢复约束，outcome 与全权批次一致。`MemorySession::write_batch` 仍只接受知识 / Episode；
-  协议 v6 新增的图 batch 经受限句柄提交时由它返回 `permission_denied`。协议包 0.8.0 对应 v6 线协议，仍 22 个命令；
-  图操作只增加 `write_batch` 的 op / outcome 变体。
+  `max_batch_operations` 与回滚 / 恢复约束，outcome 与全权批次一致。协议 v6 的图 batch 也经该句柄逐项预检后执行；
+  协议包 0.8.0 对应 v6 线协议，仍 22 个命令；图操作只增加 `write_batch` 的 op / outcome 变体。
 - **线模型**：请求对象显式包含 `protocol_version`、`op`（snake_case）和按需的 `params` 对象；无参数命令省略 `params`。
   响应是 `EngineEnvelope { protocol_version, ok, result?, error? }`；成功 `result` 用内部 `kind` 区分，参数与结果字段均为
   snake_case。线格式与字段契约统一在 [协议参考](PROTOCOL.md) 记录；Rust 类型是 `EngineCommand`、`EngineReply`、
@@ -639,7 +641,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   v4 `get_workspace_usage` 的初始总占用、13 个区域、写入 / 检查点后字节增长与旧版本拒绝，以及
   v5 `write_batch` 的 `remove_knowledge` / `remove_episode`、缺失 ID `removed:false`、先删后失败整批恢复与 v4 拒绝，
   v6 `write_batch` 的概念图 upsert / relate / 级联删除、缺失目标 `removed:false` 与同批依赖关系，
-  以及 `ScopedEngineMemory` 的读写权利、命名空间隔离、隐藏命中不泄露、权限内知识 / Episode `write_batch`、越权批次及图批次被拒、预检
+  以及 `ScopedEngineMemory` 的读写权利、命名空间隔离、隐藏命中不泄露、权限内知识 / Episode 与概念图 `write_batch`、越权批次预检
   不产生部分写入、管理命令拒绝与版本错误。
 
 ### 3.16 写侧配额、批量写 / 删事务与 poisoned 加固（0.8，`main` 上未发布）
@@ -694,9 +696,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `ConceptRemoved { concept_id, removed }` / `RelationUnrelated { relation_id, removed }`。同批后面的 `Relate` 可见前面新增的
   概念，删除概念级联其关系，缺失图对象删除为 `removed:false`。`BatchOutcome` 与输入同序。`max_batch_operations`
   按输入条数在准备事务前检查（含删除与图操作）；空批返回空报告且不落盘；`needs_confirmation` / `unchanged` 等业务状态是成功结果。
-  令牌作用域的 `MemorySession::write_batch` 仍只开放知识 / Episode，批次中的图操作返回 `PermissionDenied`（防绕过作用域）；
-  图可由令牌逐条操作，全权 `MemoryHub` 可用图 batch。协议 v6 已通过 `write_batch` 暴露图 batch，但该句柄对图 batch
-  仍返回 `permission_denied`（只开放知识 / Episode 批次）。
+  令牌作用域的 `MemorySession::write_batch` 同样开放图 batch，逐项按目标 / 起点概念 / 关系命名空间检查 `write`，
+  并让后续图操作看到批内此前的新增 / 删除；越权项在写盘前整批拒绝，预检放行后若核心图语义失败也整批回滚。
+  协议 v6 通过 `write_batch` 暴露同一套图操作，受限与全权句柄共享 core op / outcome。
 - **批事务与崩溃恢复**：`BatchTransaction::prepare` 把 `knowledge/`、`episodes/` 与 `graph/` 完整复制到
   `.agfm-batch-tx/<id>/backup`（事务清单 v2），全部备份完成后才原子写 `preparing` 清单；之后才允许改 live。任一条失败
   （包括批内后续触发的配额超限或关系端点不存在）会恢复三个目录并重建这三个 Store，返回原错误，调用方看不到部分写入。
@@ -722,7 +724,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   两个旧目标且保留 graph）、`tests/quota_batch.rs` 6 项
   （命名空间计数与隔离、超限旧数据可读可删、单条字节上限与更新拒绝、批成功与失败回滚、批长度 / 配额回滚与继续使用、
   doctor 批事务报告）、`tests/batch_graph.rs` 1 项（图概念 / 关系的批量创建、更新、级联删除、缺失目标与关系，
-  依赖前面新增概念的关系在批内生效；批内后续关系失败时整个图与 Store 回滚；令牌作用域图 batch 被拒绝且不落盘；
+  依赖前面新增概念的关系在批内生效；批内后续关系失败时整个图与 Store 回滚；令牌作用域权限内图 batch 成功、越权整批拒绝且不落盘；
   重开后图状态与成功批一致）。`hub::poison_tests` 同时扩展到 `close` / `clear_all` / `write_batch`。
   后续补齐聚合字节上限时追加 `tests/quota_aggregate.rs` 4 项：跨知识 / Episode 共享计数与删除释放、更新在超限时拒绝
   并在释放额度后成功、检查点恢复与 `clear_all` 后重算、批内超限整体回滚并重载共享账本。
@@ -780,7 +782,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 29. 依赖方向固定为 `agfm-core-protocol → agfm-core`；根包不依赖协议 crate，协议不拥有 Store、不新增磁盘格式。
     协议包版本、`PROTOCOL_VERSION`、核心包版本与磁盘 `SCHEMA_VERSION` 各自独立。
 30. `EngineMemory` 是宿主全权入口，不是安全沙箱；仅持令牌时使用 `ScopedEngineMemory`，它不暴露 `MemoryHub`，
-    只开放核心 `MemorySession` 已授权的知识与 Episode 单条命令及逐项预检的 `write_batch`，管理命令一律拒绝。
+    只开放核心 `MemorySession` 已授权的知识、Episode 与概念图单条命令及逐项预检的 `write_batch`，管理命令一律拒绝。
     二者都不声称 C ABI / 线程安全 / 完整 API 覆盖，均不是操作系统沙箱或进程隔离。
 31. 配额在写入前检查：新知识 / Episode 的命名空间计数、单条与知识 + Episode 合计持久化 JSON 字节、批量操作数超限均为
     `MemoryError::QuotaExceeded` 且不改写磁盘 / 内存；默认 `QuotaPolicy` 全为 `None`，`Some(0)` 是非法配置。
@@ -788,7 +790,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     配额只覆盖知识 / Episode，不等于全局磁盘 / 速率 / 租户配额。
 33. `write_batch`（知识 / Episode / 概念关系图写入与删除）的全部成功结果只在整批提交后返回；任一失败必须恢复
     `knowledge/`、`episodes/` 与 `graph/` 及这三个 Store，不留下部分写入或删除；成功后的结果和最终持久状态与逐次执行
-    通过核心校验的同一批操作一致。令牌作用域批次仍只允许知识 / Episode，图操作须走单条受限方法或全权 Hub。
+    通过核心校验的同一批操作一致。令牌作用域批次覆盖知识、Episode 与概念图，仍须逐项通过命名空间 `write` 预检。
 34. `.agfm-batch-tx` 的 `preparing` 事务在下次 `open` 加载 Store 前恢复批前状态，`committed` 保留批后状态并清备份；
     `doctor` 报告残留。回滚 / 重建失败必须 poisoned；poisoned 时 `close()` 也拒绝，必须 drop 后重新 open。
 35. 协议 v2 在 v1 的 18 个命令上增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 再增加 `get_quota` 与
@@ -880,14 +882,14 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
   与旧版本请求被拒绝、v3 `get_quota` / `set_quota_policy` 的策略与用量回读、运行时限额和非法策略不生效，
   v4 `get_workspace_usage` 的初始占用、13 个区域、写入 / 检查点后的增长，以及 v4 请求被拒绝，
   v5 `write_batch` 的 `remove_knowledge` / `remove_episode`、缺失 ID `removed:false`、先删后失败整批恢复与 v4 拒绝，
-  v6 `write_batch` 的概念图 upsert / relate / 级联删除、缺失目标 `removed:false` 与同批依赖关系，
-  以及 `ScopedEngineMemory` 的权限内读写、越权命名空间 / 文档拒绝、隐藏命中不泄露、权限内 `write_batch` 与
-  越权批次（含图批次）预检不产生部分写入、宿主管理命令拒绝。
+   v6 `write_batch` 的概念图 upsert / relate / 级联删除、缺失目标 `removed:false` 与同批依赖关系，
+  以及 `ScopedEngineMemory` 的权限内读写、越权命名空间 / 文档拒绝、隐藏命中不泄露、权限内知识 / Episode / 概念图
+  `write_batch` 与越权批次预检不产生部分写入、宿主管理命令拒绝。
 - 配额 / 批事务 / poisoned（0.8，未发布；新增 11 项）：`quota` 单元 1 + `batch` 单元 3 + `tests/quota_batch.rs` 6 + `tests/batch_graph.rs` 1——
   每命名空间知识 / Episode 计数与隔离、达标后更新仍可用、超限旧数据可读可删、单条持久化字节上限与更新拒绝、
   批成功结果与失败整批回滚（含批内配额失败）、`max_batch_operations` 预检、回滚/重载后继续使用、preparing / committed
   批事务恢复、v1 旧清单只恢复旧两目标且保留 graph、概念 / 关系的批内创建 / 更新 / 级联删除 / 缺失目标 `removed:false`、
-  依赖同批新增概念的关系生效、后续关系失败整批图与 Store 回滚、令牌作用域图 batch 拒绝、doctor 报告 `.agfm-batch-tx` 残留、
+  依赖同批新增概念的关系生效、后续关系失败整批图与 Store 回滚、令牌作用域权限内图 batch 成功、越权图批次整批拒绝且不落盘、doctor 报告 `.agfm-batch-tx` 残留、
   poisoned 后 `close` / `clear_all` / `write_batch` 也被拒绝。
 - 批量删除（0.8 补齐，未发布；新增 2 项）：`tests/batch_delete.rs` 2 项——在同一批内原子删除知识 / Episode、
   不存在返回 `removed:false` 且重开仍一致；先删除再遇非法写入时恢复已删除的两个 Store、后续项不执行，
@@ -925,5 +927,5 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
    尚无独立的残留清理 / 告警策略。
-5. **协议边界**：`ScopedEngineMemory` 目前只开放知识与 Episode 单条命令及 `write_batch`，尚不支持其它层或
+5. **协议边界**：`ScopedEngineMemory` 目前只开放知识、Episode 与概念图单条命令及 `write_batch`，尚不支持其它层或
    管理只读命令；没有 C ABI / 独立进程隔离 / 操作系统级安全沙箱。
