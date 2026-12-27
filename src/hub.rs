@@ -352,6 +352,7 @@ impl LoadedStores {
             config.rag_top_k,
             config.conflict_threshold,
             config.hybrid_vector_weight,
+            config.search_cache_entries,
             config.quotas.max_knowledge_docs_per_namespace,
             config.quotas.max_record_bytes,
         )?;
@@ -1524,6 +1525,7 @@ impl MemoryHub {
             self.config.rag_top_k,
             self.config.conflict_threshold,
             self.config.hybrid_vector_weight,
+            self.config.search_cache_entries,
             quotas.max_knowledge_docs_per_namespace,
             quotas.max_record_bytes,
         )?;

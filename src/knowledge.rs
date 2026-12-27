@@ -8,7 +8,8 @@
 //! - **hybrid 用 RRF 排名融合**，不再把 BM25 与余弦分数做无意义的线性混合；
 //! - **已确认知识优先**：最终分数乘以可解释的 trust 权重。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -733,6 +734,63 @@ struct CanonicalKey {
     canonical: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SearchCacheKey {
+    query: String,
+    top_k: usize,
+    category: Option<String>,
+    namespace: Option<String>,
+    mode: SearchMode,
+    query_vector: Option<Vec<u32>>,
+    include_archived: bool,
+    readable: Option<Vec<String>>,
+}
+
+struct SearchCache {
+    capacity: usize,
+    entries: VecDeque<(SearchCacheKey, SearchOutcome)>,
+}
+
+impl SearchCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            entries: VecDeque::new(),
+        }
+    }
+
+    fn get(&mut self, key: &SearchCacheKey) -> Option<SearchOutcome> {
+        let position = self
+            .entries
+            .iter()
+            .position(|(cached_key, _)| cached_key == key)?;
+        let (cached_key, outcome) = self
+            .entries
+            .remove(position)
+            .expect("position came from the same queue");
+        let cloned = outcome.clone();
+        self.entries.push_back((cached_key, outcome));
+        Some(cloned)
+    }
+
+    fn put(&mut self, key: SearchCacheKey, outcome: SearchOutcome) {
+        if self.capacity == 0 {
+            return;
+        }
+        if let Some(position) = self
+            .entries
+            .iter()
+            .position(|(cached_key, _)| *cached_key == key)
+        {
+            self.entries.remove(position);
+        }
+        while self.entries.len() >= self.capacity {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((key, outcome));
+    }
+}
+
 /// 知识存储 + 检索引擎。
 pub struct KnowledgeStore {
     dir: PathBuf,
@@ -757,6 +815,8 @@ pub struct KnowledgeStore {
     /// 已存在但不能当作正常文档加载的文件（JSON 损坏、doc_id / 文件名不匹配、重复 ID）。
     /// 规范化后的路径身份集合；写入时命中这些路径必须拒绝覆盖，保护现场供取证。
     protected_paths: HashSet<String>,
+    /// 有界 LRU 检索结果缓存；任何文档 / 索引变更都会清空，所有键含完整检索语义。
+    search_cache: RefCell<SearchCache>,
 }
 
 impl KnowledgeStore {
@@ -766,6 +826,7 @@ impl KnowledgeStore {
         top_k: usize,
         conflict_threshold: f64,
         hybrid_vector_weight: f64,
+        search_cache_entries: usize,
         max_docs_per_namespace: Option<usize>,
         max_record_bytes: Option<usize>,
     ) -> Result<Self> {
@@ -799,6 +860,7 @@ impl KnowledgeStore {
             postings: HashMap::new(),
             canonical_docs: HashMap::new(),
             protected_paths: HashSet::new(),
+            search_cache: RefCell::new(SearchCache::new(search_cache_entries)),
         };
         store.load()?;
         Ok(store)
@@ -977,6 +1039,7 @@ impl KnowledgeStore {
         if let Some((budget, old_bytes, new_bytes)) = budget_change {
             budget.commit_replace(old_bytes, new_bytes);
         }
+        self.invalidate_search_cache();
         Ok(())
     }
 
@@ -1580,6 +1643,7 @@ impl KnowledgeStore {
         if let Some(budget) = &self.record_budget {
             budget.release(old_bytes);
         }
+        self.invalidate_search_cache();
         Ok(true)
     }
 
@@ -1674,6 +1738,11 @@ impl KnowledgeStore {
         self.total_index_len = 0;
         self.postings.clear();
         self.canonical_docs.clear();
+        self.invalidate_search_cache();
+    }
+
+    fn invalidate_search_cache(&mut self) {
+        self.search_cache.get_mut().entries.clear();
     }
 
     fn remove_canonical_key(&mut self, key: &CanonicalKey, doc_id: &str) {
@@ -1833,6 +1902,40 @@ impl KnowledgeStore {
         if query_tokens.is_empty() {
             return Ok(empty(0));
         }
+        let cache_key = SearchCacheKey {
+            query: query.to_string(),
+            top_k,
+            category: options.category.clone(),
+            namespace: options.namespace.clone(),
+            mode: options.mode,
+            query_vector: options
+                .query_vector
+                .as_ref()
+                .map(|vector| vector.iter().map(|value| value.to_bits()).collect()),
+            include_archived: options.include_archived,
+            readable: readable.map(|allowed| allowed.iter().cloned().collect()),
+        };
+        if let Some(outcome) = self.search_cache.borrow_mut().get(&cache_key) {
+            return Ok(outcome);
+        }
+        let outcome = self.search_scoped_uncached(options, readable, top_k, query_tokens)?;
+        self.search_cache
+            .borrow_mut()
+            .put(cache_key, outcome.clone());
+        Ok(outcome)
+    }
+
+    fn search_scoped_uncached(
+        &self,
+        options: &SearchOptions,
+        readable: Option<&BTreeSet<String>>,
+        top_k: usize,
+        query_tokens: Vec<String>,
+    ) -> Result<SearchOutcome> {
+        let empty = |hidden: usize| SearchOutcome {
+            hits: Vec::new(),
+            hidden,
+        };
         if options.mode == SearchMode::Bm25 && self.docs.is_empty() {
             return Ok(empty(0));
         }
@@ -2364,7 +2467,7 @@ mod tests {
         }
 
         let dir = tempfile::tempdir().unwrap();
-        let mut store = KnowledgeStore::new(dir.path(), 5, 0.6, 0.5, None, None).unwrap();
+        let mut store = KnowledgeStore::new(dir.path(), 5, 0.6, 0.5, 32, None, None).unwrap();
         let first = doc("p1", "alpha beta", true, Provenance::Authored);
         let second = doc("p2", "beta gamma", true, Provenance::Authored);
         store.upsert_doc(first.clone()).unwrap();

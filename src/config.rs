@@ -30,6 +30,9 @@ pub struct Config {
     pub conflict_threshold: f64,
     /// hybrid 检索中向量通道在 RRF 融合里的权重（BM25 通道固定为 1.0）。
     pub hybrid_vector_weight: f64,
+    /// 知识检索结果的内存 LRU 条目上限；`0` 关闭缓存。缓存按完整检索选项 / 可读命名空间区分，
+    /// 任何知识写入、删除或清空都会失效；不影响检索结果，只减少重复查询的重复评分。
+    pub search_cache_entries: usize,
     /// 0.8 的显式写侧配额；默认全部不限制。
     pub quotas: QuotaPolicy,
     /// 是否把 `set_quota_policy` 的策略持久化到 `<workspace>/quota_policy.json` 并在打开时加载；默认 `false`。
@@ -49,6 +52,7 @@ impl Default for Config {
             retention_days: 7,
             conflict_threshold: 0.6,
             hybrid_vector_weight: 0.5,
+            search_cache_entries: 32,
             quotas: QuotaPolicy::default(),
             persist_quota_policy: false,
         }
@@ -159,6 +163,12 @@ impl Config {
     /// 设置 hybrid 融合中的向量通道权重。
     pub fn with_hybrid_vector_weight(mut self, value: f64) -> Self {
         self.hybrid_vector_weight = value;
+        self
+    }
+
+    /// 设置知识检索结果内存 LRU 的条目上限；`0` 关闭缓存。
+    pub fn with_search_cache_entries(mut self, value: usize) -> Self {
+        self.search_cache_entries = value;
         self
     }
 

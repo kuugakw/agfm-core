@@ -5,7 +5,7 @@ use agfm_core::{
     RememberStatus, SearchMode, SearchOptions,
 };
 
-use common::{open_hub, temp_workspace};
+use common::{open_hub, open_hub_with, temp_workspace};
 
 #[test]
 fn remember_creates_document_and_identical_text_is_unchanged() {
@@ -70,6 +70,39 @@ fn remember_creates_document_and_identical_text_is_unchanged() {
         .unwrap();
     assert_eq!(old_text.status, RememberStatus::Created);
     assert_eq!(old_text.doc.unwrap().text, "用户的存储上限是 100");
+
+    // LRU 容量 1 也会命中/淘汰；任何 replace / remove 都必须立刻清空旧结果。
+    let cache_dir = temp_workspace();
+    let mut cache_hub = open_hub_with(&cache_dir, |config| config.with_search_cache_entries(1));
+    let cache_doc = cache_hub
+        .remember(RememberRequest::new(
+            "cachetokenold nebula",
+            "cache_invalidation",
+        ))
+        .unwrap()
+        .doc
+        .unwrap();
+    let options = SearchOptions::default().mode(SearchMode::Bm25).top_k(5);
+    for _ in 0..2 {
+        let hits = cache_hub.search("cachetokenold", &options).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].doc_id, cache_doc.doc_id);
+    }
+    let updated = cache_hub
+        .remember(
+            RememberRequest::new("cachetokennew nebula", "cache_invalidation")
+                .doc_id(cache_doc.doc_id.as_str())
+                .confirm(true),
+        )
+        .unwrap();
+    assert_eq!(updated.status, RememberStatus::Updated);
+    let stale = cache_hub.search("cachetokenold", &options).unwrap();
+    assert!(stale.iter().all(|hit| hit.doc_id != cache_doc.doc_id));
+    let fresh = cache_hub.search("cachetokennew", &options).unwrap();
+    assert!(fresh.iter().any(|hit| hit.doc_id == cache_doc.doc_id));
+    assert!(cache_hub.remove_knowledge(&cache_doc.doc_id).unwrap());
+    let removed = cache_hub.search("cachetokennew", &options).unwrap();
+    assert!(removed.is_empty());
 }
 
 #[test]

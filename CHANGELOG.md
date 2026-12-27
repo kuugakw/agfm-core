@@ -4,6 +4,27 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 知识检索结果增加有界 LRU 缓存
+
+来源：重复的完全相同 `recall`（尤其 hybrid 对候选全量评分 + 构造命中）每次都重算；前几轮已把单次查询降到
+约 3ms 级，但重复查询没有复用。新增按完整语义键区分、按容量淘汰的进程内 **知识检索结果缓存**；
+不持久化、不改 API 响应或排序。
+
+### 新增
+
+- `Config::search_cache_entries: usize`（默认 **32**；builder `with_search_cache_entries`，`0` 关闭）。
+  `KnowledgeStore` 持有 `RefCell<SearchCache>`：`VecDeque<(SearchCacheKey, SearchOutcome)>`，命中把条目移到
+  队尾，写入时先移除同键、超过容量 pop_front；缓存容量只影响重复查询成本，不影响结果内容。
+- 完整键：原始 query、解析后的 `top_k`、category、namespace、mode、`query_vector`（按 f32 bits）、
+  include_archived、可读命名空间集合（`Option<Vec<String>>`，无权限集合与有限集合区分）。因此外部向量 /
+  hybrid / BM25、归档开关、分类 / 命名空间过滤和令牌可读范围不会串用缓存；`SearchOutcome.hidden` 一同缓存。
+- 失效：`upsert_doc`（新增 / 替换 / confirm / update_metadata / reinforce / lifecycle 归档）、`remove`、
+  `clear_index`（清空 / 重建 / reset_after_clear）都清空缓存；不命中的 remember 不变更数据也不清缓存。
+  缓存只在内存内，重开为空；不覆盖 Episode / 图检索，不持久化、无 TTL、不是跨进程缓存。
+- 扩展现有 knowledge_search 用例（不增测试数，仍 253）：容量设为 1，重复查询命中后 confirm 覆盖正文必须立刻
+  看到新 token、旧 token 结果消失；删除后再查必须为空。配置 / 响应 / 协议 / schema / 版本 / 命令数不变。
+- 验证 fmt / clippy workspace all-targets、253 测试、文档测试、demo、ctypes smoke 与 docs 链接检查通过。
+
 ## 未发布 · 相似冲突改用 Jaccard 最稀有前缀候选
 
 来源：上一项已用全部正文 token 的 postings 并集取候选，但常见词会把候选扩大到几乎所有文档。对正阈值 t，
