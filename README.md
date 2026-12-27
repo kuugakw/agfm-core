@@ -3,7 +3,7 @@
 [![tests](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.85.1%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.2.1-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1)
+[![Release](https://img.shields.io/badge/release-0.3.0-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.3.0)
 [![crates.io](https://img.shields.io/crates/v/agfm-core.svg)](https://crates.io/crates/agfm-core)
 
 > 给**本地 / 离线 AI 应用与 Agent**用的通用分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
@@ -13,19 +13,19 @@
 >
 > **OS 方向**：三条线里，插件面向 DSH、游戏线面向游戏，agfm-core 是宿主无关的通用**记忆内核**。
 > 0.2.0 起提供**保护域**：命名空间 + 能力令牌 + 访问审计——同一个 workspace 里的知识可以按命名空间隔离、按需最小授权。
-> `main` 上已有未发布的 0.3 **生命周期与回收**：重要度 / `pinned`、逻辑时钟驱动的衰减与显式 TTL、不删除的软归档、强化复活。
+> 0.3.0 新增 **生命周期与回收**：重要度 / `pinned`、逻辑时钟驱动的衰减与显式 TTL、不删除的软归档、强化复活。
 >
 > **本质上仍是通用的**：OS 是当前方向，不是领域限定。之所以按 OS 来排，是因为它的广度——**OS 需要的隔离、回收、恢复、可审计、稳定接口，插件、游戏和其它本地应用同样需要**。
 
 **仓库**：<https://github.com/kuugakw/agfm-core> · **crate**：`agfm-core` · **库导入名**：`agfm_core` · **命令行**：`agfm`
 
-> 本版是 **AGFM Core 0.2.1**（OS 方向第一版保护域 + 共同底座对齐），从 `ai-game-for-memory 0.1.2` 的通用引擎派生，在本仓库独立演进。原仓库与原包继续保留，两条线并行开发。`main` 是 Rust 主线；冻结的 Python 原型保留在 `prototype` 分支，只作参考、不再更新。
+> 本版是 **AGFM Core 0.3.0**（生命周期与回收；包含 0.2.0 保护域与 0.2.1 共同底座加固），从 `ai-game-for-memory 0.1.2` 的通用引擎派生，在本仓库独立演进。原仓库与原包继续保留，两条线并行开发。`main` 是 Rust 主线；冻结的 Python 原型保留在 `prototype` 分支，只作参考、不再更新。
 >
 > 0.2.0 的磁盘 schema 从 **1 升为 2**（知识带 `namespace`、新增 `access/`）。打开 v1 workspace 会自动迁移；升级前请备份。为什么从插件线与游戏线吸收这些，见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
 >
 > 0.2.1 把游戏线对**共同底座**（staging / context / knowledge / snapshot / behavior / doctor / util / lock 等共享模块）做的通用加固回灌 core；共享模块清单与剩余差异见 [`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)。
 >
-> **未发布（0.3，开发中）**：`main` 新增生命周期字段与 API，磁盘 schema 升为 **3**（旧 workspace 打开时自动升级 meta；0.2.x 二进制会拒绝 v3，升级前请备份）。Cargo 版本仍是 0.2.1，没有打 tag 或发版。
+> **0.3.0 变更**：新增生命周期字段与 API，磁盘 schema 升为 **3**（旧 workspace 打开时自动升级 meta；0.2.x 二进制会拒绝 v3，升级前请备份并关闭所有 MemoryHub）。本版已发布到 crates.io 与 GitHub Release `agfm-core-v0.3.0`。
 
 ---
 
@@ -216,8 +216,8 @@ cargo run --example demo
 ### 作为命令行工具使用
 
 ```bash
-# 从 crates.io 安装 v0.2.1（仓库根目录也可用 cargo install --path .）
-cargo install agfm-core --version 0.2.1 --locked
+# 从 crates.io 安装 v0.3.0（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.3.0 --locked
 
 agfm -w project_001_memory stage action "打开设置页" --source app_loop
 agfm -w project_001_memory archive
@@ -242,7 +242,7 @@ agfm -w project_001_memory capability list            # 不含 secret
 agfm -w project_001_memory capability revoke cap_...  # 撤销后令牌立即失效
 agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝访问
 
-# 生命周期（0.3，未发布）：逻辑时钟 now 由宿主给；默认只预览，--apply 才软归档（不删除）
+# 生命周期（0.3.0）：逻辑时钟 now 由宿主给；默认只预览，--apply 才软归档（不删除）
 agfm -w project_001_memory remember "临时结论" --category project_facts --doc-id tmp_1 \
   --importance 2 --ttl 100 --last-reinforced-at 0
 agfm -w project_001_memory lifecycle 25 --stale-after 10               # 预览：列出将归档的条目
@@ -312,7 +312,7 @@ agfm -w project_001_memory knowledge reinforce tmp_1 --now 25          # 重要�
 | 行为三态 | `workflow/behaviors/<stem>_<hash>.json` | `in_progress / done / retired` + `transitions.log` |
 | 上下文 | `context_state.json` | 有 token 上界的当前窗口 |
 | 保护域（0.2.0） | `access/*.json`、`audit.log` | 命名空间 + 能力令牌 + 访问审计 |
-| 生命周期（0.3，未发布） | `knowledge/*.json` 的 `importance / pinned / status / ttl …` 字段 | 逻辑时钟驱动的衰减与 TTL、不删除的软归档、强化复活 |
+| 生命周期（0.3.0） | `knowledge/*.json` 的 `importance / pinned / status / ttl …` 字段 | 逻辑时钟驱动的衰减与 TTL、不删除的软归档、强化复活 |
 
 ### 1. 临时流水 Staging
 
@@ -531,7 +531,7 @@ hub.retire_behavior("handle_timeout")?;     // → retired
 反哺来源（插件线的对话隔离 / 单向授权 / hidden 提示；游戏线的“scope 不是权限边界”、fail-closed 与格式版本门槛）
 与后续 OS 路线图见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
 
-### 10. 生命周期与回收（0.3，`main` 上未发布）
+### 10. 生命周期与回收（0.3.0）
 
 OS 的“页回收”：旧记忆要能退场，但不是删除。来源是游戏线 `lifecycle`（重要度衰减 / `pinned` / 强化 / 逐条报告）
 与插件的重要度 / TTL 经验。**没有后台线程、没有自动调度**：宿主在合适的时候把自己的**逻辑时钟**
@@ -703,9 +703,9 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 ## 与 `ai-game-for-memory` 并行及数据兼容
 
-`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.3（未发布）起 core 的 schema 为 3**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
+`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.3.0起 core 的 schema 为 3**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
 
-- **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.1"`，代码里的 `use ai_game_for_memory::...` 改为
+- **Rust 依赖**：把依赖名改为 `agfm-core = "0.3.0"`，代码里的 `use ai_game_for_memory::...` 改为
   `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
 - **命令行**：二进制仍叫 `agfm`，环境变量仍是 `AGFM_WORKSPACE`，子命令与 JSON 输出不变。
 - **默认数据目录**：从 `ai_game_for_memory_data/` 改为 `agfm_core_data/`。旧目录不会被自动移动；用
@@ -716,7 +716,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 - **schema v1 → v2（0.2.0）**：知识 JSON 新增 `namespace`（旧文件缺省读为 `default`）；workspace 新增 `access/` 保护域状态。
   打开 v1 workspace 时自动把 `meta.json` 的 `schema_version` 写为 2 并补建 `access/`（含 `default`）；`format` 标识保持原值。
   0.1.0 二进制会拒绝 schema v2——不能把 v2 workspace 回退给旧版本写。升级前备份整个 workspace，升级和回退都应先关闭所有 `MemoryHub` 实例。
-- **schema v2 → v3（0.3，未发布）**：知识 JSON 新增生命周期字段 `importance / pinned / status / reinforcement_count / last_reinforced_at / ttl`（旧文件全部有缺省值，
+- **schema v2 → v3（0.3.0）**：知识 JSON 新增生命周期字段 `importance / pinned / status / reinforcement_count / last_reinforced_at / ttl`（旧文件全部有缺省值，
   读取即 `active / 3 / 未固定 / 无锚点 / 无 TTL`）。打开 v2 workspace 自动把 `meta.json` 的 `schema_version` 写为 3；0.2.x 二进制会拒绝 schema v3
   （避免旧二进制读入后丢掉生命周期字段）。仍然只建议升级前备份，并由新版本打开完成 meta 升级。
 - **其它磁盘内容**：staging、archival、snapshots、workflow 与 `context_state.json` 的格式未变。
@@ -765,7 +765,7 @@ cargo run --example demo
   确认覆盖改自己的向量维度、空查询 / `Bm25` 的选项校验、超限上下文下一次 `add` 规范化、确认覆盖合并证据、重复知识 / 行为文件
   fail-closed 且 doctor 报告、doctor 报告未恢复事务目录、只读锁文件不阻断只读 doctor、长名称文件名有界、快照绝对时间排序、
   改分类不能绕过相似闸门；另有 `util` 的 SHA-256 KAT / Windows 设备名 / 长 stem 有界与 `staging` flush 失败 4 项单元测试。
-- **生命周期与回收（0.3，未发布；新增 18 项）**：`tests/lifecycle.rs` 12 项 + `tests/cli_lifecycle.rs` 2 项 + `lifecycle` 单元 4 项——
+- **生命周期与回收（0.3.0；新增 18 项）**：`tests/lifecycle.rs` 12 项 + `tests/cli_lifecycle.rs` 2 项 + `lifecycle` 单元 4 项——
   旧文档 / schema 2→3 缺省、importance / ttl 校验、衰减步数与封顶、预览不改盘 / 应用软归档不删除 / 重复应用幂等、
   archive_at_or_below 阈值与 0 关闭、pinned 跳过自动但允许手动、TTL 到期与强化续期、强化 +1 / 封顶 / 拒绝时钟倒退、
   元数据更新、报告命名空间、令牌强化只按文档命名空间记账（越权拒绝并审计）、确认覆盖按请求重置生命周期并复活、
@@ -793,7 +793,7 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 **后续可做（按价值排序）**
 
 - [x] 显式的命名空间 / 权限（0.2.0：命名空间 + 能力令牌 + 访问审计 + 跨命名空间受限检索与 hidden 计数）；
-- [x] 生命周期与回收（0.3，未发布；来自游戏线 `lifecycle` + 插件重要度 / TTL）：重要度、强化、显式逻辑时钟衰减、TTL、软归档；
+- [x] 生命周期与回收（0.3.0；来自游戏线 `lifecycle` + 插件重要度 / TTL）：重要度、强化、显式逻辑时钟衰减、TTL、软归档；
 - [ ] 通用事件记忆 Episode（0.4，来自游戏线）：参与者 / 因果前置 / 更正撤回 / 显式巩固；
 - [ ] 知识关系图（0.5，概念 + 有类型关系 + 多跳联想）——两条线都验证有价值，但要面向通用场景简化；
 - [ ] 全量记忆检查点与时间线分支（0.6，来自游戏线 `checkpoint`）；
@@ -807,7 +807,7 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 
 OS 方向的来源分析、已吸收的机制与完整路线图见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
 设计取舍的详细解释见 [`docs/DESIGN.md`](docs/DESIGN.md)；版本变化见 [`CHANGELOG.md`](CHANGELOG.md)；
-本版发布说明见 [`docs/release-notes-agfm-core-v0.2.1.md`](docs/release-notes-agfm-core-v0.2.1.md)；
+本版发布说明见 [`docs/release-notes-agfm-core-v0.3.0.md`](docs/release-notes-agfm-core-v0.2.1.md)；
 上一版见 [`docs/release-notes-agfm-core-v0.2.0.md`](docs/release-notes-agfm-core-v0.2.0.md)。
 共同底座的共享模块清单与回灌约定见 [`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)。
 

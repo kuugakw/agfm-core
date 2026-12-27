@@ -1,6 +1,6 @@
 # 更新记录
 
-## 未发布 · 0.3 生命周期与回收（`main` 上的开发内容，未改 Cargo 版本、未打 tag / 发版）
+## agfm-core 0.3.0 — 2026-12-27 · 生命周期与回收
 
 来源：游戏线 `lifecycle` + 插件的重要度 / TTL（路线图 0.3）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.11，
 来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.3。
@@ -44,7 +44,6 @@
   `importance=3 / pinned=false / status=active / reinforcement_count=0 / last_reinforced_at=None / ttl=None`；打开旧 workspace 时 meta 自动升到 3，
   0.2.x 二进制会拒绝 v3（避免旧二进制读后写丢字段）。升级前请备份并关闭所有 `MemoryHub`。
 - 取消 `SearchHit` / `KnowledgeDoc` 纯字面量构造的外部兼容（新增公开字段）；`RememberRequest::new` / `KnowledgeUpdate::new` / `SearchOptions::default` 用法不变。
-- Cargo 版本仍是 `0.2.1`（本轮只提交代码，不发版、不打 tag、不写发布说明）。
 
 ### 验证
 
