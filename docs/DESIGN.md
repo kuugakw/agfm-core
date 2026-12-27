@@ -27,7 +27,7 @@
 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
 0.2.1 起把游戏线对与 core 共用的通用模块（staging / context / knowledge / snapshot / behavior / doctor / util / lock）
 做的加固回灌过来；共享模块清单、回灌约定与未跟进差异见 [`SHARED_CORE.md`](SHARED_CORE.md)。
-`main` 上还有未发布的 0.3 **生命周期与回收**（`src/lifecycle.rs` + 知识字段 + `sweep_lifecycle` / `reinforce_knowledge`）
+0.3.0 新增 **生命周期与回收**（`src/lifecycle.rs` + 知识字段 + `sweep_lifecycle` / `reinforce_knowledge`）
 与 0.4 **通用事件记忆**（`src/episode.rs`、`src/consolidation.rs`），设计见 §3.11 / §3.12。
 
 ### 非目标（v0.1）
@@ -294,14 +294,14 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **schema v2**：`SCHEMA_VERSION = 2`。打开 v1 时把 `meta.json` 的 `schema_version` 原子改为 2（保留 format 等字段），
   旧知识缺省归 `default`，并补建 `access/`。这是为了挡住 0.1.0 二进制：它不认识 `namespace`，改写知识时会丢掉字段。
   `clear_all` 的 `CLEAR_TARGETS` 不包含 `access/`，`reset_after_clear_commit` 也不动 `AccessStore`。
-- **schema v3（0.3，未发布）**：`SCHEMA_VERSION = 3`。知识新增生命周期字段（见 §3.11），旧文档全部按缺省值读取；
+- **schema v3（0.3.0）**：`SCHEMA_VERSION = 3`。知识新增生命周期字段（见 §3.11），旧文档全部按缺省值读取；
   打开 v2 workspace 会把 `meta.json` 的 `schema_version` 升到 3；0.2.x 二进制拒绝打开 v3，避免读入后写回丢掉生命周期字段。
-- **schema v4（0.4，未发布）**：`SCHEMA_VERSION = 4`，workspace 新增 `episodes/`（见 §3.12）；打开 v3 自动升 meta 到 4，
+- **schema v4（0.4.0）**：`SCHEMA_VERSION = 4`，workspace 新增 `episodes/`（见 §3.12）；打开 v3 自动升 meta 到 4，
   0.4 之前的二进制（0.2.x / 0.3.x）拒绝打开 v4，避免忽略事件目录 / 字段。
 - **CLI 边界**：全局 `--token` / `AGFM_TOKEN` 只让 `remember / recall / knowledge ...` 走 `MemorySession`；
   其它命令带令牌直接 `PermissionDenied`，`doctor` 同理。`recall --json` 带令牌输出 `{hits, hidden}`，不带令牌保持原数组。
 
-### 3.11 生命周期与回收（0.3，`main` 上未发布）
+### 3.11 生命周期与回收（0.3.0）
 
 来源：游戏线 `lifecycle`（重要度、衰减、`pinned`、强化、逐条报告）+ 插件的重要度 / TTL 经验；取舍见 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
 这一节对应 OS 的**页回收**：旧记忆要能退场，但不是删除。**不跑后台线程 / 不按墙钟自动调度**：宿主把逻辑时钟 `now: i64`
@@ -339,7 +339,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **schema v3**：`SCHEMA_VERSION=3`（生命周期字段是新持久字段）。打开 v2 时把 meta 升到 3；0.2.x 二进制拒绝 v3，避免旧二进制丢掉生命周期字段。
 - **不保证**：不是后台 GC；不按真实时间自动运行；不自动删除；没有配额 / 批量事务（0.8）。
 
-### 3.12 通用事件记忆 Episode 与显式巩固（0.4，`main` 上未发布）
+### 3.12 通用事件记忆 Episode 与显式巩固（0.4.0）
 
 来源：游戏线 `episode.rs`（Episode / `caused_by` / `participant_roles`）与 `consolidation.rs`。通用化：`game_time` → 宿主定义的
 逻辑时钟 `occurred_at: i64`，`scope` → core 已有的 `namespace`（复用保护域，不再是无法强制执行的标签），去掉 `game/*` 领域语义。
@@ -451,7 +451,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 决策审查 | 长度比例 → 结构化 reversible / recoverable_via | 直接采用结构闸门；未加“用户明确授权”等绕过口子 |
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
 | 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；无 LRU / chunk 评分 |
-| 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3（未发布）以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
+| 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3.0以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
 | 知识关系图 | 概念 + 8 种关系 + 多跳 | 未做；0.5 路线图（两条线都验证有价值，面向通用场景简化） |
 | 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
 | 面板 / MCP / HTTP / SQLite / 本地模型 / 同步 / 修复 | DSH 平台能力 | 全部不做 |
@@ -478,13 +478,13 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - 共同底座回灌（0.2.1 新增 `tests/shared_core_regressions.rs` 12 项 + `util` / `staging` 单元 4 项）：损坏 / 错绑 / 碰撞文件拒绝覆盖、
   确认覆盖改自己的向量维度、检索选项先校验、超限上下文规范化、证据合并、doctor 的 ID↔文件名绑定与事务目录、只读锁文件、
   长文件名有界、快照绝对时间排序、改分类相似闸门。详见 [`SHARED_CORE.md`](SHARED_CORE.md)。
-- 生命周期与回收（0.3，未发布；新增 18 项）：`tests/lifecycle.rs` 12 项、`tests/cli_lifecycle.rs` 2 项、`lifecycle` 单元 4 项——
+- 生命周期与回收（0.3.0；新增 18 项）：`tests/lifecycle.rs` 12 项、`tests/cli_lifecycle.rs` 2 项、`lifecycle` 单元 4 项——
   旧文档 / schema 缺省与 v2→v3 升级、importance / ttl 校验、衰减步数与封顶、预览不改盘 / 应用软归档不删除 / 重复应用幂等、
   阈值与 0 关闭、pinned 跳过自动但允许手动、TTL 到期与强化续期、强化 +1 / 封顶 / 拒绝锚点倒退、
   元数据更新（importance / pinned / archive / activate / ttl / clear_ttl）、报告带命名空间、
   令牌强化按文档命名空间记账（越权拒绝并审计）、确认覆盖按请求重置生命周期并复活、doctor 报告越界字段、
   `lifecycle` / `knowledge reinforce` / `--include-archived` 的 CLI 端到端。
-- 通用事件记忆（0.4，未发布；新增 13 项）：`tests/episode.rs` 11 项 + `tests/cli_episode.rs` 2 项——事件字段 / 规范化 /
+- 通用事件记忆（0.4.0；新增 13 项）：`tests/episode.rs` 11 项 + `tests/cli_episode.rs` 2 项——事件字段 / 规范化 /
   重复 ID 拒绝覆盖 / 因果约束 / 角色；`EpisodeSearchOptions` 全过滤与空查询浏览；撤回幂等、默认隐藏与 `include_withdrawn`；
   更正的双向指针、保留旧原文、强制同命名空间、链式更正、相同参数幂等与中断后重试；显式巩固的证据幂等 / 同文复用 /
   冲突只报告不确认 / 策略过滤与 `max_items` / `remember_from_episode` 约束；持久化 / `clear_all` / schema v4 / doctor；
@@ -497,9 +497,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 
 OS 职责顺序与来源映射见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6。简述：
 
-1. ~~**生命周期与回收（0.3）**~~（已在 `main` 落地，未发布）：重要度 / 强化 / 显式逻辑时钟衰减 / TTL / 软归档（游戏线 `lifecycle` + 插件）；
+1. ~~**生命周期与回收（0.3）**~~（已随对应版本发布）：重要度 / 强化 / 显式逻辑时钟衰减 / TTL / 软归档（游戏线 `lifecycle` + 插件）；
    不跑后台线程，`pinned` 跳过自动归档，使用反馈按文档所在命名空间记账。见 §3.11。
-2. ~~**通用事件记忆（0.4）**~~（已在 `main` 落地，未发布）：Episode、参与者角色、直接因果、更正 / 撤回、显式巩固（游戏线）；见 §3.12。
+2. ~~**通用事件记忆（0.4）**~~（已随对应版本发布）：Episode、参与者角色、直接因果、更正 / 撤回、显式巩固（游戏线）；见 §3.12。
 3. **关系图（0.5）**：轻量概念 / 有类型关系 / 有界多跳，按命名空间可见性过滤（两条线）。
 4. **全量检查点与分支（0.6）**：保存 / 恢复全部业务层，可从旧检查点开时间线分支（游戏线）。
 5. **版本化命令协议（0.7）**：独立 opt-in 包的 JSON 信封，`protocol_version` + 稳定错误 code（游戏线 bridge）。
