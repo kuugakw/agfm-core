@@ -13,7 +13,7 @@ name = "agfm_core_protocol"
 path = "src/lib.rs"
 
 [dependencies]
-agfm-core = { path = "..", version = "0.2.1" }
+agfm-core = { path = "..", version = "0.8.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

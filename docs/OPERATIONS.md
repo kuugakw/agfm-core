@@ -4,8 +4,8 @@
 > 功能语义见 [使用手册](USAGE.md)，命令见 [CLI 参考](CLI.md)，设计取舍见 [DESIGN](DESIGN.md)。
 > 文档总索引见 [docs/README](README.md)。
 
-**版本范围**：最新发布 **0.7.0**（核心磁盘 schema **6**）。0.2.1 是历史发布；0.3.0–0.7.0 已发布（各版本 schema 见发布说明）。0.7.0 的独立协议 crate 0.1.0（`publish = false`）不新增磁盘目录，也不单独发布到 crates.io。
-`main` 仅保留 0.8 预览（配额、批事务、poisoned 与后续检索 / 协议 / C ABI 增强，仍不改 schema 6）；其 Cargo 清单版本为开发占位 0.2.1，不在任何发布包。
+**版本范围**：最新发布 **0.8.0**（核心磁盘 schema **6**，核心 Cargo 版本 **0.8.0**）。0.2.1 是历史发布；0.3.0–0.7.0 已发布（各版本 schema 见发布说明）。0.8.0 增加配额、批事务、poisoned 加固、固定窗口 passage 与持久索引、检索优化和命名属性诊断，仍不改 schema 6。
+0.8.0 源码随附协议 crate `agfm-core-protocol` 0.8.0（`publish = false`，协议 v6）与可选 C ABI 预览 crate `agfm-core-ffi` 0.1.0（`publish = false`）；二者都不单独发布到 crates.io，也不新增核心磁盘格式。
 
 ## 1. 配置
 
@@ -53,7 +53,7 @@ Ok(())
 
 ## 2. 数据目录与持久化
 
-下面的布局以 `main`（schema 6）为准。已发布的 **0.2.1** 没有 `episodes/`、`graph/`、`checkpoints/` 与知识生命周期字段。
+下面的布局以 **0.8.0（schema 6）** 为准。已发布的 **0.2.1** 没有 `episodes/`、`graph/`、`checkpoints/` 与知识生命周期字段。
 
 ```text
 my_workspace/
@@ -85,7 +85,7 @@ my_workspace/
 │   └── ckpt_<seq>_<hex>/
 │       ├── manifest.json        # 检查点元数据 + 每个业务文件的大小 / SHA-256
 │       └── data/                # 完整业务副本；不含 access/、meta 与锁
-├── .agfm-batch-tx/              # 0.8（未发布）批量写事务：仅运行中存在；残留会由 doctor 报告
+├── .agfm-batch-tx/              # 0.8.0 批量写事务：仅运行中存在；残留会由 doctor 报告
 └── workflow/
     ├── behaviors/<stem>_<hash>.json
     ├── reviews/decision_<16hex>.json
@@ -123,7 +123,7 @@ my_workspace/
   构建全部新 Store、写分支注册表和 `committed` 后才替换内存。普通失败回滚文件 / 注册表 / 旧内存；回滚也失败时 `MemoryHub` 被 poisoned
   （`poisoned_reason()`，后续变更被拒绝，必须 drop 后重新 open），下次 open 按事务状态完成回滚或清理。
   `checkpoints/` 纳入 `clear_all`；`access/` 保护域、`meta.json`、锁**不在**检查点内，恢复不会回滚命名空间 / 令牌 / 审计。
-- 写侧配额（0.8，未发布）在写入前检查：知识 / Episode 的每命名空间计数（新建时计数）、单条持久化 JSON 字节数（新建与更新）、
+- 写侧配额（0.8.0）在写入前检查：知识 / Episode 的每命名空间计数（新建时计数）、单条持久化 JSON 字节数（新建与更新）、
   两个 Store 合计持久化字节（`max_total_record_bytes`，共享账本按新建新增 / 更新差值 / 删除释放；批回滚、检查点恢复与
   `clear_all` 后按重建的内存状态重算）与 `write_batch` 操作数。超限返回 `MemoryError::QuotaExceeded`，不写盘、不改内存；
   已有超限状态仍可打开、读取、检索与删除（更新仅在结果不超限时接受）。配额只覆盖知识和 Episode 的记录 JSON，
@@ -137,14 +137,14 @@ my_workspace/
   协议 v6 的 `get_quota` / `set_quota_policy` 暴露相同语义。
   `workspace_usage()` 另行递归统计整个 workspace 常规文件的逻辑字节（含检查点副本与事务残留，按 13 个固定区域），
   该函数本身是只读观测；协议 v6 的 `get_workspace_usage` 与 CLI `agfm usage` 返回同一快照，`get_quota` 仍只覆盖知识 + Episode。
-- workspace 写入门槛（0.8，未发布；`Config.workspace_admission_bytes` / CLI 环境变量 `AGFM_WORKSPACE_ADMISSION_BYTES`）
+- workspace 写入门槛（0.8.0；`Config.workspace_admission_bytes` / CLI 环境变量 `AGFM_WORKSPACE_ADMISSION_BYTES`）
   在增长性写入口前重新测量整个 workspace；`total_bytes >= limit` 返回 `QuotaExceeded`，不写盘、不改内存。受检入口与
   放行的删除 / 清理 / 恢复路径见 [使用手册第 14 节](USAGE.md)。它是准入闸门：线下开始的一次写入 / 批事务备份 /
   快照副本仍可能跨线，不保证绝对不超；不会阻止 `remove*` / 删除型 `write_batch` / `full_cleanup` / `clear_all` /
   只读型恢复。`clear_context` 默认自动快照属于增长写入，需先释放空间或关闭自动快照。不改变 `QuotaPolicy` 的精确账本。
   运行时可用 `MemoryHub::set_workspace_admission_bytes(Option<u64>)` 调整；`None` 关闭、`Some(0)` 为 `Config` 错误且
   保持旧值；只影响当前句柄、不写盘、不持久化，重开仍以 `Config` / 环境变量为准。
-- 批量写 / 删（0.8，未发布）`MemoryHub::write_batch` 接受知识写入、Episode 记录、概念 upsert、关系 relate，以及按 ID 删除
+- 批量写 / 删（0.8.0）`MemoryHub::write_batch` 接受知识写入、Episode 记录、概念 upsert、关系 relate，以及按 ID 删除
   知识 / Episode / 概念 / 关系：批前把 `knowledge/`、`episodes/` 与 `graph/` 完整复制到
   `.agfm-batch-tx/<id>/backup`（清单 v2），写 `preparing` 清单后再改 live；全部成功写 `committed` 并清备份，任一条失败则恢复
   三个目录并重建这三个 Store，返回原错误且不暴露部分写入。图操作按输入顺序生效，后面的关系可见同批新增的概念；
@@ -193,7 +193,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 `agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.6.0 起 core 的 schema 为 6**，游戏线独立演进，两边不再保证互相回退读取：
 
-- **Rust 依赖**：把依赖名改为 `agfm-core = "0.7.0"`，代码里的 `use ai_game_for_memory::...` 改为
+- **Rust 依赖**：把依赖名改为 `agfm-core = "0.8.0"`，代码里的 `use ai_game_for_memory::...` 改为
   `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
 - **命令行**：二进制仍叫 `agfm`，环境变量仍是 `AGFM_WORKSPACE`，子命令与 JSON 输出不变。
 - **默认数据目录**：从 `ai_game_for_memory_data/` 改为 `agfm_core_data/`。旧目录不会被自动移动；用
@@ -325,7 +325,7 @@ BM25 mean 25.68ms / p50 26.99 / p95 28.26ms，向量 21.45 / 21.32 / 22.36ms，h
 
 **后续方向**统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md#6-路线图与落地状态)（OS 职责顺序与来源）与
 [DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。0.2.0–0.2.1 已发布；
-0.3.0–0.7.0 已发布；0.8 的配额、批事务与 poisoned 加固已在 `main` 实现但尚未发布。后续开放问题见 DESIGN §7。
+0.3.0–0.8.0 已发布；后续开放问题见 DESIGN §7。
 
 相关文档：[使用手册](USAGE.md) · [CLI 参考](CLI.md) · [设计说明](DESIGN.md) · [共同底座](SHARED_CORE.md) ·
 [更新记录](../CHANGELOG.md) · [文档索引](README.md)。

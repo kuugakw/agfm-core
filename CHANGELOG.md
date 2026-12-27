@@ -1,15 +1,56 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。标注 `未发布` 的条目属于 **0.8 开发内容**，不在任何发布包内；
-> 最新发布版本是 **0.7.0**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.7.0`）。
+> 按时间倒序记录全部变化。最新发布版本是 **0.8.0**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.8.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
-## 未发布 · 结构化冲突诊断补充非布尔命名属性差异
+## agfm-core 0.8.0 — 2026-12-27 · 资源有界、事务一致与检索增强
+
+来源：路线图 0.8（游戏线有界状态 / 恢复隔离经验）以及 0.8 开发期间的检索、协议和 C ABI 增强。本版把原 `main`
+预览的全部内容收口为正式发布；核心包版本 `0.7.0 → 0.8.0`，磁盘 schema 仍为 **6**。面向升级用户的总览见
+[0.8.0 发布说明](docs/release-notes-agfm-core-v0.8.0.md)。
+
+### 本版重点
+
+- **写侧资源边界**：知识 / Episode 的每命名空间计数、单条持久化字节、合计状态字节与批量长度上限；运行时调整 /
+  查询、可选策略持久化；整个 workspace 的只读实际占用快照与高水位准入。它们是有限写侧治理，不是全局硬磁盘配额。
+- **事务与恢复**：知识、Episode、概念关系图的 `write_batch` 原子写 / 删，`.agfm-batch-tx` 中断恢复，
+  `MemorySession` 令牌作用域批处理，回滚 / 重建失败后的 poisoned 隔离补齐到 `close` 等变更入口。
+- **检索与缓存**：知识 / Episode / passage / 图关联有界 LRU，`required_tags`，缓存 df / total_len 与 token / 向量
+  postings，最稀有前缀冲突候选与内存索引；固定字符窗口 passage BM25（Rust API / `agfm passage` / `recall --passages`
+  / 协议可选响应）、可显式激活并随知识写删自动维护的持久窗口词频索引，以及避免全量逐篇 cosine 的外部向量精确倒排。
+- **诊断与运维**：数值 / URL / 开关 / 命名属性（`attribute`）结构化冲突诊断，`agfm recover`，doctor 的中断事务年龄与
+  stale 阈值，`agfm usage`；可重复检索基准与万级默认阈值冒烟观测。
+- **宿主边界**：协议 v2–v6 共 22 个命令、`ScopedEngineMemory` 与概念图批处理；`agfm-core-protocol` 0.8.0
+  （`publish = false`）与 C ABI 预览 `agfm-core-ffi` 0.1.0 随核心 0.8.0 源码提供，不单独发布到 crates.io。
+  C ABI 仍是预览，不是生产稳定 ABI 或安全沙箱。
+
+### 兼容性与迁移
+
+- **磁盘 schema 仍为 6**：0.7.0 的 schema 6 workspace 无需迁移，可直接由 0.8.0 打开；升级前仍建议备份。
+  0.2.x–0.6.x 二进制不能读写 schema 6。
+- 核心 Cargo 版本为 **0.8.0**；之前 `main` 的占位版本 `0.2.1` 从未进入发布包。核心 crate 仍 `exclude = ["protocol"]`，
+  发布到 crates.io 的只有 `agfm-core`；协议 / FFI crate 的 `publish = false` 与独立版本不变。
+- **协议 v1–v5 请求被拒绝**：客户端必须发送 `protocol_version = 6`；相对 0.7.0 发布的 v1，新增批量写 / 删（含图）、
+  `quota_exceeded`、配额读写与 workspace 占用观测。Quota / workspace 观测不改变磁盘格式。
+- 0.8.0 是 1.0 前的正式 minor：公开枚举（如 `StructuredConflictKind`）与结果 / 配置结构有增量字段或变体，依赖穷尽
+  `match` 或结构体字面量的下游可能需要补分支 / 字段；builder 用法保持。保留的明确边界是：仍无硬配额预留 / 速率限制、
+  语义分块 / 向量 chunk index、后台定时清理或投递告警、操作系统级安全沙箱与生产级 C ABI 承诺。
+
+### 验证
+
+- Windows + Rust 1.100.1：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo test --workspace --locked` **261** 项通过；`cargo test --doc --workspace --locked` **12** 项通过；
+  `cargo run --example demo --locked`、真实 DLL 的 Python ctypes smoke 与 208 个文档链接检查通过。
+- CI 固定 `windows-latest` + Rust 1.85.1；macOS / Linux 未在本次发布验证。`cargo package -p agfm-core --locked`
+  与发布包清单核对通过；协议与 FFI 仍在源码 workspace 中随 tag 提供。
+- 以下按开发顺序保留 0.8 的全部增量记录；各条中的测试总数是当时快照，最终发布口径以本总览 **261 + 12** 为准。
+
+### 结构化冲突诊断补充非布尔命名属性差异
 
 来源：`structured_conflicts` 已提示数值、URL 与显式布尔开关，但 `默认端口 = 8080 → 9090` 这类
 `key=value` / `key:value` 槽位变化没有专门的命名属性提示。本次只在附加诊断中增加域无关的 Attribute 类别。
 
-### 新增 / 变更
+#### 新增 / 变更
 
 - `StructuredConflictKind` 新增可序列化 `Attribute`（JSON `kind="attribute"`）：规范化正文中显式非布尔
   `key=value` / `key:value` 赋值统一为小写 `key=value`，按排序去重集合放入现有 `before` / `after`。
@@ -23,7 +64,7 @@
   `schema_version` / `PROTOCOL_VERSION`。CLI human 输出新增“属性：before → after”；其它类别、排序与输出不变。
 - 无新命令 / 配置 / schema 变更，0.8 未发布。该能力是通用诊断，不宣称已完成按槽位触发或语义推理的冲突闸门。
 
-### 验证
+#### 验证
 
 - 新增单元测试 `structured_conflicts_extract_named_attributes_without_duplicating_switches`：中文键带空格赋值、
   数值属性、百分比 / 小数 / 下划线键、URL / 时间 / 布尔排除、before / after 排序与 Switch 保留。
@@ -32,12 +73,12 @@
 - fmt、clippy workspace all-targets `-D warnings`、workspace **261** 项测试、文档测试、demo、C ABI smoke 与
   文档链接检查通过；同步更新 USAGE / DESIGN（开放问题收窄）/ PROTOCOL / CLI / CHANGELOG。
 
-## 未发布 · 外部向量检索改为按非零维度倒排精确累加
+### 外部向量检索改为按非零维度倒排精确累加
 
 来源：BM25 与哈希向量早已由 token postings 缩小候选，但外部 `query_vector` 仍遍历全部文档，逐篇调用
 `text::cosine` 重算查询范数、文档范数与点积。本次补上外部向量自己的精确维度倒排，不引入近似最近邻。
 
-### 新增 / 变更
+#### 新增 / 变更
 
 - `DocIndex` 新增 `vector_norm_sq: f64`，按原始维度顺序累加平方范数；`KnowledgeStore` 新增
   `external_vector_postings: dimension → Vec<(slot, f32)>`，只为带非零外部向量的文档、只为其非零维度建 posting。
@@ -53,7 +94,7 @@
 - 稠密外部向量仍需遍历其非零维度与对应文档，复杂度随共享维度 × 文档数增长；这是精确优化，不是 ANN / 向量压缩。
   无新公开 API / 配置 / schema / 协议 / CLI 参数变化，0.8 未发布。
 
-### 验证
+#### 验证
 
 - 新增 `knowledge::tests::external_vector_postings_accumulate_exact_cosine_and_stay_in_sync`：仅非零维度进入 postings；
   正 / 负点积与原 `text::cosine` 的 f64 bits 完全相同；替换向量移除旧维度、删除与清空同步。
@@ -62,12 +103,12 @@
 - 原有外部向量 / 维度 / 检索集成测试保持通过；fmt、clippy workspace all-targets `-D warnings`、workspace
   **260** 项测试、文档测试、demo、C ABI smoke 与文档链接检查通过。
 
-## 未发布 · 已激活持久 passage 索引随知识写删自动维护
+### 已激活持久 passage 索引随知识写删自动维护
 
 来源：上一提交的持久词频索引只能显式全量预构建，之后新增 / 改正文会让该篇缓存失效，需要再次手工重建。
 本次增加活动参数清单，让显式激活过一次的索引随获准的知识写删自动维护单篇，不需要每改一条都全量重建。
 
-### 新增
+#### 新增
 
 - `knowledge/.agfm-passage-index/manifest.json`：显式 `build_passage_index` 在全部单篇索引写完后最后原子写
   `{ format, version, passage_chars, overlap_chars }`。只有完整且参数合法的清单才激活自动维护；损坏 / 版本不符只关闭
@@ -81,19 +122,19 @@
 - 更新 CLI / API / 运行 / 设计说明与 `MemoryHub::build_passage_index` 注释；无新公开 API、Config 字段、CLI 参数、
   schema 或协议版本变化，`SCHEMA_VERSION` 仍为 6，0.8 未发布。
 
-### 验证
+#### 验证
 
 - `tests/passage_index.rs` 新增自动维护用例：清单内容、新增自动缓存、正文改写自动替换、同正文确认不重写、换参数后
   新文档跟新参数、删除清理；损坏清单只关闭自动维护且显式构建修复；批内成功自动索引后失败回滚，文档与缓存均恢复。
 - 原有持久索引用例同步覆盖清单存在与二次复用；fmt、clippy workspace all-targets `-D warnings`、workspace **258**
   项测试、文档测试、demo、C ABI ctypes smoke 与文档链接检查通过。
 
-## 未发布 · 显式预构建的持久化 passage 窗口词频索引
+### 显式预构建的持久化 passage 窗口词频索引
 
 来源：已有按 doc_id 跨查询复用的窗口分词索引，但只在当前进程内，重开后的第一次 passage 查询仍要重新切窗分词。
 本次补“显式预构建、后续进程只读复用”的持久派生索引；不让普通查询偷偷写盘，也不把派生索引当成知识事实来源。
 
-### 新增
+#### 新增
 
 - `MemoryHub::build_passage_index(passage_chars, overlap_chars) -> Result<PassageIndexReport>`（顶层导出 report）：
   校验窗口参数后，对当前全部知识（含软归档）逐篇读有效持久索引，或按当前正文重新分词并原子写
@@ -115,7 +156,7 @@
   JSON 输出 report，人类输出 documents / 新写入 / 复用 / 参数。允许列表虽包含 knowledge，但此子命令是增长性写操作，
   带 `--token` / `AGFM_TOKEN` 会被 `PermissionDenied` 拒绝。协议命令 / 字段与 `PROTOCOL_VERSION` 不变。
 
-### 兼容性 / 范围
+#### 兼容性 / 范围
 
 - 不提升 `SCHEMA_VERSION`（仍为 6）：隐藏目录不是 knowledge 顶层的 `.json` 文档，旧读取器忽略它；缺少目录等于无缓存，
   损坏或版本不匹配只降低命中率，不影响打开 / 检索正确性。分词算法或载荷形状变化须提升内部
@@ -123,7 +164,7 @@
 - 仍无自动增量持久化、语义分块 / 向量 chunk index；需要更新持久索引时重新显式构建。完整边界见
   [使用手册](docs/USAGE.md) 的 passage 一节与 [设计说明](docs/DESIGN.md) §3.7。
 
-### 验证
+#### 验证
 
 - 新增单元测试核对有效载荷往返、参数 / 区间 / 长度 / 零频次 / 校验和拒绝与知识清空删目录；新增
   `tests/passage_index.rs` 两项：默认检索不写盘、显式构建、重开复用、外部改正文后指纹失效回退并只重建该篇、
@@ -132,13 +173,13 @@
   不创建缓存目录。fmt、clippy workspace all-targets `-D warnings`、workspace **257** 项测试、文档测试、demo 与
   C ABI ctypes smoke 通过。
 
-## 未发布 · 独立 `agfm passage <query>` 命令与 CLI debug 解析栈修复
+### 独立 `agfm passage <query>` 命令与 CLI debug 解析栈修复
 
 来源：passage 检索已有 Rust API、协议 `recall.passages` 和 `recall --passages` 入口，但仍没有独立命令；
 同时，CLI 的 Clap 命令树在 debug 构建中已接近 Windows 默认主线程栈上限，再增加命令会在生成 / 解析帮助时溢出。
 本次补上独立命令，并让参数解析在具名的 8 MiB 栈线程上完成（执行逻辑仍在主线程）。
 
-### 新增
+#### 新增
 
 - `agfm passage <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--include-archived]
   [--passage-chars 400] [--passage-overlap 80]`：独立固定字符窗口检索，固定 BM25，沿用分类 / 命名空间 / AND 标签 /
@@ -149,13 +190,13 @@
 - `parse_cli()` 在 8 MiB 栈的 `agfm-arg-parse` 线程调用 `Cli::parse`，主线程继续运行原逻辑；修复 debug 构建
   `--help` / 普通命令在增加 passage 命令后于主线程栈溢出，不改变参数、输出或退出码契约。
 
-### 兼容性 / 范围
+#### 兼容性 / 范围
 
 - 不改变磁盘 schema、核心 Rust API、协议命令 / 字段 / `PROTOCOL_VERSION`，不提升 crate 版本，也不发布 0.8。
 - CLI 文档、使用手册、设计说明及 Hub / session 的 passage 注释同步：结果与窗口词频索引各自有界且由
   `search_cache_entries` 控制；仍无持久化 chunk index / 语义分块。
 
-### 验证
+#### 验证
 
 - 新增 `cli_passage_search_supports_filters_offsets_json_and_archived`：帮助可用、分类与 AND 标签过滤、窗口 / 偏移与
   原文切片一致、JSON 与人类输出、非法窗口参数、归档过滤；扩展 `cli_namespace_capability_token_flow` 覆盖受限令牌与
@@ -163,12 +204,12 @@
 - fmt、clippy workspace all-targets -D warnings、workspace 254 项测试、文档测试、demo、C ABI ctypes smoke 与文档链接
   / anchor 检查通过。
 
-## 未发布 · 运行时启用 / 调整 workspace 写入门槛
+### 运行时启用 / 调整 workspace 写入门槛
 
 来源：上一提交的 workspace 高水位准入只能在构造 `Config` 或 CLI 环境变量时设定；长生命周期宿主要临时调高、
 调低或关闭门槛只能重建 Hub（会释放 workspace 锁并重建内存索引）。本次补当前句柄的运行时调整，不改变持久化策略。
 
-### 新增
+#### 新增
 
 - `MemoryHub::set_workspace_admission_bytes(&mut self, limit: Option<u64>) -> Result<()>`：
   `Some(bytes)` 启用 / 替换门槛，`None` 关闭；`Some(0)` 返回 `Config` 错误且旧门槛保持不变。成功只修改当前句柄的
@@ -178,12 +219,12 @@
   `None` 关闭后同一句柄写入成功；再设到当前 `workspace_usage().total_bytes` 后下一次增长又被拒绝。
   fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
 
-## 未发布 · passage 窗口分词索引缓存，跨查询复用
+### passage 窗口分词索引缓存，跨查询复用
 
 来源：passage 结果 LRU 只复用相同 query / 选项的重复查询；换一个查询词仍会为所有命中过滤的文档重新切窗，
 每窗再次分词并在平均长度计算 / 打分两遍中重复做。长文档多、查询词变化时这是主要浪费。
 
-### 新增
+#### 新增
 
 - `KnowledgeStore` 新增进程内 `passage_index: RefCell<HashMap<String, PassageDocIndex>>`。按 doc_id 懒构建，
   缓存该篇在当前 `passage_chars / overlap_chars` 下的窗口 `{byte_start, byte_end, tf, len}` 与 total_len。
@@ -198,13 +239,13 @@
   `with_search_cache_entries(0)` 下重复 passage 查询仍返回相同非空结果。fmt / clippy / 253 测试 / 文档测试 /
   demo / ctypes smoke 通过。
 
-## 未发布 · workspace 高水位写入门槛（可选准入闸门）
+### workspace 高水位写入门槛（可选准入闸门）
 
 来源：现有 `QuotaPolicy` 只覆盖知识 + Episode 的计数 / 单条 / 合计字节 / 批长度，`workspace_usage` 是只读观测；
 staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下文等写入没有统一空间边界。本次补 opt-in 的全局
 写入门槛，让达到上限后的增长性写入被明确拒绝，同时保留读取与缩容 / 恢复路径。
 
-### 新增
+#### 新增
 
 - `Config.workspace_admission_bytes: Option<u64>`（默认 `None`；builder `with_workspace_admission_bytes(u64)`）。
   `Some(0)` 是 `Config` 错误。启用后，可能增长的 Hub 方法在写入前调用 `workspace_usage()` 重新测整个 workspace 常规
@@ -227,12 +268,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   CLI 环境变量拒绝 JSON 错误与只读 recall 成功。Config 单元测试覆盖 `Some(0)` 拒绝与 builder 读回。
   fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
 
-## 未发布 · 协议 recall 可选返回 passage，无需升版本
+### 协议 recall 可选返回 passage，无需升版本
 
 来源：passage 检索已有 Rust API / CLI，但非 Rust 宿主与 C ABI 只能走协议 `recall`，不能选择窗口级结果。本次在 v6
 的现有 `recall` 上做可选字段扩展，不增加命令、不提升 `protocol_version`。
 
-### 新增
+#### 新增
 
 - `RecallParams` 新增 `passages: bool`（默认 false）、`passage_chars: Option<usize>`（默认 400，仅 passages=true 生效）、
   `passage_overlap: Option<usize>`（默认 80，仅 passages=true 生效）。`passages=true` 时必须 `mode=bm25` 且无查询向量，
@@ -248,12 +289,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   Python ctypes smoke 也真实调用 DLL 完成 remember → passage recall，核对 hits=[] 与 PassageHit 内容。
   包 / 线版本 / 22 命令 / schema 均不变；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
 
-## 未发布 · passage 检索增加独立 LRU 与 CLI 入口
+### passage 检索增加独立 LRU 与 CLI 入口
 
 来源：上一提交的固定窗口 passage 检索每次重复查询都会重新切窗、分词并做两遍扫描；而且只有 Rust API，CLI 无法直接使用。
 本次复用 `search_cache_entries`（默认 32，0 关闭）给 passage 结果独立 LRU，并把同一能力接到 `agfm recall --passages`。
 
-### 新增
+#### 新增
 
 - `KnowledgeStore` 新增内部 `PassageSearchCache`（独立队列，按 LRU 命中移到队尾、超容量淘汰最旧），缓存 `Vec<PassageHit>`；
   与整篇 `SearchCache`、Episode、图关联缓存互不共用条目。键含 query、解析后 top_k、category、namespace、规范化
@@ -270,12 +311,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   CLI JSON passage 输出字段、窗口内容、字节上限与默认 hybrid 拒绝。
 - USAGE / DESIGN / OPERATIONS / CLI / config 注释 / CHANGELOG 同步；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
 
-## 未发布 · 长文档固定窗口 passage 检索（Rust API）
+### 长文档固定窗口 passage 检索（Rust API）
 
 来源：长文档被作为一个整篇 BM25 文档索引，只返回围绕命中词的 160 字符 `snippet`；查询到的文档再长，调用方也看不出来
 哪个窗口才是真正相关。本次先提供显式 passage 检索，不改变默认 `search` / 索引格式。
 
-### 新增
+#### 新增
 
 - 新公开 `PassageHit { doc_id, namespace, category, bm25_score, score, passage, byte_start, byte_end }`；
   `MemoryHub::search_passages(query, &options, passage_chars, overlap_chars)` 与
@@ -292,12 +333,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   无关查询为空、非法窗口 / 重叠 / Hybrid 模式拒绝，以及受限 session 不返回不可读命名空间 passage、显式越权 namespace 拒绝。
 - USAGE / DESIGN / CHANGELOG 同步；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
 
-## 未发布 · Episode 检索支持 required_tags 标签过滤
+### Episode 检索支持 required_tags 标签过滤
 
 来源：知识检索上一提交已有 `required_tags`，Episode 虽把 `tags` 纳入词面索引，`EpisodeSearchOptions` 仍不能要求
 命中的事件必须带指定标签。本次补齐同义过滤，复用同一语义。
 
-### 新增
+#### 新增
 
 - `EpisodeSearchOptions.required_tags: Vec<String>`（默认空）+ `.require_tag(tag)` / `.require_tags(iter)`。
   请求标签先 trim、排序去重；空白标签返回 `InvalidInput`。多个标签为 AND（全部精确匹配 Episode.tags，大小写敏感）。
@@ -311,12 +352,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   两标签 AND、缺失标签为空、标签与 namespace 组合、trim 规范化、空白标签 InvalidInput，以及 CLI 重复 flag 与协议映射。
 - USAGE / DESIGN / PROTOCOL / CLI / CHANGELOG 同步；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
 
-## 未发布 · 知识检索支持 required_tags 标签过滤
+### 知识检索支持 required_tags 标签过滤
 
 来源：`KnowledgeDoc.tags` 已进入词面索引，也能用标签词检索，但调用方无法要求“命中文档必须带有某些标签”
 （例如只看 `network` 或同时 `network` + `retry`），只能检索后自行过滤并拿到被截断 / 不完整的结果。
 
-### 新增
+#### 新增
 
 - `SearchOptions.required_tags: Vec<String>`（默认空），builder `.require_tag(tag)` / `.require_tags(iter)`。
   多个标签之间是 AND：文档必须包含每一个要求标签。比较前对请求标签 trim、排序去重，再与文档已存储标签做
@@ -331,12 +372,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   单标签缺失不命中、重复 / 带空白标签规范化，以及未过滤 / 不同标签缓存不串用；协议 JSON 与 CLI 重复 flag 映射。
 - 文档同步 USAGE / DESIGN / PROTOCOL / CLI / CHANGELOG；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
 
-## 未发布 · 图关联结果加入代次驱动的有界 LRU
+### 图关联结果加入代次驱动的有界 LRU
 
 来源：`associate` 每次都要先做概念图遍历，再扫描全部知识文档匹配 `concepts`；重复的同一查询之前完全重算。
 本次复用 `Config.search_cache_entries`（默认 32，`0` 关闭），在 `MemoryHub` 为图关联联查结果增加独立的 LRU。
 
-### 新增
+#### 新增
 
 - `MemoryHub` 新增内部 `AssociationCache`：同样命中移到队尾、超容量淘汰最旧。键含原始 query、完整
   `AssociationOptions`（新增 `PartialEq` derive；f64 按原值比较）、可读命名空间集合，以及
@@ -352,12 +393,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   新结果包含 d；remember 带 `concepts=["a"]` 后出现关联知识；remove 后同一 query 不再返回该文档。
 - 文档同步说明缓存键 / 失效与配置适用范围；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
 
-## 未发布 · 冲突结果附带数值 / URL / 开关差异
+### 冲突结果附带数值 / URL / 开关差异
 
 来源：相似 / 显式覆盖冲突返回 `similarity` 与 `conflict_reason`，但调用方只能自行比较正文；插件已有的
 数值 / URL / 开关变化提示尚未进入核心结果。本次把它作为**附加诊断**加入确认结果，不改变任何拦截 / 确认规则。
 
-### 新增
+#### 新增
 
 - 公开类型 `StructuredConflictKind { Number, Url, Switch }`、`StructuredConflict { kind, before, after }`；
   `RememberResult` 新增 `structured_conflicts: Vec<StructuredConflict>`（空时序列化省略）。只有已返回
@@ -376,12 +417,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   `auto_sync=true→false`，断言三类 before / after 与 kind 顺序，同时原 `SimilarText` / 拦截行为保持；
   普通无结构差异的相似返回该列表为空。fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
 
-## 未发布 · Episode 检索也使用有界 LRU 结果缓存
+### Episode 检索也使用有界 LRU 结果缓存
 
 来源：`search_cache_entries` 上一轮只缓存知识检索；Episode 的 `search` / `search_scoped` 仍每次过滤、打分并
 构造完整命中。用同一个配置上限为 Episode 增加独立 LRU（两层各最多保留容量条），不改变默认 32 / 0 关闭语义。
 
-### 新增
+#### 新增
 
 - `EpisodeSearchOptions` 增加 `PartialEq, Eq, Hash`；新增 `EpisodeSearchCacheKey`：原始 query、解析后的 top_k、
   完整选项（namespace / participants / roles / location / kind / 时间范围 / min_importance / include_withdrawn）、
@@ -394,7 +435,7 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
 - 扩展现有 `tests/episode.rs` 检索用例：查新 query 得到空并缓存负结果 → record 后同 query 立刻命中该条（连续两次）
   → remove 后立刻为空；测试数仍 253，API 结果 / 协议 / schema / 版本 / 命令数不变。
 
-## 未发布 · 检索基准关闭结果缓存并补万级默认阈值观测
+### 检索基准关闭结果缓存并补万级默认阈值观测
 
 - `examples/retrieval_bench.rs` 显式 `.with_search_cache_entries(0)`：示例先跑 10 次 warmup，再对相同查询序列计时；
   默认 LRU 会让部分正式计时变成缓存命中，因此关闭缓存，所有延迟都测冷查询的候选评分 / 命中构造。LRU 语义另由测试覆盖。
@@ -406,12 +447,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   不能作为固定提速、生产 SLA 或十万级 / 外部 embedding / 真实语料验证。
 - 仅改基准配置与 docs，不改运行时 API / 默认缓存 / 协议 / 版本 / 测试断言；验证 fmt / clippy / 253 测试 / 文档链接 / demo 通过。
 
-## 未发布 · 中断事务残留年龄与阈值告警
+### 中断事务残留年龄与阈值告警
 
 来源：`doctor` 能报告未恢复的 `.agfm-restore-tx` / `.agfm-clear-tx` / `.agfm-batch-tx`，但此前所有残留
 只有同一条提示、没有年龄与“长期未处理”标记。本次加入阈值告警元数据，只读、不改变恢复策略。
 
-### 新增
+#### 新增
 
 - `HealthIssue` 新增 `age_seconds: Option<u64>` 与 `stale: bool`。非事务问题分别为 `None` / `false`；
   `transactions` 问题优先用清单 `created_at`（RFC 3339）计算年龄，缺失或不能解析时退回事务目录修改时间；
@@ -425,13 +466,13 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   扩展现有体检用例（旧 `created_at` 的残留 `age_seconds >= 3600, stale=true`，阈值 `u64::MAX` 时 false）与
   CLI 用例（`--stale-transactions-after 0` 将无清单孤儿目录标为 stale，仍退出 2；随后 `recover` 清理）。
 
-## 未发布 · 知识检索结果增加有界 LRU 缓存
+### 知识检索结果增加有界 LRU 缓存
 
 来源：重复的完全相同 `recall`（尤其 hybrid 对候选全量评分 + 构造命中）每次都重算；前几轮已把单次查询降到
 约 3ms 级，但重复查询没有复用。新增按完整语义键区分、按容量淘汰的进程内 **知识检索结果缓存**；
 不持久化、不改 API 响应或排序。
 
-### 新增
+#### 新增
 
 - `Config::search_cache_entries: usize`（默认 **32**；builder `with_search_cache_entries`，`0` 关闭）。
   `KnowledgeStore` 持有 `RefCell<SearchCache>`：`VecDeque<(SearchCacheKey, SearchOutcome)>`，命中把条目移到
@@ -446,12 +487,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   看到新 token、旧 token 结果消失；删除后再查必须为空。配置 / 响应 / 协议 / schema / 版本 / 命令数不变。
 - 验证 fmt / clippy workspace all-targets、253 测试、文档测试、demo、ctypes smoke 与 docs 链接检查通过。
 
-## 未发布 · 相似冲突改用 Jaccard 最稀有前缀候选
+### 相似冲突改用 Jaccard 最稀有前缀候选
 
 来源：上一项已用全部正文 token 的 postings 并集取候选，但常见词会把候选扩大到几乎所有文档。对正阈值 t，
 无需并集全部 token 的 postings；按全局 token 频率排序后，只看新集合的“最稀有前缀”仍保证不漏候选。
 
-### 优化
+#### 优化
 
 - `KnowledgeStore::best_similar_doc` 仍按阈值 > 0 分支：令新正文 token 集合 `A` 大小 a、`required = ceil(t*a)`，
   将 A 的 token 按 `(postings 数量, token 文本)` 升序（postings 数量也含 tag / category，但只需是一个确定的
@@ -466,12 +507,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   该次查询均值 BM25 3.48ms / 向量 4.01ms / hybrid 4.54ms 高于上一轮，属主机波动，只作观测。
 - 未改变 API / 协议 / 版本 / 命令数 / 磁盘格式；全量 fmt / clippy / 253 测试 / demo / docs 检查通过。
 
-## 未发布 · C ABI 增加非 Rust 宿主的 ctypes 烟测
+### C ABI 增加非 Rust 宿主的 ctypes 烟测
 
 来源：FFI 集成测试与导出符号验证都在 Rust 内调用，尚未从一个非 Rust 运行时实际加载 `cdylib` 验证导出、
 字符串所有权、`out_len` / NUL 与错误返回。无需引入 C 工具链，Python 标准库 `ctypes` 即可作为宿主冒烟。
 
-### 新增
+#### 新增
 
 - [`protocol/ffi/tests/c_abi_smoke.py`](protocol/ffi/tests/c_abi_smoke.py)：不依赖第三方包的 Python 3 脚本，
   定位 `target/{debug,release}` 下的 cdylib（也可显式传入路径），用 `ctypes` 调用 DLL 导出。验证：
@@ -486,13 +527,13 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
 - FFI README / 运行说明 / 设计边界同步：现在已有真实 DLL 的非 Rust ctypes 验证，但仍未使用 C 编译器，
   macOS / Linux 产物和真实 C 代码联调仍未验证；没有新增 CI 任务。
 
-## 未发布 · 可选 C ABI 预览 `agfm-core-ffi`
+### 可选 C ABI 预览 `agfm-core-ffi`
 
 来源：协议 crate 提供 Rust 类型化 / JSON 入口，但非 Rust 宿主仍需自己写 `extern "C"` 适配。新增一个可选的
 独立 workspace crate `protocol/ffi`（包名 `agfm-core-ffi`，`publish = false`，版本 `0.1.0`）把 JSON 信封
 封成最小的 C ABI；核心与协议语义不变，仍只提交、未发布。
 
-### 新增
+#### 新增
 
 - `crate-type = ["rlib", "cdylib", "staticlib"]`；头文件
   [`protocol/ffi/include/agfm_core_ffi.h`](protocol/ffi/include/agfm_core_ffi.h) 导出六个函数：
@@ -513,12 +554,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
   workspace 全量测试、fmt、clippy、docs 链接与 demo。仅 Rust 调用的 ABI 测试与 Windows 构建被验证；
   未在真实 C 编译器 / 其它平台联调，macOS 仍未验证。
 
-## 未发布 · `agfm recover` 报告本次清理的中断事务残留
+### `agfm recover` 报告本次清理的中断事务残留
 
 来源：`recover` 打开后直接输出恢复后的体检报告；如果确实清掉了残留，报告只显示健康，操作员无法从命令结果
 知道这次是否做过恢复。`doctor` 在打开前可以列出残留，但 `recover` 没有把两者关联起来。
 
-### 变更
+#### 变更
 
 - `recover` 在正常打开前先做一次只读 `diagnose_workspace`，收集 `layer == "transactions"` 的问题（每条含相对
   `path`、`state` 等 message）。随后 `MemoryHub::open` 按既有规则完成 restore / clear / batch 恢复或清理；
@@ -531,12 +572,12 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
 - 扩展现有 CLI doctor 测试：断言 orphan 事务出现在 `recovered_transactions`、`report.healthy == true` 且目录被清理；
   另造一个 orphan 覆盖人类输出的残留路径与健康提示。测试数仍 251。
 
-## 未发布 · 相似冲突检测由 postings 收窄候选
+### 相似冲突检测由 postings 收窄候选
 
 来源：正文 token 集合索引去掉了重复分词，但阈值 > 0 时每次 remember / 分类迁移仍遍历全部文档比较 Jaccard。
 Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings` 已包含所有正文 token（另含 tag / category）。
 
-### 优化
+#### 优化
 
 - 新增 `KnowledgeStore::best_similar_doc`：对阈值 > 0 的相似冲突检测，先从新正文 token 集合的 postings 并集取
   候选（BTreeSet，按 `doc_id` 排序），再过滤同 namespace / category、排除自身，并用候选 `DocIndex.body_tokens`
@@ -551,12 +592,12 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   hybrid 4.12 / 4.29ms（主机负载有波动，只作观测）。
 - 不改变 API / 协议 / 版本 / 测试数（251）；`knowledge_search` 16 项与全量测试通过。
 
-## 未发布 · 新增 `agfm recover`：显式完成中断事务恢复并重新体检
+### 新增 `agfm recover`：显式完成中断事务恢复并重新体检
 
 来源：`open` 已会自动恢复 `.agfm-restore-tx` / `.agfm-clear-tx` / `.agfm-batch-tx`，`doctor` 会报告残留，
 但操作员此前没有只做“打开 → 恢复 → 再体检”的显式命令（需要借用其它会打开 workspace 的命令）。
 
-### 新增
+#### 新增
 
 - `agfm [-w PATH] [--json] recover`：要求已有 `meta.json`（未初始化的 workspace 返回错误，不创建目录），
   以当前版本正常打开并关闭 `MemoryHub`，让 restore / clear / batch 中断事务按现有恢复规则完成，
@@ -569,12 +610,12 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   `doctor` 报告、`recover` 清理后重新体检为健康。测试数仍 251。
 - 同步 CLI 参考 / 使用 / 运行 / 设计说明；尚无定时的残留清理或阈值告警策略。
 
-## 未发布 · 冲突闸门改用内存索引，不再每次写入重扫 / 重分词
+### 冲突闸门改用内存索引，不再每次写入重扫 / 重分词
 
 来源：万篇基准显示建库明显非线性。逐条 `remember` 的“同文即 `unchanged`”分支会对全部已有文档重新做
 规范化，相似检测分支又会为每个已有文档重新分词；这些只读派生数据原本已随文档加载 / 写入维护。
 
-### 优化
+#### 优化
 
 - `KnowledgeStore` 新增 `canonical_docs: (namespace, category, 规范化正文) → doc_id 集合`，在加载、upsert /
   覆盖、删除、清空时与 docs / index 同步维护。`remember` 与 `update_metadata` 分类迁移的完全相同检查改为
@@ -589,7 +630,7 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   查询延迟也受负载影响，不能归因于本次只涉及冲突路径的索引改动。默认阈值 > 0 的建库仍为逐候选比较。
 - 不改变 API / 协议 / 版本；运行说明与 DESIGN 冲突、性能章节同步。
 
-## 未发布 · 补充一万文档查询延迟冒烟观测
+### 补充一万文档查询延迟冒烟观测
 
 来源：检索基准默认只有 2000 篇；本次用同一示例把代码规模扩大到 10000 篇，只记录一次查询延迟与建库耗时，
 不改变代码、API、协议或测试数。它是万级查询冒烟，不是万级吞吐压测，更不是十万级验证。
@@ -602,13 +643,13 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   扫描已有文本 / 词集合，这是后续建库性能优化的输入，不影响本次查询结果或正确性结论。
 - 运行说明与 DESIGN 的开放问题同步：万级一次性查询冒烟已有观测，十万级、稳定吞吐 / 延迟分布与真实语料仍未做。
 
-## 未发布 · 检索只为最终 top-k 构造命中正文与摘要
+### 检索只为最终 top-k 构造命中正文与摘要
 
 来源：新检索冒烟基准暴露出 BM25 / 向量 / hybrid 在排序前就对每个正分候选调用 `build_hit`，为所有候选
 克隆完整正文并计算 snippet，之后才截断 top_k；候选多、top_k 小时大部分分配被立即丢弃。本次只调整命中
 物化的时机，不改打分与返回契约。
 
-### 优化
+#### 优化
 
 - BM25 / 向量：先按通道原始分与 `doc_id` 得到稳定通道名次；再按 `score * trust_weight`（同分按 `doc_id`）
   排最终顺序、截断 `top_k`，最后只为保留下来的命中构造 `SearchHit`（snippet、正文克隆等）。
@@ -622,12 +663,12 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   写入耗时另计（本次 19.04s，仅观测值，不用于前后对比）。
 - 运行说明中的基准数字同步；16 项既有检索测试与全量测试通过。仍非万级 / 十万级压测。
 
-## 未发布 · 可重复的检索冒烟基准
+### 可重复的检索冒烟基准
 
 来源：BM25 / 哈希向量已用 postings 缩小候选，但此前没有可重复的性能观测入口；剩余条目中的“大规模压测”
 仍不能由一次小规模合成测试替代。本次只新增非 CI 的基准示例与基准值，不改库语义。
 
-### 新增
+#### 新增
 
 - 新增 [`examples/retrieval_bench.rs`](examples/retrieval_bench.rs)：在临时 workspace 生成确定性合成语料，
   计时 BM25 / 向量 / hybrid 查询并打印 mean / p50 / p95。位置参数为 `docs`（默认 2000）、`queries`（100）、
@@ -639,19 +680,19 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 运行说明与 DESIGN 性能方向同步；不是万级 / 十万级吞吐压测，也不覆盖外部 embedding / 真实语料。
   不改变版本、协议、命令数或测试总数（251）。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked`、`cargo test --workspace --locked`（251 项）通过。
 - `cargo run --release --example retrieval_bench --locked -- 200 20 5` 与默认 2000 / 100 / 10 均成功。
 
-## 未发布 · 令牌作用域的 `write_batch` 支持概念图
+### 令牌作用域的 `write_batch` 支持概念图
 
 来源：协议 v6 已允许 `ScopedEngineMemory` 提交图 batch（由核心 `MemorySession::write_batch` 预检），但
 `MemorySession::write_batch` 仍一律拒绝图操作，导致受限令牌句柄无法使用同一批事务提交概念 / 关系。
 本次补齐受限会话的图 batch 权限预检；协议版本、命令数与包版本均不变。
 
-### 变更
+#### 变更
 
 - `MemorySession::write_batch` 不再拒绝 `UpsertConcept` / `Relate` / `RemoveConcept` / `Unrelate`；先逐项按令牌
   `write` 权利预检，再调用同一个 `MemoryHub::write_batch` 核心事务。
@@ -670,19 +711,19 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 扩展现有 `tests/batch_graph.rs`（权限内图 batch 成功，越权概念删除 / 关系起点 / 关系删除让整批不落盘、重开后状态一致）与协议
   `ScopedEngineMemory` 测试（权限内图 batch 成功、未授权命名空间图 batch 被拒）。测试总数不变（251）。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**251** 项（core 239 项：56 单元 + 173 集成 + 10 文档；协议 crate 12 项：
   10 集成 + 2 文档）。
 
-## 未发布 · 协议 v6：`write_batch` 暴露概念图操作
+### 协议 v6：`write_batch` 暴露概念图操作
 
 来源：核心 `write_batch` 已支持概念 / 关系的写入与删除，但协议 `BatchWriteParams` 仍只映射知识 / Episode；
 非 Rust 宿主无法原子提交概念图批次。本次按版本规则扩展线格式并提升协议版本，仍只提交、不发版。
 
-### 新增
+#### 新增
 
 - 协议 **v6**（`PROTOCOL_VERSION` 5 → 6，协议 crate `0.7.0` → **`0.8.0`**，`Cargo.lock` 同步；命令数仍 22）。
   `write_batch` 的 `writes` 新增四种 op：
@@ -701,7 +742,7 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   同步把测试中的所有当前版本字面值 5 → 6、错误版本用例推进到 7、旧版本拒绝用例推进到 5。
 - 同步更新协议 / README / 使用 / 设计 / 运行 / 方向 / 共享文档与测试计数。
 
-### 兼容性 / 边界
+#### 兼容性 / 边界
 
 - 线协议变更按规则提升版本，不提供多版本协商；协议 v5 客户端必须升级到 `protocol_version = 6`。
 - 只给 `write_batch` 增加概念图 op / outcome，仍无独立的图命令；概念图联想、单条管理及其它层仍用原生 Rust API。
@@ -709,19 +750,19 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   `knowledge/`、`episodes/`、`graph/` 三个目录，不是全 workspace 事务。
 - 不改变核心包版本 `0.2.1`、磁盘 schema `6`、核心 API 语义与存储格式。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**251** 项（core 239 项：56 单元 + 173 集成 + 10 文档；协议 crate 12 项：
   10 集成 + 2 文档）。
 
-## 未发布 · `write_batch` 扩展到概念关系图
+### `write_batch` 扩展到概念关系图
 
 来源：批事务此前只覆盖知识 + Episode，图的概念 / 关系仍只能逐条落盘；中间失败时无法与同一批业务数据一起回滚。
 本次把核心图操作纳入同一个 `.agfm-batch-tx` 事务，不改变线协议。
 
-### 新增
+#### 新增
 
 - `BatchWrite` 新增 `UpsertConcept(ConceptRequest)`、`Relate(RelationRequest)`、`RemoveConcept { concept_id }`、
   `Unrelate { relation_id }`；`BatchOutcome` 新增 `ConceptUpserted { concept }`、`RelationRelated { relation }`、
@@ -739,19 +780,19 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 新增 `tests/batch_graph.rs` 1 项及 `batch` 单元测试 1 项（v1 旧清单兼容）；更新现有批事务测试覆盖 `graph/`
   备份 / 回滚。同步更新 README、使用手册、设计说明、运行说明与方向文档。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**250** 项（core 239 项：56 单元 + 173 集成 + 10 文档；协议 crate 11 项：
   9 集成 + 2 文档）。
 
-## 未发布 · `MemorySession::write_batch`：令牌作用域内的原子批写 / 删
+### `MemorySession::write_batch`：令牌作用域内的原子批写 / 删
 
 来源：`ScopedEngineMemory` 刚开放时明确拒绝 `write_batch`，只给全权 `EngineMemory` 使用；只持能力令牌的调用方无法
 在同一原子批次里写 / 删知识与 Episode。本次在核心受限会话上补预检，并为协议受限句柄接通同一个批事务。
 
-### 新增
+#### 新增
 
 - `MemorySession::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`（核心公开受限 API）：
   - 批内每项先按令牌 `write` 权利预检：`Remember` / `RecordEpisode` 检查请求的命名空间与 ID 并要求命名空间存在；
@@ -773,26 +814,26 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   知识 / Episode 的 outcomes、第一项允许但第二项越权的批次整批 `permission_denied` 且允许写入不落盘；管理命令仍拒绝。
 - 同步更新协议 / 使用 / 设计文档与测试计数。
 
-### 边界
+#### 边界
 
 - 令牌作用域批次仍只覆盖知识 + Episode，不扩展到图、上下文、检查点等其它层；仍不提供按令牌授权的其它层或管理只读命令。
 - 预检按批开始前的知识 / Episode 状态取已有目标的命名空间；已有的 `MemorySession` 单条权限规则不变。批次仍不是
   全 workspace 事务或操作系统沙箱。
 - 无新增线字段、命令或错误码；协议 v5 客户端不受影响。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**248** 项（core 237 项：55 单元 + 172 集成 + 10 文档；协议 crate 11 项：
   9 集成 + 2 文档）。
 
-## 未发布 · 协议 crate 新增 `ScopedEngineMemory` 能力令牌作用域句柄
+### 协议 crate 新增 `ScopedEngineMemory` 能力令牌作用域句柄
 
 来源：`EngineMemory` 持有宿主全权的 `MemoryHub`，不能交给只应持有某个命名空间令牌的调用方；协议此前没有令牌
 作用域入口。本次增加独立的受限包装，同时保留原 `EngineMemory` 宿主全权路径；不改线协议。
 
-### 新增
+#### 新增
 
 - `agfm-core-protocol` 新增公开类型 **`ScopedEngineMemory`**（协议包 `0.5.0` → **`0.6.0`**，`Cargo.lock` 同步；
   `PROTOCOL_VERSION` 仍为 **5**，22 个线命令 / 字段不变）：
@@ -812,7 +853,7 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   `unsupported_protocol_version`。
 - 同步更新协议文档、README、使用手册、设计说明、方向 / 共享说明与测试计数。
 
-### 边界 / 兼容性
+#### 边界 / 兼容性
 
 - 这是**协议命令层的权限边界**，不是操作系统沙箱、进程隔离（也不是 C ABI）：令牌字符串由宿主持有，防不住同一进程
   中直接持有 `MemoryHub` 的其它代码；完整宿主仍应只使用 `EngineMemory` 或原生 Rust API。
@@ -820,19 +861,19 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   从 `0.5.0` 到 `0.6.0`（`publish = false`，未发布）。
 - 核心包版本 `0.2.1`、协议 v5、磁盘 schema `6` 不变。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**247** 项（core 236 项：55 单元 + 171 集成 + 10 文档；协议 crate 11 项：
   9 集成 + 2 文档）。
 
-## 未发布 · 用倒排 postings 缩小 BM25 / 哈希向量候选集
+### 用倒排 postings 缩小 BM25 / 哈希向量候选集
 
 来源：上一步缓存了全语料 df / total_len，但检索仍遍历全部文档打分。DESIGN §7 的开放性能问题继续指向
 全量候选。本次为 `KnowledgeStore` 增加 token → doc_id 的倒排候选表，只读查询不再从全语料起步。
 
-### 改动
+#### 改动
 
 - `KnowledgeStore` 新增 `postings: HashMap<String, BTreeSet<String>>`（token → 含该 token 的 doc_id），
   与 `index` 同生命周期维护：加载时按文档建表；写入 / 替换先移除旧索引的 posting 再插入新 token；
@@ -845,25 +886,25 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 原有单元测试 `corpus_stats_stay_in_sync_across_index_updates` 扩展为同时逐项核对 postings 与 `index`
   重算值；现有检索 / 隐藏 / 排名测试回归覆盖结果一致性。无新增测试项（测试总数仍 246）。
 
-### 边界与兼容性
+#### 边界与兼容性
 
 - 仍是全量内存索引、每篇文档一个 tf 哈希、逐候选 BM25 / 向量打分；没有分块、LRU、近似向量索引或容量承诺。
   改进的是 BM25 / 哈希向量查询的候选起点：不再扫描不含任何查询 token 的文档。
 - 不改公开 API、配置、磁盘格式、协议或检索结果；核心 `0.2.1`、schema `6`、协议 v5 / `0.5.0` 不变，未发版。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**246** 项（core 236 项：55 单元 + 171 集成 + 10 文档；协议 crate 10 项：
   8 集成 + 2 文档）。
 
-## 未发布 · 协议 v5：`write_batch` 暴露知识 / Episode 删除操作
+### 协议 v5：`write_batch` 暴露知识 / Episode 删除操作
 
 来源：核心 `write_batch` 已支持 `RemoveKnowledge` / `RemoveEpisode`，但协议 v4 的 `BatchWriteParams` 仍只接受
 `remember` / `record_episode`，非 Rust 宿主无法使用原子删除。本次按版本规则扩展线格式并提升协议版本；仍只提交、不发版。
 
-### 新增
+#### 新增
 
 - 协议 **v5**（`PROTOCOL_VERSION` 4 → 5，协议 crate `0.4.0` → **`0.5.0`**，`Cargo.lock` 同步；命令数仍 22）。
   `write_batch` 的 `writes` 新增两种内部标签：
@@ -880,25 +921,25 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 同步更新协议文档与测试中的所有当前版本字面值：v1 / v2 / v3 / v4 请求与响应都被明确拒绝。旧的 22 个命令参数 /
   结果形状不变（只给 `write_batch` 增加新 op 与 outcome 变体）。
 
-### 兼容性 / 边界
+#### 兼容性 / 边界
 
 - 线协议变更按规则提升版本，不提供多版本协商；协议 v4 客户端必须升级到 `protocol_version = 5`。
 - 仍是知识 + Episode 的批事务，不覆盖其他 Store；删除是硬删除（与核心单条删除 API 一致）；不改变核心包版本
   `0.2.1`、磁盘 schema `6`、配置或存储格式。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**246** 项（core 236 项：55 单元 + 171 集成 + 10 文档；协议 crate 10 项：
   8 集成 + 2 文档）。
 
-## 未发布 · `write_batch` 支持原子删除知识与 Episode
+### `write_batch` 支持原子删除知识与 Episode
 
 来源：`write_batch` 的事务此前只接受写入，想“原子地删旧写新”只能逐条调用并自行补偿。本次在同一个 K/E 目录级事务内
 增加删除操作；范围仍是 `knowledge/` + `episodes/`，没有扩展到其他 Store。
 
-### 新增
+#### 新增
 
 - 核心枚举 `BatchWrite` 新增：
   - `RemoveKnowledge { doc_id }`：走 `MemoryHub::remove_knowledge` 单条删除语义；
@@ -912,7 +953,7 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   - 同一批删除知识 / Episode、缺失 ID 返回 `removed:false`，保留项不动，重开后状态一致；
   - 先删除再遇到非法写入时，已删除记录恢复、后续项不执行、hub 不 poisoned，回滚后仍可正常删除。
 
-### 边界与兼容性
+#### 边界与兼容性
 
 - 仍是知识 + Episode 的批事务（备份两个目录），不是全 workspace 事务；上下文、归档、审计、快照、图、决策、行为、
   检查点仍不参与。删除是硬删除（与对应单条 API 相同），不是撤回 / 软归档；事件仍可用既有 `retract_episode` /
@@ -921,19 +962,19 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 线协议 v4 的 `BatchWriteParams` 仍只包含 `remember` / `record_episode`，本次没有把删除操作暴露给非 Rust 宿主；
   若暴露需按规则提升协议版本并同步测试。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**245** 项（core 236 项：55 单元 + 171 集成 + 10 文档；协议 crate 9 项：
   7 集成 + 2 文档）。
 
-## 未发布 · `doctor` 报告内嵌 workspace 实际占用快照
+### `doctor` 报告内嵌 workspace 实际占用快照
 
 来源：占用观测此前有 `workspace_usage()` / 协议 v4 / `agfm usage`，但 `doctor` 只报告健康问题；
 排查坏 workspace（可能无法 `open` 取 Hub）时还要额外跑一条命令。本次让成功扫描的体检报告顺带携带同一只读快照。
 
-### 改动
+#### 改动
 
 - `DoctorReport` 新增公开字段 **`workspace_usage: Option<WorkspaceUsage>`**（JSON 键 `workspace_usage`）：
   - 正常扫描完成后为 `Some`，统计发生在已持有共享锁（独立诊断）或 Hub 独占锁（`MemoryHub::doctor()`）下；
@@ -948,24 +989,24 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - `tests/cli_usage.rs` 新增 `cli_doctor_includes_workspace_usage_when_scan_succeeds`：成功扫描的 JSON 含
   13 个区域、`knowledge > 0`、总计等于各区之和，人类输出带同一总字节；活跃 Hub 持锁时 `busy: true` 且字段为 JSON `null`。
 
-### 兼容性
+#### 兼容性
 
 - 纯新增公开字段与 doctor 输出行；`DoctorReport` 的既有字段、退出码、扫描范围与错误报告不变。
   不改磁盘格式、协议、配置或核心 / 协议版本（核心 `0.2.1`、schema `6`、协议 v4 / `0.4.0`）；未发版。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**243** 项（core 234 项：55 单元 + 169 集成 + 10 文档；协议 crate 9 项：
   7 集成 + 2 文档）。
 
-## 未发布 · 缓存 BM25 全语料 df / total_len，消除查询侧全量统计扫描
+### 缓存 BM25 全语料 df / total_len，消除查询侧全量统计扫描
 
 来源：DESIGN §7 的开放性能问题明确指出“全量扫描查 df”。此前每次 `search_scoped` 都为每个 query token
 遍历所有 `DocIndex` 求 df，并遍历所有索引求平均长度；本次把这两项全语料统计变成随索引增量维护的缓存。
 
-### 改动
+#### 改动
 
 - `KnowledgeStore` 新增派生字段：
   - `document_frequency: HashMap<String, usize>`：每个 token 出现在多少文档的索引中；
@@ -978,25 +1019,25 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 新增单元测试 `knowledge::tests::corpus_stats_stay_in_sync_across_index_updates`：写入、替换同一 doc_id、
   删除、重载、`clear_all` 后缓存与由 `index` 逐项重算的期望完全相等（含旧 token 计数移除）。
 
-### 边界与兼容性
+#### 边界与兼容性
 
 - 仍是每文档 tf 哈希 + 全量内存索引 + 对候选全量打分；没有倒排列表、分块、LRU 或十万级容量承诺。
   本次只消除查询开始阶段的 O(文档数 × query token 数) 统计扫描，候选评分本身仍与文档数线性。
 - 不改变公开 API、磁盘格式、协议、配置或测试期望的检索结果；核心 `0.2.1`、schema `6`、协议 v4 / `0.4.0` 不变，未发版。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**242** 项（core 233 项：55 单元 + 168 集成 + 10 文档；协议 crate 9 项：
   7 集成 + 2 文档）。
 
-## 未发布 · CLI 新增 `usage`：查看整个 workspace 的实际磁盘占用
+### CLI 新增 `usage`：查看整个 workspace 的实际磁盘占用
 
 来源：`workspace_usage()` 已可在 core / 协议 v4 使用，但命令行没有对应入口，运维与本地排查只能写 Rust
 或直接 `du`。本次把同一只读快照接到 `agfm`；仍只提交、不发版。
 
-### 新增
+#### 新增
 
 - CLI 子命令 **`agfm usage`**（全局 `-w` / `--json` 适用）：
   - 默认中文输出：`workspace 实际占用: <total_bytes> 字节`，随后按固定顺序列出 13 个区域（每行 `  <area>: <bytes> 字节`）。
@@ -1009,24 +1050,24 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   与 `usage`（实际文件字节）口径明确区分。
 - 新增 `tests/cli_usage.rs` 2 项：`--json` 的 13 个区域 / 总计与人类输出（表头 + 13 行）；`--token` 拒绝且不创建 workspace。
 
-### 兼容性
+#### 兼容性
 
 - 纯新增 CLI 子命令与输出能力，不改已有命令的参数 / 输出、不改核心公开 API、磁盘格式或协议；核心仍 `0.2.1`、
   schema `6`、协议仍 v4 / `0.4.0`。未发布。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**241** 项（core 232 项：54 单元 + 168 集成 + 10 文档；协议 crate 9 项：
   7 集成 + 2 文档）。
 
-## 未发布 · 协议 v4：暴露 workspace 实际占用观测
+### 协议 v4：暴露 workspace 实际占用观测
 
 来源：上次新增的 `MemoryHub::workspace_usage()` 只在原生 Rust API 可用，非 Rust 宿主无法观测整个 workspace
 （含检查点、事务残留、日志与 `other`）的磁盘占用。本次按协议版本规则新增命令并提升线协议版本；只提交、不发版。
 
-### 新增
+#### 新增
 
 - 协议 **v4**（`PROTOCOL_VERSION` 3 → 4，命令 21 → 22）：新增无参数命令 **`get_workspace_usage`**。
   成功结果 `kind = "workspace_usage"`，字段 `usage: WorkspaceUsage { total_bytes, by_area }`；`by_area` 固定 13 个键
@@ -1040,26 +1081,26 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 协议测试新增 `protocol_v4_reports_workspace_usage_across_all_areas`：初始总占用与 13 个区域、写入知识 / Episode /
   检查点后的区域字节增长与总计一致、v3 请求因版本不匹配被拒绝并回报 `protocol_version: 4`。
 
-### 兼容性 / 迁移
+#### 兼容性 / 迁移
 
 - 线协议变更按规则提升版本：v1 / v2 / v3 请求与响应都被明确拒绝（`unsupported_protocol_version`），不提供多版本协商；
   21 个旧命令的参数 / 结果形状不变，新增字段只出现在 v4 的新命令中。`get_quota` 的 `QuotaUsage` 仍是知识 + Episode
   的规范 JSON 字节口径，与 `get_workspace_usage` 的整个 workspace 实际字节口径不同。
 - 核心 `agfm-core` 版本仍为 `0.2.1`、磁盘 schema 仍为 `6`；本次不保存新数据、不改持久化格式、不新增依赖。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**239** 项（core 230 项：54 单元 + 166 集成 + 10 文档；协议 crate 9 项：
   7 集成 + 2 文档）。
 
-## 未发布 · 配额策略可选持久化（默认关闭，协议 v3 线格式不变）
+### 配额策略可选持久化（默认关闭，协议 v3 线格式不变）
 
 来源：上次加入运行时 `set_quota_policy` 后，策略只存在于当前句柄，宿主每次重开都要重新应用。
 本次提供显式 opt-in 的 workspace 持久化；默认行为保持原样，仍只提交、不发版。
 
-### 新增
+#### 新增
 
 - `Config.persist_quota_policy: bool`（默认 `false`；builder `with_quota_policy_persistence(bool)`）。
   未启用时行为完全不变：打开忽略已有策略文件，`set_quota_policy` 不创建 / 改写文件，重开以 `Config.quotas` 为准。
@@ -1074,7 +1115,7 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 实现：`quota.rs` 新增 `QUOTA_POLICY_FILE`、`load_persisted_policy`、`persist_policy`（复用 `write_json_atomic`）；
   `hub.rs` 在打开和 `set_quota_policy` 接入；`usage.rs` 把该文件归入 `metadata`。
 
-### 兼容性 / 迁移
+#### 兼容性 / 迁移
 
 - 核心仍为 `0.2.1`、磁盘 schema 仍为 `6`、协议仍为 v3 / `0.3.0`，没有新增 wire 字段或命令。
   `EngineMemory::open_with_config` 可透传新的 `Config.persist_quota_policy`，使 v3 的 `set_quota_policy` 持久化；
@@ -1083,7 +1124,7 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   未启用时旧 workspace 不产生新文件；启用后文件优先于 `Config.quotas`，要撤销持久化可 `set_quota_policy(QuotaPolicy::default())`
   或删除该文件。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
@@ -1091,12 +1132,12 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   6 集成 + 2 文档）。新增 `tests/quota_persistence.rs` 2 项：启用后写入 / 重开优先加载 / 默认关闭忽略并不碰文件；
   损坏文件与零限额文件被拒绝，合法 set 原子写盘后非法 set 不改内存也不改文件，`metadata` 区域包含该文件。
 
-## 未发布 · workspace 实际占用观测（非全局配额）
+### workspace 实际占用观测（非全局配额）
 
 来源：全局 workspace 磁盘配额仍是开放问题，而此前只有知识 + Episode 的 `quota_usage`，没有覆盖整个 workspace 的
 占用基线。本次先补上只读、完整、分区的实际占用观测，为后续全局存储治理提供可验证口径，仍只提交、不发版。
 
-### 新增
+#### 新增
 
 - 新模块 `src/usage.rs` 与公开类型 `WorkspaceUsage { total_bytes, by_area }`（`lib.rs` 重新导出）：
   `by_area` 固定包含 13 个键 `knowledge` / `episodes` / `graph` / `staging` / `archival` / `snapshots` /
@@ -1111,23 +1152,23 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 新增 `tests/workspace_usage.rs` 2 项：覆盖各区域与实际目录 / 文件大小、总计与独立递归扫描一致；
   `.agfm-*` 事务残留归入 `transactions`、未知目录文件归入 `other`，新增字节正确累积。
 
-### 兼容性
+#### 兼容性
 
 - 纯新增公开类型、模块与方法，不改变现有 API 语义、磁盘格式或依赖；核心仍 0.2.1、schema 6、协议 v3 / 0.3.0，未发版。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**236** 项（core 228 项：54 单元 + 164 集成 + 10 文档；协议 crate 8 项：
   6 集成 + 2 文档）。
 
-## 未发布 · 文档 Rust 示例纳入自动编译校验
+### 文档 Rust 示例纳入自动编译校验
 
 来源：DESIGN §6 曾注明 README / USAGE 的较长代码块只靠人工检查、没有接进 `cargo test`。
 长时间补协议 / 配额 API 后，示例最容易悄悄引用旧名字或旧字段；本次把真实 Markdown 直接交给 rustdoc 编译。
 
-### 变更
+#### 变更
 
 - `src/lib.rs` 增加 `#[cfg(doctest)]` 的文档项：用 `#[doc = include_str!(...)]` 嵌入真实 `README.md`、
   `docs/OPERATIONS.md`、`docs/USAGE.md`；协议 crate 以同样方式嵌入 `docs/PROTOCOL.md`。
@@ -1137,24 +1178,24 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   返回类型，PROTOCOL 的两个示例保持原有结构。示例只做文档展示的语义不变，行为与边界仍由单元 / 集成测试覆盖。
 - 保留 `src/lib.rs` 原有的 crate 级可运行 doctest；其余 Markdown 示例只编译，避免文档示例创建真实目录。
 
-### 兼容性
+#### 兼容性
 
 - 不改运行时代码、公开 API、磁盘格式、核心 / 协议版本或依赖；新增项只在 `cfg(doctest)` 下存在。
   核心仍为 0.2.1、磁盘 schema 6、协议 v3 / 0.3.0，未发版。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
 - `cargo test --workspace --locked`：**234** 项（core 226 项：54 单元 + 162 集成 + 10 文档；
   协议 crate 8 项：6 集成 + 2 文档）。`cargo test --doc --workspace --locked` 单独通过（10 + 2）。
 
-## 未发布 · 运行时配额管理、用量观测与协议 v3（协议包 0.3.0，未发版）
+### 运行时配额管理、用量观测与协议 v3（协议包 0.3.0，未发版）
 
 来源：0.8 配额覆盖审计的第二块——配额此前只在打开时由 Rust `Config.quotas` 固定，外部宿主既不能查看当前策略 /
 用量，也不能在运行中调整；协议 v2 也没有暴露这些能力。仍只提交、不发版。
 
-### 新增
+#### 新增
 
 - 核心 `MemoryHub::quota_policy() -> &QuotaPolicy` 读取当前写侧配额；
   `MemoryHub::quota_usage() -> Result<QuotaUsage>` 返回只读快照，字段为
@@ -1175,7 +1216,7 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   `PROTOCOL_VERSION` 2 → **3**；协议包 `agfm-core-protocol` 0.2.0 → **0.3.0**（仍 `publish = false`）。
   v1 / v2 请求 / 响应被明确拒绝（`unsupported_protocol_version`）；按协议版本规则这是破坏性线升级，不静默兼容。
 
-### 兼容性 / 迁移
+#### 兼容性 / 迁移
 
 - 核心 `agfm-core` Cargo 版本仍为 **0.2.1**、磁盘 `SCHEMA_VERSION` 仍为 **6**；`QuotaPolicy` 字段未变（仍是五项），
   所以 `Config` / 已有配额策略无需迁移；新增的是核心方法与 `QuotaUsage` 类型。
@@ -1183,7 +1224,7 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   还需识别新增两个命令的结果。旧版本请求会被拒绝，不存在多版本协商。
 - 运行时 `set_quota_policy` 与协议 `set_quota_policy` 都只在当前句柄生效，不写入 `meta.json`；重启 / 重开由宿主重新应用。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
@@ -1191,12 +1232,12 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   新增 2 项 `tests/quota_runtime.rs`（运行时改限 / 取消 / 再收紧与用量、文件一致性；非法 `Some(0)` 不改变当前策略），
   以及协议第 6 项集成测试（`get_quota` / `set_quota_policy` 回读、运行时限额与非法策略）。
 
-## 未发布 · 0.8 配额补齐：知识 + Episode 合计状态字节上限
+### 0.8 配额补齐：知识 + Episode 合计状态字节上限
 
 来源：0.8 配额覆盖审计——此前只有每命名空间计数与单条字节上限，没有“状态体积”的合计约束。
 本次补上 `QuotaPolicy::max_total_record_bytes`，仍只提交、不发版。
 
-### 新增
+#### 新增
 
 - `QuotaPolicy.max_total_record_bytes: Option<u64>`（builder `with_max_total_record_bytes`，默认 `None` 不限制；
   `Some(0)` 被 `Config::validate` 拒绝）：限制**知识文档 + Episode** 的合计持久化 JSON 字节数
@@ -1210,14 +1251,14 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - 范围仍是知识 + Episode：`max_total_record_bytes` 不是全局 workspace 磁盘配额，不计 `access/`、事务备份、
   检查点副本、staging、archival、snapshots、graph、workflow、上下文、日志或外部向量。
 
-### 兼容性 / 迁移
+#### 兼容性 / 迁移
 
 - 不改变磁盘格式（`SCHEMA_VERSION` 仍为 **6**）、核心 Cargo 版本仍为 **0.2.1**、协议仍为 **v2 / 0.2.0**。
   `Config` 增加公开字段 `quotas.max_total_record_bytes`（Rust struct literal 下游需补字段）；默认不限制，旧行为不变。
   协议没有配额配置命令：`EngineMemory::open_with_config` 传入的 `Config.quotas` 同样包含新字段，
   超限由现有 v2 `quota_exceeded` 错误码返回；没有新增命令或线字段，因此不提升 `PROTOCOL_VERSION`。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
@@ -1226,13 +1267,13 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
   检查点恢复 / `clear_all` 后重算账本、批量写中第二项触发聚合上限时整批回滚并重载预算；
   `quota` 单元测试补充 `max_total_record_bytes=0` 的配置拒绝。
 
-## 未发布 · 协议 v2：批量写与 quota_exceeded（协议包 0.2.0，未发版）
+### 协议 v2：批量写与 quota_exceeded（协议包 0.2.0，未发版）
 
 来源：0.8 完成后的覆盖审计——协议 v1 只有 18 个命令，既不能调用 `write_batch`，又把核心配额拒绝藏在
 `invalid_input` 中。按协议自身的版本规则提升 ABI；这是协议包的变更，核心 `agfm-core` 实现、Cargo 版本与磁盘
 schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.15 / §3.16。
 
-### ABI 变更
+#### ABI 变更
 
 - `PROTOCOL_VERSION` 1 → **2**；协议包 `agfm-core-protocol` 0.1.0 → **0.2.0**（仍 `publish = false`，未发版）。
   v1 请求 / 响应被明确拒绝（`unsupported_protocol_version`）；不提供多版本协商，不静默按新语义执行。
@@ -1247,14 +1288,14 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
 - 协议 v2 的命令数从 18 增至 **19**；其余 18 个命令、字段与语义不变。`EngineMemory::open_with_config` 仍把
   `Config.quotas` 交给核心；`QuotaPolicy` 的修改本身仍通过 Rust 配置（协议不新增配额配置命令）。
 
-### 兼容性 / 迁移
+#### 兼容性 / 迁移
 
 - **线协议破坏性升级**：协议 v1 客户端必须把 `protocol_version` 改为 2，并处理新增的 `quota_exceeded` 错误码；
   不升级的 v1 请求会被拒绝。核心 `SCHEMA_VERSION` 仍为 6、核心 Cargo 版本仍为 0.2.1，未发布 0.2.1 不受影响。
 - 0.7 / 0.8 的历史 CHANGELOG 条目描述当时的状态（v1 18 个命令、配额映射 `invalid_input`）；当前契约以本条目与
   [协议参考](docs/PROTOCOL.md) 为准。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
@@ -1262,12 +1303,12 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
   `protocol/tests/protocol.rs` 新增 v2 `write_batch` 测试：成功顺序结果、失败整批回滚、空批、缺 `writes` 的
   `invalid_command`、v1 拒绝、配额 `quota_exceeded`；其余协议测试更新到 `protocol_version=2`。
 
-## 未发布 · 0.8 写侧配额、批量写事务与 poisoned 加固（`main` 预览，未随 0.2.1 发布）
+### 0.8 写侧配额、批量写事务与 poisoned 加固（`main` 预览，未随 0.2.1 发布）
 
 来源：路线图 0.8（游戏线有界状态 / 恢复隔离经验在 core 的通用化）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.16，
 使用说明见 [`docs/USAGE.md`](docs/USAGE.md) 第 14 节。
 
-### 新增
+#### 新增
 
 - `src/quota.rs`：`QuotaPolicy`（`lib.rs` 重新导出），通过 `Config.quotas` / `Config::with_quota_policy` 设置；
   默认四个字段全部 `None`（不限制），`Some(0)` 被 `Config::validate` 拒绝：
@@ -1292,7 +1333,7 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
 - 0.7 协议 v1 不增加命令或错误枚举值：`QuotaExceeded` 在协议层映射为已有 `invalid_input`（消息保留“超出配额”文本），
   `PROTOCOL_VERSION` 仍为 1。`EngineMemory::open_with_config` 会把 `Config.quotas` 交给核心，协议命令同样受限。
 
-### 兼容性 / 迁移
+#### 兼容性 / 迁移
 
 - 不改变磁盘格式：`SCHEMA_VERSION` 仍为 **6**；核心 Cargo 版本仍为 **0.2.1**；协议 crate 仍是 0.1.0 / protocol v1。
   不新增持久目录（`.agfm-batch-tx` 只是运行时事务目录，恢复后清理）。
@@ -1300,7 +1341,7 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
   `Config` 的 struct literal 下游需要补字段（推荐继续用 builder）。默认配额不限制，旧行为不变。
 - 批量写只支持知识与 Episode；上下文、访问审计、归档、快照、图、决策、行为与检查点不在批事务内。
 
-### 验证
+#### 验证
 
 - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
@@ -1308,6 +1349,8 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
   本轮新增 9 项：`quota` 单元 1、`batch` 单元 2（preparing / committed 恢复）、`tests/quota_batch.rs` 6
   （计数与隔离、超限旧数据可读可删、单条字节与更新拒绝、批成功 / 失败回滚、批长度 / 配额回滚后继续使用、doctor 报告）；
   `hub::poison_tests` 扩展到 close / clear_all / write_batch。
+
+---
 
 ## agfm-core 0.7.0 — 2026-12-27 · 版本化宿主协议
 

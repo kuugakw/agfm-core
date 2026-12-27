@@ -1,7 +1,7 @@
 # AGFM Core 设计说明（Rust）
 
 > 面向维护者。用户文档见 [使用手册](USAGE.md)、[CLI 参考](CLI.md) 与 [协议参考](PROTOCOL.md)，文档总索引见 [docs/README](README.md)。
-> 版本约定：**最新发布 0.7.0**；§3.11–3.14 的 0.3.0–0.6.0 已发布，§3.15 的协议 v1 随 0.7.0 发布；§3.15 中当前 `main` 的 v6 扩展与 §3.16 的 0.8 内容仍未发布。
+> 版本约定：**最新发布 0.8.0**；§3.11–3.14 的 0.3.0–0.6.0 已发布，§3.15 的协议 v1 随 0.7.0 发布、v6 随 0.8.0 发布；§3.16 的 0.8.0 内容已发布。
 >
 > 分支约定：`main` 是 Rust 实现，是唯一的开发主线；`prototype` 是冻结的 Python 原型，只作参考、不再更新。
 
@@ -49,8 +49,8 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 0.3.0–0.6.0 已发布：0.3 **生命周期与回收**（`src/lifecycle.rs` + 知识字段 + `sweep_lifecycle` / `reinforce_knowledge`）、
 0.4 **通用事件记忆**（`src/episode.rs`、`src/consolidation.rs`）、0.5 **概念关系图**（`src/graph.rs`、知识 `concepts` 引用）
 与 0.6 **全量记忆检查点与时间线分支**（`src/checkpoint.rs`、`checkpoints/`），设计见 §3.11 / §3.12 / §3.13 / §3.14。
-0.7.0 发布独立 workspace 成员 `agfm-core-protocol` 的 v1（`protocol/`）；当前 `main` 已扩展至 v6，仍为 0.8 预览；见 §3.15。
-0.8 预览增加写侧资源配额、知识 / Episode / 概念关系图的批量写 / 删事务与 poisoned 加固；不改变磁盘 schema，见 §3.16。
+0.7.0 发布独立 workspace 成员 `agfm-core-protocol` 的 v1（`protocol/`）；0.8.0 已扩展至 v6 并随源码发布；见 §3.15。
+0.8.0 增加写侧资源配额、知识 / Episode / 概念关系图的批量写 / 删事务与 poisoned 加固；不改变磁盘 schema，见 §3.16。
 
 ### 非目标（v0.1）
 
@@ -88,7 +88,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 0.7.0 的 `protocol/` 是独立 workspace 成员 `agfm-core-protocol`：安全 Rust 的 `EngineMemory` 句柄、
 类型化 `EngineCommand` / `EngineReply` 与 JSON envelope，只调用 `MemoryHub` 公开 API；核心 crate 不反向依赖它，
 它也不直接拥有 Store、不新增磁盘格式。设计见 §3.15 与 [协议参考](PROTOCOL.md)。
-0.8 预览的 `quota.rs` 为知识 / Episode Store 提供写侧上限，`batch.rs` 用 `.agfm-batch-tx` 为
+0.8.0 的 `quota.rs` 为知识 / Episode Store 提供写侧上限，`batch.rs` 用 `.agfm-batch-tx` 为
 `MemoryHub::write_batch` 提供两店的批前备份 / 原子提交 / 中断恢复；poisoned 保护仍只在 `MemoryHub` 层。
 
 源码模块：
@@ -104,8 +104,8 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 | `src/episode.rs`、`src/consolidation.rs`（0.4.0） | 通用事件记忆、撤回 / 更正、显式巩固为知识 |
 | `src/graph.rs`（0.5.0） | 概念 / 关系图、知识 `concepts` 引用、有界多跳联想 |
 | `src/checkpoint.rs`（0.6.0） | 全量检查点、分支注册表、完整性 manifest、恢复事务与中毒保护 |
-| `src/quota.rs`（0.8 预览） | `QuotaPolicy`：每命名空间知识 / Episode 计数、单条持久化字节与批量长度上限 |
-| `src/batch.rs`（0.8 预览） | `BatchWrite` / `BatchOutcome` / `BatchReport`、批前目录备份、提交与崩溃恢复事务 |
+| `src/quota.rs`（0.8.0） | `QuotaPolicy`：每命名空间知识 / Episode 计数、单条持久化字节与批量长度上限 |
+| `src/batch.rs`（0.8.0） | `BatchWrite` / `BatchOutcome` / `BatchReport`、批前目录备份、提交与崩溃恢复事务 |
 | `src/decision.rs` | 决策请求 / 审查记录 / 结构闸门 / 审计统计 |
 | `src/behavior.rs` | 行为三态与切换日志 |
 | `src/context.rs` | 上下文窗口、截断、淘汰、持久化、旧格式读取 |
@@ -324,7 +324,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   的字符数二分映射回原文位置（处理 `İ` 扩张、`e + ◌́ → é` 之类跨字符规范化），向前 1/3 窗口、
   向后取满 max 160 字符，两端加 `…`；
   完整正文照旧在 `text`。
-- **固定窗口 passage 检索（0.8 未发布，Rust API / CLI）**：`KnowledgeStore::search_passages` / Hub / 受限 session
+- **固定窗口 passage 检索（0.8.0，Rust API / CLI）**：`KnowledgeStore::search_passages` / Hub / 受限 session
   显式调用，不改变默认检索。只允许 `mode=Bm25`、`query_vector=None`；`passage_chars>0`、
   `overlap_chars<passage_chars`。按 Unicode 字符边界切窗、重叠 `overlap_chars`，返回原文 UTF-8 字节区间与
   `PassageHit { doc_id, namespace, category, bm25_score, score, passage, byte_start, byte_end }`。
@@ -656,7 +656,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **边界**：单 workspace 内使用，不是迁移包或备份压缩格式；副本与源数据同样明文，包含完整副本空间成本；
   恢复替换全部业务层，没有选择性层回滚、跨分支合并或真实并发写入；检查点不包含 `access/`，不是安全配置的备份。
 
-### 3.15 版本化宿主命令协议（0.7.0 发布 v1；`main` 的 v6 仍为预览）
+### 3.15 版本化宿主命令协议（0.7.0 发布 v1；0.8.0 发布 v6）
 
 - **为什么独立包**：非 Rust 宿主需要一个稳定 ABI，但核心不应为适配层增加依赖。新 workspace 成员
   `protocol/`（`agfm-core-protocol` 0.8.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
@@ -727,7 +727,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   以及 `ScopedEngineMemory` 的读写权利、命名空间隔离、隐藏命中不泄露、权限内知识 / Episode 与概念图 `write_batch`、越权批次预检
   不产生部分写入、管理命令拒绝与版本错误。
 
-### 3.16 写侧配额、批量写 / 删事务与 poisoned 加固（0.8，`main` 上未发布）
+### 3.16 写侧配额、批量写 / 删事务与 poisoned 加固（0.8.0）
 
 - **显式配额**：`QuotaPolicy`（`Config.quotas`，`with_quota_policy`）默认五个字段全为 `None`（不限制），
   `Some(0)` 被 `Config::validate` 拒绝。`max_knowledge_docs_per_namespace` / `max_episodes_per_namespace` 在**新建**
@@ -910,17 +910,17 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 主题 | 插件里的形态 | Rust 版的处理 |
 |---|---|---|
 | 模型自述默认未确认 | provenance / verified / 面板确认 | 完整保留，成为知识卡片字段与 trust 权重 |
-| 冲突 / 更新闸门 | 相似度 + 数值 / URL / 开关变化检测、conflicts 审计 | 同分类 Jaccard + 显式 doc_id 覆盖确认；0.8（未发布）在冲突结果附带数值 / URL / 开关 / 命名属性（key=value）差异提示（词面启发式，不改闸门）；被拦下的写入不写审计队列（返回给调用方） |
+| 冲突 / 更新闸门 | 相似度 + 数值 / URL / 开关变化检测、conflicts 审计 | 同分类 Jaccard + 显式 doc_id 覆盖确认；0.8.0 在冲突结果附带数值 / URL / 开关 / 命名属性（key=value）差异提示（词面启发式，不改闸门）；被拦下的写入不写审计队列（返回给调用方） |
 | 决策审查 | 长度比例 → 结构化 reversible / recoverable_via | 直接采用结构闸门；未加“用户明确授权”等绕过口子 |
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
-| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8（未发布）增加固定字符窗口 passage BM25 Rust API / CLI（独立 `passage` 与 `recall --passages`）/ 协议可选响应、passage 独立 LRU 与有界的知识 / Episode 检索、图关联结果 LRU（`search_cache_entries`），并可显式预构建持久化窗口词频索引（跨进程只读复用，激活后随知识写删自动维护单篇）；仍无语义分块 / 向量 chunk index / 渐进披露 |
+| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8.0 增加固定字符窗口 passage BM25 Rust API / CLI（独立 `passage` 与 `recall --passages`）/ 协议可选响应、passage 独立 LRU 与有界的知识 / Episode 检索、图关联结果 LRU（`search_cache_entries`），并可显式预构建持久化窗口词频索引（跨进程只读复用，激活后随知识写删自动维护单篇）；仍无语义分块 / 向量 chunk index / 渐进披露 |
 | 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3.0 以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
 | 知识关系图 | 概念 + 类型化关系 + 多跳 | 0.5.0 以通用形式吸收：概念节点 + 有类型 / 权重边 + 知识 `concepts` 引用 + 有界多跳联想（带路径解释）；不预置游戏关系的 8 种领域枚举，kind 由宿主定义；见 §3.13 |
 | 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
 | 面板 / MCP / HTTP / SQLite / 本地模型 / 同步 / 修复 | DSH 平台能力 | 全部不做 |
 | 细节经验 | 大小写文件名冲突、索引去重、标签 / 分类入索引、内容归一化、删除不留幽灵命中、路径脱敏、原子写、锁、体检、“模型自述”测试 | 全部吸收并写入测试 |
 | 游戏线的“scope / holder 只是宿主声明的标签，不是权限” | LIMITATIONS 第 7 条与“后续可做”把真正的身份认证 / ACL 列为未完成 | 0.2.0 把“声明标签”升级为被检查的能力：命名空间 + 令牌 + 默认拒绝 + fail-closed；仍是句柄不是身份认证 |
-| 游戏线的格式门槛 / 有界状态 / 恢复隔离 | 新持久字段升 `SCHEMA_VERSION`；32 MiB 上限；回滚失败 poisoned | 0.2.0 吸收 schema v2 与 fail-closed 校验；0.6.0 的检查点恢复事务引入 poisoned 保护；0.8 预览加入知识 / Episode 写侧配额、`write_batch` 有限批事务，并补齐 poisoned 的 `close` 检查 |
+| 游戏线的格式门槛 / 有界状态 / 恢复隔离 | 新持久字段升 `SCHEMA_VERSION`；32 MiB 上限；回滚失败 poisoned | 0.2.0 吸收 schema v2 与 fail-closed 校验；0.6.0 的检查点恢复事务引入 poisoned 保护；0.8.0 加入知识 / Episode 写侧配额、`write_batch` 有限批事务，并补齐 poisoned 的 `close` 检查 |
 
 **刻意不搬的完整列表**：DSH 面板与工具 schema、用户画像层、技能库、MCP / HTTP 服务、NAS / Git 同步、
 SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH 会话日志修复、自动注入与上下文续接包。
@@ -947,7 +947,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 共同底座回灌（0.2.1 新增 `tests/shared_core_regressions.rs` 12 项 + `util` / `staging` 单元 4 项）：损坏 / 错绑 / 碰撞文件拒绝覆盖、
   确认覆盖改自己的向量维度、检索选项先校验、超限上下文规范化、证据合并、doctor 的 ID↔文件名绑定与事务目录、只读锁文件、
   长文件名有界、快照绝对时间排序、改分类相似闸门。详见 [`SHARED_CORE.md`](SHARED_CORE.md)。
-- 检索语料统计缓存与倒排候选（0.8 补齐，未发布；新增 1 项单元测试）：`knowledge::tests::corpus_stats_stay_in_sync_across_index_updates`——
+- 检索语料统计缓存与倒排候选（0.8.0；新增 1 项单元测试）：`knowledge::tests::corpus_stats_stay_in_sync_across_index_updates`——
   写入、替换同一 doc_id、删除、重载与 `clear_all` 后，缓存的 `document_frequency` / `total_index_len` / `postings`
   与实际 `index` 逐一相等；替换 / 删除 / 清空必须移除旧 token 计数与 posting，BM25 分值与排序口径不变。
   外部向量倒排另由 `external_vector_postings_accumulate_exact_cosine_and_stay_in_sync` 与
@@ -973,7 +973,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
   分支独立与切换 / 分支头 / 父链删除保护、损坏副本只报 doctor 不部分恢复、损坏 manifest 不阻塞 open、
   空 / 有效分支参数与目标校验、`clear_all` 清理检查点并回到空 main、`access/` 不进入检查点、
   schema 5→6、prepare / committed 中断事务恢复、非 UTF-8 manifest 路径无损往返、poisoned hub 拒绝变更直到重开、CLI 端到端。
-- 宿主命令协议（0.7.0 发布 v1；`main` 的 v6 为预览，协议 crate 10 项）：独立 crate `protocol/tests/protocol.rs` 的 10 个集成测试——
+- 宿主命令协议（0.7.0 发布 v1；0.8.0 发布 v6，协议 crate 10 项）：独立 crate `protocol/tests/protocol.rs` 的 10 个集成测试——
   类型化与 JSON 入口共用契约、22 个命令中的完整闭环（写入 / 检索 / 上下文 / 检查点分支恢复 / 重开）、
   坏 JSON / 缺失或错误版本 / 未知命令 / 语义错误返回稳定 code 且不产生部分写入、
   `parse_envelope` 拒绝伪造响应、规范编码与 workspace 独占锁归属、v2 `write_batch` 成功 / 失败回滚、`quota_exceeded`
@@ -983,33 +983,33 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    v6 `write_batch` 的概念图 upsert / relate / 级联删除、缺失目标 `removed:false` 与同批依赖关系，
   以及 `ScopedEngineMemory` 的权限内读写、越权命名空间 / 文档拒绝、隐藏命中不泄露、权限内知识 / Episode / 概念图
   `write_batch` 与越权批次预检不产生部分写入、宿主管理命令拒绝。
-- 可选 C ABI 预览（未发布；FFI crate 2 项集成测试）：`protocol/ffi/tests/c_abi.rs` 直接调用导出符号——
+- 可选 C ABI 预览（0.8.0 随源码提供，`publish = false`；FFI crate 2 项集成测试）：`protocol/ffi/tests/c_abi.rs` 直接调用导出符号——
   全权句柄验证协议版本、`status`、非法 JSON、空句柄 JSON 错误、同一 workspace 第二句柄打开失败并给出错误字符串、
   空路径 / 空指针释放；受限句柄验证读令牌下 `list_knowledge` 成功、`status` 返回 `permission_denied`、
   坏令牌打开失败并释放错误字符串。另有 `protocol/ffi/tests/c_abi_smoke.py` 用 Python `ctypes` 从 Windows
   真实 DLL 验证版本、`status` JSON / `out_len` / NUL、空句柄、忙锁错误串与坏令牌（不计入 Rust 测试数）。
-- 配额 / 批事务 / poisoned（0.8，未发布；新增 11 项）：`quota` 单元 1 + `batch` 单元 3 + `tests/quota_batch.rs` 6 + `tests/batch_graph.rs` 1——
+- 配额 / 批事务 / poisoned（0.8.0；新增 11 项）：`quota` 单元 1 + `batch` 单元 3 + `tests/quota_batch.rs` 6 + `tests/batch_graph.rs` 1——
   每命名空间知识 / Episode 计数与隔离、达标后更新仍可用、超限旧数据可读可删、单条持久化字节上限与更新拒绝、
   批成功结果与失败整批回滚（含批内配额失败）、`max_batch_operations` 预检、回滚/重载后继续使用、preparing / committed
   批事务恢复、v1 旧清单只恢复旧两目标且保留 graph、概念 / 关系的批内创建 / 更新 / 级联删除 / 缺失目标 `removed:false`、
   依赖同批新增概念的关系生效、后续关系失败整批图与 Store 回滚、令牌作用域权限内图 batch 成功、越权图批次整批拒绝且不落盘、doctor 报告 `.agfm-batch-tx` 残留、
   poisoned 后 `close` / `clear_all` / `write_batch` 也被拒绝。
-- 批量删除（0.8 补齐，未发布；新增 2 项）：`tests/batch_delete.rs` 2 项——在同一批内原子删除知识 / Episode、
+- 批量删除（0.8.0；新增 2 项）：`tests/batch_delete.rs` 2 项——在同一批内原子删除知识 / Episode、
   不存在返回 `removed:false` 且重开仍一致；先删除再遇非法写入时恢复已删除的两个 Store、后续项不执行，
   回滚后仍可正常删除；协议 v5 已把删除操作暴露为 `remove_knowledge` / `remove_episode`。
-- 聚合状态字节上限（0.8 补齐，未发布；新增 4 项）：`tests/quota_aggregate.rs` 4 项——知识与 Episode 共享上限、
+- 聚合状态字节上限（0.8.0；新增 4 项）：`tests/quota_aggregate.rs` 4 项——知识与 Episode 共享上限、
   已有超限状态可读可删与删除释放额度、更新增长拒绝与释放后成功、检查点恢复 / `clear_all` 重算账本、
   批内第二项超限时整批回滚并重建共享账本。
-- 运行时配额管理与观测（0.8 补齐，未发布；新增 2 项 core + 1 项协议用例）：`tests/quota_runtime.rs` 2 项——
+- 运行时配额管理与观测（0.8.0；新增 2 项 core + 1 项协议用例）：`tests/quota_runtime.rs` 2 项——
   运行中改限额 / 取消 / 再收紧且 `quota_usage` 与文件一致、不重写记录；全部 `Some(0)` 非法策略被拒绝且不改变
 当前策略与用量；协议 v6 的 `get_quota` / `set_quota_policy`、非法策略和运行时批长度限制。
-- workspace 实际占用观测（0.8 补齐，未发布；新增 2 项 core + 1 项协议用例 + 3 项 CLI 用例）：`tests/workspace_usage.rs` 2 项——各业务区域的
+- workspace 实际占用观测（0.8.0；新增 2 项 core + 1 项协议用例 + 3 项 CLI 用例）：`tests/workspace_usage.rs` 2 项——各业务区域的
   `by_area` 与实际目录 / 文件大小一致、`total_bytes` 等于独立递归扫描与各区之和；`.agfm-*` 事务残留归
 `transactions`、未知目录文件归 `other`，新增字节正确累积；协议 v6 的 `get_workspace_usage` 初始占用、13 个区域、
   写入 / 检查点后的增长，以及 v4 请求被拒绝；`tests/cli_usage.rs` 3 项——`agfm usage` 人类输出 1 行表头 + 13 个固定区域、
   `agfm usage --json` 的 `WorkspaceUsage` 字段与总计、宿主命令拒绝 `--token` 且不创建 workspace，
   以及 `doctor --json` / 人类输出在成功扫描时带同一占用、活跃写者 busy 时为 `null`。
-- 配额策略可选持久化（0.8 补齐，未发布；新增 2 项）：`tests/quota_persistence.rs` 2 项——启用后
+- 配额策略可选持久化（0.8.0；新增 2 项）：`tests/quota_persistence.rs` 2 项——启用后
   `set_quota_policy` 写 `quota_policy.json`、重开时持久化策略优先于新 `Config.quotas`、默认关闭时忽略 / 不改文件；
   损坏文件 / 零限额文件被拒绝，合法 set 原子写盘后非法 set 不改内存也不改文件，`metadata` 区域包含该文件。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
@@ -1025,7 +1025,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 1. **更强的冲突判定**：已补通用非布尔命名属性的差异提示（如 `默认端口 = 8080 → 9090`），但检测仍发生在
    Jaccard / 显式 ID 已触发确认之后，不按槽位触发或改写闸门；真正的结构 / 领域语义冲突判定仍未做。
-2. **性能**：索引仍全量内存；全语料 df / total_len 已增量缓存，BM25 / 哈希向量候选已由 postings 缩小（0.8 补齐），
+2. **性能**：索引仍全量内存；全语料 df / total_len 已增量缓存，BM25 / 哈希向量候选已由 postings 缩小（0.8.0），
    并补了可重复的 2000 文档检索冒烟基准（`examples/retrieval_bench.rs`，见运行说明），另做过一次 10000 文档 /
    50 查询的查询延迟冒烟（建库观测约 200–360s，随主机负载变化；BM25 平均约 22–37ms）；外部向量已改为按维度
    倒排只累加共享非零维度并复用范数（精确余弦、稠密向量仍不是 ANN）；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与最稀有前缀 `postings`
@@ -1034,7 +1034,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    已有独立的 `agfm passage` CLI、跨查询复用的进程内窗口分词索引，以及 `build_passage_index` 显式激活、
    随知识新增 / 改正文 / 删除自动维护的持久固定窗口词频索引；仍无语义分块 / 向量 chunk index，决策等其它层缓存 /
    十万级与稳定吞吐压测仍未做；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 253 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 261 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；0.8 已加可选
    `workspace_admission_bytes` 高水位准入，达到后拒绝增长性写入且不阻止删除 / 恢复，但它允许单次写入跨线，
    仍没有绝不超线的硬上限 / 配额预留或速率限制，也没有其它层的精细字节账本。`workspace_usage` 本身仍只读。

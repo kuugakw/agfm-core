@@ -18,35 +18,40 @@
 
 ## 版本状态
 
-截至 2026-12-27，**0.3.0–0.7.0 已发布到 crates.io 并创建 GitHub Release**；最新发布是 **0.7.0**（磁盘 schema 6）。
+截至 2026-12-27，**0.3.0–0.8.0 已发布到 crates.io 并创建 GitHub Release**；最新发布是 **0.8.0**（磁盘 schema 6）。
 
-- 已发布：[0.3.0 — 生命周期与回收](release-notes-agfm-core-v0.3.0.md)、[0.4.0 — 通用事件记忆](release-notes-agfm-core-v0.4.0.md)、[0.5.0 — 概念关系图](release-notes-agfm-core-v0.5.0.md)、[0.6.0 — 全量记忆检查点与时间线分支](release-notes-agfm-core-v0.6.0.md)、[0.7.0 — 版本化宿主命令协议](release-notes-agfm-core-v0.7.0.md)。
+- **最新发布：[0.8.0 — 资源有界、事务一致与检索增强](release-notes-agfm-core-v0.8.0.md)**。
+  [0.8.0 crates.io](https://crates.io/crates/agfm-core/0.8.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.0)。
+  本版收口原 `main` 预览的写侧配额、批量写 / 删事务、poisoned 加固、固定窗口 passage 与持久索引、检索优化和协议 v6；
+  核心磁盘 schema 仍为 **6**，与 0.7.0 workspace 兼容。
+- 历史发布：[0.3.0 — 生命周期与回收](release-notes-agfm-core-v0.3.0.md)、[0.4.0 — 通用事件记忆](release-notes-agfm-core-v0.4.0.md)、[0.5.0 — 概念关系图](release-notes-agfm-core-v0.5.0.md)、[0.6.0 — 全量记忆检查点与时间线分支](release-notes-agfm-core-v0.6.0.md)、[0.7.0 — 版本化宿主命令协议](release-notes-agfm-core-v0.7.0.md)。
   [0.7.0 crates.io](https://crates.io/crates/agfm-core/0.7.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.7.0)。
-- **`main` 预览：0.8**，包括写侧配额、批量写 / 删事务、poisoned 加固以及后续检索 / 协议 / C ABI 增强；尚未发布，未改变磁盘 schema（仍为 6）。
-  当前 `main` 的协议 crate 为 `agfm-core-protocol` 0.8.0（`publish = false`）、`protocol_version = 6`；其中 0.7.0 发布的协议 v1 为 18 个命令，v2–v6 是 0.8 预览。
-- 0.2.1（schema 2）是历史发布。0.2.x–0.6.x 二进制不能读写 schema 6 workspace；升级前请备份。
-  最新发布包不包含 `main` 上的 0.8 预览。`main` 的核心 Cargo 清单仍用开发占位版本 0.2.1。
+- 0.8.0 源码随附 `agfm-core-protocol` **0.8.0**（`publish = false`，不单独上 crates.io）与 C ABI 预览 `agfm-core-ffi` 0.1.0（同样不单独发布）。
+  协议从 0.7.0 的 v1（18 个命令）升级到 **v6**（22 个命令）；v1–v5 请求被拒绝。C ABI 仍是源码随附的预览，不是已发布的生产 ABI。
+- 0.2.1（schema 2）是历史发布。0.2.x–0.6.x 二进制不能读写 schema 6 workspace；0.7.0 可直接打开/写回 schema 6，升级前仍建议备份。
+  `main` 当前等于 **0.8.0 发布提交**；后续新能力会重新标注 `main` 预览并在 CHANGELOG 的未发布段登记。
 
 ## 文档地图
 
 | 文档 | 内容 | 主要读者 | 版本范围 |
 |---|---|---|---|
-| [根 README](../README.md) | 定位、当前状态、安装、最小示例、文档入口 | 所有人 | 已发布版本 + 当前预览 |
-| [使用手册](USAGE.md) | 13 层能力的行为、字段与 Rust API + 0.8 资源边界 | 使用者 / 集成者 | 第 1–9 节 0.2.1；第 10–13 节 0.3.0–0.7.0；第 14 节 0.8 预览 |
-| [CLI 参考](CLI.md) | `agfm` 安装、全局约定、命令、参数与退出码 | CLI 使用者 | 0.3.0–0.7.0 已发布命令 + 当前预览 |
-| [协议参考](PROTOCOL.md) | 独立 `agfm-core-protocol`：22 个命令、JSON envelope、稳定错误码、版本约定与令牌作用域句柄 | 宿主 / 语言桥接入者 | 0.7.0 发布 v1；当前 v6 预览（crate 0.8.0） |
-| [运行与数据](OPERATIONS.md) | 配置、目录布局、持久化保证、体检、兼容、测试、限制 | 部署者 / 维护者 | 0.3.0–0.7.0 已发布 + 当前预览 |
-| [设计说明](DESIGN.md) | 架构、关键设计决策、不变量、测试策略与开放问题 | 维护者 | `main`（版本处已标注） |
-| [OS 方向](OS_DIRECTION.md) | 插件线 / 游戏线的反哺依据、版本排序与路线图 | 维护者 | 0.3.0–0.7.0 已发布；0.8 为 `main` 预览 |
+| [根 README](../README.md) | 定位、当前状态、安装、最小示例、文档入口 | 所有人 | 0.8.0 已发布 |
+| [使用手册](USAGE.md) | 13 层能力的行为、字段与 Rust API + 0.8 资源边界 | 使用者 / 集成者 | 第 1–9 节 0.2.1；第 10–13 节 0.3.0–0.7.0；第 14 节 0.8.0 |
+| [CLI 参考](CLI.md) | `agfm` 安装、全局约定、命令、参数与退出码 | CLI 使用者 | 0.3.0–0.8.0 已发布 |
+| [协议参考](PROTOCOL.md) | 独立 `agfm-core-protocol`：22 个命令、JSON envelope、稳定错误码、版本约定与令牌作用域句柄 | 宿主 / 语言桥接入者 | 0.8.0 随版发布 v6（crate 0.8.0，publish=false） |
+| [运行与数据](OPERATIONS.md) | 配置、目录布局、持久化保证、体检、兼容、测试、限制 | 部署者 / 维护者 | 0.3.0–0.8.0 已发布 |
+| [设计说明](DESIGN.md) | 架构、关键设计决策、不变量、测试策略与开放问题 | 维护者 | 0.8.0 发布状态（版本处已标注） |
+| [OS 方向](OS_DIRECTION.md) | 插件线 / 游戏线的反哺依据、版本排序与路线图 | 维护者 | 0.3.0–0.8.0 已发布 |
 | [共同底座](SHARED_CORE.md) | 与 `ai-game-for-memory` 的共享模块、0.2.1 回灌清单与同步约定 | 维护者 | 0.2.1 对账基线 |
-| [CHANGELOG](../CHANGELOG.md) | 按版本倒序的完整变更记录 | 所有人 | 已发布历史；`main` 的 0.8 条目标为未发布 |
+| [CHANGELOG](../CHANGELOG.md) | 按版本倒序的完整变更记录 | 所有人 | 已发布至 0.8.0 |
 | `release-notes-*.md` | 每个发布版本的面向用户说明 | 升级用户 | 见下 |
 
 ## 发布说明
 
 **`agfm-core`**
 
-- [0.7.0 — 版本化宿主命令协议](release-notes-agfm-core-v0.7.0.md)（最新发布）
+- [0.8.0 — 资源有界、事务一致与检索增强](release-notes-agfm-core-v0.8.0.md)（最新发布）
+- [0.7.0 — 版本化宿主命令协议](release-notes-agfm-core-v0.7.0.md)
 - [0.6.0 — 全量记忆检查点与时间线分支](release-notes-agfm-core-v0.6.0.md)
 - [0.5.0 — 概念关系图](release-notes-agfm-core-v0.5.0.md)
 - [0.4.0 — 通用事件记忆](release-notes-agfm-core-v0.4.0.md)
