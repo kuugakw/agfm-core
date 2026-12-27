@@ -16,17 +16,19 @@ use agfm_core::{
     ArchivalStats, ArchiveCategory, BatchReport, BatchWrite, CoarseType, Config, ContextInfo,
     Episode, EpisodeHit, EpisodeParticipantRole, EpisodeRequest, EpisodeSearchOptions, Evidence,
     KnowledgeDoc, MemoryBranch, MemoryCheckpoint, MemoryError, MemoryHub, MemoryRestoreOptions,
-    MemoryRestoreReport, NamespaceInfo, Provenance, RememberRequest, RememberResult, RiskLevel,
-    SearchHit, SearchMode, SearchOptions, StageOptions, StagingRecord, VerifyStatus,
+    MemoryRestoreReport, NamespaceInfo, Provenance, QuotaPolicy, QuotaUsage, RememberRequest,
+    RememberResult, RiskLevel, SearchHit, SearchMode, SearchOptions, StageOptions, StagingRecord,
+    VerifyStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前 JSON 线协议版本（v2）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
+/// 当前 JSON 线协议版本（v3）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
 ///
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
-/// v2 相对于 v1 新增 `write_batch` 命令与 `quota_exceeded` 错误码；v1 请求被明确拒绝。
-pub const PROTOCOL_VERSION: u32 = 2;
+/// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测。
+/// 旧版本请求被明确拒绝，不提供多版本协商。
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// 引擎边界的稳定错误码；适合程序分支。`message` 只供日志 / 人读，不保证跨版本稳定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -617,15 +619,29 @@ pub struct CheckpointDeleteParams {
     pub checkpoint_id: String,
 }
 
+/// `set_quota_policy` 的参数（v3 新增）；`policy` 里省略的可选字段按 `None` 处理。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetQuotaPolicyParams {
+    /// 新的完整写侧配额策略；未给出的字段视为不限制。
+    pub policy: QuotaPolicy,
+}
+
 /// 一条类型化命令；JSON 使用内部标签 `op`（snake_case），数据放在 `params` 对象中。
 ///
-/// 无参数命令（`status`、`checkpoint_list`、`checkpoint_branches`）没有 `params` 字段。
+/// 无参数命令（`status`、`checkpoint_list`、`checkpoint_branches`、`get_quota`）没有 `params` 字段。
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum EngineCommand {
     /// 只读状态：核心统计、当前分支与 poisoned 状态。
     Status,
+    /// 读取当前写侧配额策略与知识 + Episode 使用量（v3 新增，无参数）。
+    GetQuota,
+    /// 在运行中替换写侧配额策略并返回新策略与当前用量（v3 新增）。
+    SetQuotaPolicy {
+        /// 新策略参数。
+        params: SetQuotaPolicyParams,
+    },
     /// 追加一条临时流水（同时进入上下文窗口）。
     Stage {
         /// 流水参数。
@@ -725,6 +741,20 @@ pub enum EngineReply {
         stats: agfm_core::HubStats,
         /// 若 hub 因未完成的恢复 / 清空事务被隔离，给出原因。
         poisoned_reason: Option<String>,
+    },
+    /// 当前写侧配额策略与知识 + Episode 使用量（v3）。
+    Quota {
+        /// 当前配额策略。
+        policy: QuotaPolicy,
+        /// 当前配额使用量快照。
+        usage: QuotaUsage,
+    },
+    /// 运行中配额策略已替换（v3）。
+    QuotaPolicySet {
+        /// 替换后的策略。
+        policy: QuotaPolicy,
+        /// 替换后、按当前记录计算的用量快照。
+        usage: QuotaUsage,
     },
     /// 临时流水已写入。
     Staged {
@@ -896,6 +926,17 @@ impl EngineMemory {
                 stats: self.hub.stats()?,
                 poisoned_reason: self.hub.poisoned_reason().map(str::to_string),
             },
+            EngineCommand::GetQuota => EngineReply::Quota {
+                policy: self.hub.quota_policy().clone(),
+                usage: self.hub.quota_usage()?,
+            },
+            EngineCommand::SetQuotaPolicy { params } => {
+                self.hub.set_quota_policy(params.policy)?;
+                EngineReply::QuotaPolicySet {
+                    policy: self.hub.quota_policy().clone(),
+                    usage: self.hub.quota_usage()?,
+                }
+            }
             EngineCommand::Stage { params } => {
                 let (kind, content, options) = params.into_parts();
                 let record = self.hub.stage(kind, &content, options)?;

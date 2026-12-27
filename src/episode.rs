@@ -618,8 +618,17 @@ impl EpisodeStore {
         Ok(total)
     }
 
-    pub(crate) fn attach_record_budget(&mut self, budget: Arc<RecordBudget>) {
-        self.record_budget = Some(budget);
+    pub(crate) fn set_record_budget(&mut self, budget: Option<Arc<RecordBudget>>) {
+        self.record_budget = budget;
+    }
+
+    pub(crate) fn set_quota_limits(
+        &mut self,
+        max_docs_per_namespace: Option<usize>,
+        max_record_bytes: Option<usize>,
+    ) {
+        self.max_docs_per_namespace = max_docs_per_namespace;
+        self.max_record_bytes = max_record_bytes;
     }
 
     fn upsert_episode(&mut self, episode: Episode) -> Result<()> {

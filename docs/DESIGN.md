@@ -560,10 +560,10 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **边界**：单 workspace 内使用，不是迁移包或备份压缩格式；副本与源数据同样明文，包含完整副本空间成本；
   恢复替换全部业务层，没有选择性层回滚、跨分支合并或真实并发写入；检查点不包含 `access/`，不是安全配置的备份。
 
-### 3.15 版本化宿主命令协议（0.7 引入，当前 v2；`main` 上未发布）
+### 3.15 版本化宿主命令协议（0.7 引入，当前 v3；`main` 上未发布）
 
 - **为什么独立包**：非 Rust 宿主需要一个稳定 ABI，但核心不应为适配层增加依赖。新 workspace 成员
-  `protocol/`（`agfm-core-protocol` 0.2.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
+  `protocol/`（`agfm-core-protocol` 0.3.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
   `exclude = ["protocol"]` 隔离发布物，workspace 默认成员包含两个包以便一起测试。没有第二套存储或业务校验。
 - **句柄**：`EngineMemory` 拥有 `MemoryHub` 与 workspace 独占锁；`open` / `open_with_config` 建立句柄，`hub()` 只读访问底层
   Hub。`execute(EngineCommand) -> Result<EngineReply, EngineError>` 是类型化入口；`execute_json` / `encode_command`
@@ -572,11 +572,11 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   响应是 `EngineEnvelope { protocol_version, ok, result?, error? }`；成功 `result` 用内部 `kind` 区分，参数与结果字段均为
   snake_case。线格式与字段契约统一在 [协议参考](PROTOCOL.md) 记录；Rust 类型是 `EngineCommand`、`EngineReply`、
   `EngineError`、`ErrorCode` 及 `*Params`。
-- **版本边界**：`PROTOCOL_VERSION = 2` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.2.1`、协议包版本 `0.2.0` 各自独立。
+- **版本边界**：`PROTOCOL_VERSION = 3` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.2.1`、协议包版本 `0.3.0` 各自独立。
   在反序列化业务命令 / 执行前先检查请求版本：缺失 / 非整数是 `invalid_command`，不同版本是
   `unsupported_protocol_version`；响应（包括错误响应）总回报当前版本。任何线格式或语义变化都提升协议版本；
   不允许在同一版本下悄悄改字段含义。v2 相对 v1 新增 `write_batch` 命令与 `quota_exceeded` 错误码；
-  旧 v1 请求 / 响应被明确拒绝（不是静默兼容），当前没有多版本协商。
+  v3 相对 v2 新增 `get_quota` 与 `set_quota_policy` 命令。旧 v1 / v2 请求 / 响应被明确拒绝（不是静默兼容），当前没有多版本协商。
 - **稳定错误**：`ErrorCode` 是扁平的 snake_case 枚举；`MemoryError` 的每个变体映射到稳定 code（`io` / `json` /
   `config` / `invalid_input` / `quota_exceeded` / `locked` / `not_found` / `permission_denied` / `corrupt` / `unsupported_format`），
   协议自身增加 `invalid_command` / `unsupported_protocol_version` / `serialization` / `invalid_response`。
@@ -585,15 +585,17 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **严格解包**：`parse_envelope` 校验版本、`ok` 类型、成功 / 失败字段互斥与错误对象形状；错误信封返回其
   `EngineError`，伪造的 `ok:true`、版本不匹配、坏 JSON 等返回协议错误。编码器给类型化命令加入顶层
   `protocol_version`；类型化调用不读取该字段（编译器已固定当前协议版本）。
-- **范围与边界**：v2 覆盖 19 个“写入 → 检索 → 保护检查点 / 批量写”命令：v1 的 18 个——临时流水 / 归档、知识写入与检索 /
+- **范围与边界**：v3 覆盖 21 个“写入 → 检索 → 保护检查点 / 批量写 / 配额管理”命令：v1 的 18 个——临时流水 / 归档、知识写入与检索 /
   读取 / 列表 / 确认、创建命名空间、Episode 记录与检索、上下文追加 / 清空、检查点创建 / 列表 / 恢复 / 分支 / 删除。
   v2 新增 `write_batch`，调用同一个核心事务（`BatchWriteParams` 的 `writes` 只包含 `remember` / `record_episode`）。
+  v3 新增 `get_quota`（返回 `QuotaPolicy` + `QuotaUsage`）与 `set_quota_policy`（整体替换当前句柄策略并返回新策略与用量）；
+  运行时策略只存在内存、不写 `meta.json`，重开以 `Config.quotas` 为准；非法策略先校验失败且不改变现状。
   概念图、生命周期、决策、行为、普通快照、Episode 更正 / 撤回 / 巩固、能力令牌、doctor 等留给原生 Rust API；
   后续扩协议按版本规则做新版本。它不是 C ABI / cdylib / 进程隔离，也不是安全沙箱：句柄有宿主全权、没有令牌作用域，
   不应把它直接暴露给本应只持有某个命名空间令牌的不可信调用方。
-- **测试**：协议 crate 的 5 个集成测试覆盖类型化与 JSON 两条入口、全链路（写入 / 检索 / 上下文 / 检查点分支恢复 /
-  重开）、稳定错误码与无部分写入、严格信封解析、规范编码与 workspace 锁归属，以及 v2 `write_batch`（成功 / 失败回滚）
-  与 `quota_exceeded`。
+- **测试**：协议 crate 的 6 个集成测试覆盖类型化与 JSON 两条入口、全链路（写入 / 检索 / 上下文 / 检查点分支恢复 /
+  重开）、稳定错误码与无部分写入、严格信封解析、规范编码与 workspace 锁归属，v2 `write_batch`（成功 / 失败回滚）
+  与 `quota_exceeded`，以及 v3 `get_quota` / `set_quota_policy` 的策略回读、用量、运行时限制与非法策略不生效。
 
 ### 3.16 写侧配额、批量写事务与 poisoned 加固（0.8，`main` 上未发布）
 
@@ -615,6 +617,12 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   以及 `write_batch` 失败回滚后重建两个 Store 时，都按重建后的知识 + Episode 重新计算。`load` 在内部重载时也按
   旧 / 新内存状态校正账本。账本只由这两个 Store 修改，仍受 `&mut self` 单写者约束；它不覆盖其他 Store、检查点副本、
   `.agfm-batch-tx` 备份、访问日志或整个 workspace 的磁盘占用。
+- **运行时策略与用量观测**：`MemoryHub::quota_policy()` 返回当前 `QuotaPolicy`；`quota_usage()` 聚合
+  `QuotaUsage { knowledge_docs_by_namespace, episodes_by_namespace, knowledge_bytes, episode_bytes, total_record_bytes }`
+  （计数来自两个 Store 的内存视图，字节用与写侧相同的规范持久化 JSON 口径）。`set_quota_policy(QuotaPolicy)` 先
+  `ensure_usable` 与 `validate`，再计算当前合计字节、整体替换两个 Store 的限额与共享 `RecordBudget`、最后才更新
+  `config.quotas`；校验失败不改变任何限额或账本。该调用不写记录、不迁移旧数据、不写 `meta.json`；策略属于当前句柄，
+  重新 `open` 以配置为准。超限旧状态可继续读取 / 删除，后续写入立即按新限额检查。
 - **批量写**：`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`；`BatchWrite::{Remember, RecordEpisode}`，
   逐条调用同一核心语义（命名空间、冲突闸门、因果校验、配额），`BatchOutcome` 与输入同序。`max_batch_operations`
   在准备事务前检查；空批返回空报告且不落盘；`needs_confirmation` / `unchanged` 等业务状态是成功结果。
@@ -629,15 +637,18 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   remember、更新 / 删除、上下文、批写、检查点、clear_all 与 close 都返回错误。只读查询 / `stats` / `doctor` 仍可诊断；
   必须 drop 当前句柄后重新 `open`（打开时恢复未完成事务）。这是 0.8 对“回滚失败后核内拒绝继续写入”的补齐，
   不把 poisoned 扩展成跨进程锁或自动恢复服务。
-- **与 0.7 协议的关系**：0.8 新增的能力通过协议 v2 暴露：`write_batch` 命令调用同一个核心批事务，
-  `QuotaExceeded` 映射为独立 `quota_exceeded` 错误码；`PROTOCOL_VERSION = 2`、协议包 0.2.0。
-  v1 没有这两个增量，且 v1 请求现在被明确拒绝（`unsupported_protocol_version`）。
-  `EngineMemory::open_with_config` 仍把传入的 `Config.quotas` 原样交给核心，因此相同配额适用于协议命令。
+- **与 0.7 协议的关系**：0.8 的新增能力通过协议 v2 / v3 暴露：v2 的 `write_batch` 命令调用同一个核心批事务、
+  `QuotaExceeded` 映射为独立 `quota_exceeded`；v3 再增加 `get_quota` / `set_quota_policy`。
+  当前 `PROTOCOL_VERSION = 3`、协议包 0.3.0；v1 / v2 请求被拒绝（`unsupported_protocol_version`）。
+  `EngineMemory::open_with_config` 仍把传入的 `Config.quotas` 原样交给核心；v3 的运行时替换只作用于当前句柄、
+  不写磁盘，重新打开仍以 `Config.quotas` 为准。
 - **测试**：新增 9 项——`quota` 单元 1、`batch` 单元 2（preparing / committed 中断恢复）、`tests/quota_batch.rs` 6 项
   （命名空间计数与隔离、超限旧数据可读可删、单条字节上限与更新拒绝、批成功与失败回滚、批长度 / 配额回滚与继续使用、
   doctor 批事务报告）；`hub::poison_tests` 同时扩展到 `close` / `clear_all` / `write_batch`。
   后续补齐聚合字节上限时追加 `tests/quota_aggregate.rs` 4 项：跨知识 / Episode 共享计数与删除释放、更新在超限时拒绝
   并在释放额度后成功、检查点恢复与 `clear_all` 后重算、批内超限整体回滚并重载共享账本。
+  再补齐运行时配额管理与观测时追加 `tests/quota_runtime.rs` 2 项（`set_quota_policy` 立即生效 / 用量与文件一致 /
+  重新打开前不外写策略；非法 `Some(0)` 不改变当前策略），协议 crate 增加 1 项 v3 用例。
 
 ## 4. 不变量
 
@@ -683,7 +694,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     `branch=Some(new)` 只创建新分支，其它分支的检查点与头不动。分支头与被父链引用的检查点不可删除。
 26. 恢复默认先保存当前状态；只有全部新 Store 构建、计划注册表写盘、事务 `committed` 都成功后，才替换内存视图。
     回滚失败时 hub 必须 poisoned；重新打开时 `preparing` 恢复旧状态、`committed` 保留新状态。
-27. 协议（当前 v2）的每个 JSON 请求必须带当前整数 `protocol_version`；不兼容版本在执行业务命令前拒绝；
+27. 协议（当前 v3）的每个 JSON 请求必须带当前整数 `protocol_version`；不兼容版本在执行业务命令前拒绝；
     响应的 `ok/result/error` 形状互斥，错误信封总是可解析。`parse_envelope` 只把严格合法的成功 `result` 返回为 `Ok`。
 28. 协议错误码是稳定的 snake_case 值；`message` 不稳定。核心业务结果（`needs_confirmation` / `deleted:false` 等）
     不伪装成错误。坏请求不得 panic，也不得产生部分写入。
@@ -698,10 +709,14 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     不留下部分写入；成功后的结果和最终持久状态与逐次执行通过核心校验的同一批操作一致。
 34. `.agfm-batch-tx` 的 `preparing` 事务在下次 `open` 加载 Store 前恢复批前状态，`committed` 保留批后状态并清备份；
     `doctor` 报告残留。回滚 / 重建失败必须 poisoned；poisoned 时 `close()` 也拒绝，必须 drop 后重新 open。
-35. 协议 v2 在 v1 的 18 个命令上增加 `write_batch` 与 `quota_exceeded`（共 19 个命令），并提升 `PROTOCOL_VERSION` 到 2；
-    v1 请求被拒绝。协议句柄用 `open_with_config` 打开时同样执行核心配额。
+35. 协议 v2 在 v1 的 18 个命令上增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 再增加 `get_quota` 与
+    `set_quota_policy`（21 个）并提升 `PROTOCOL_VERSION` 到 3；v1 / v2 请求被拒绝。协议句柄用 `open_with_config`
+    打开时同样执行核心配置中的配额。
 36. 聚合字节账本的 `used` 必须等于当前知识 + Episode 已加载记录的规范持久化字节总和：upsert 写入成功后才提交差值，
     删除释放；`clear_all` 归零，检查点恢复、批量回滚 / Store 重载与内部 `load` 后重新计算。该上限不是全局磁盘配额。
+37. 运行时 `set_quota_policy` 必须先校验（非法策略不改变当前策略 / Store 限额 / 账本 / 配置），成功后才整体替换限额并
+    按当前记录重建共享账本；不重写 / 删除记录、不写盘；策略不持久化，重开以 `Config.quotas` 为准。`quota_usage`
+    的计数与字节、聚合账本和写侧检查必须是同一口径。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -730,7 +745,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 单元测试贴着实现（54）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（160）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（162）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -764,11 +779,11 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
   分支独立与切换 / 分支头 / 父链删除保护、损坏副本只报 doctor 不部分恢复、损坏 manifest 不阻塞 open、
   空 / 有效分支参数与目标校验、`clear_all` 清理检查点并回到空 main、`access/` 不进入检查点、
   schema 5→6、prepare / committed 中断事务恢复、非 UTF-8 manifest 路径无损往返、poisoned hub 拒绝变更直到重开、CLI 端到端。
-- 宿主命令协议（0.7 引入、当前 v2，未发布；协议 crate 5 项）：独立 crate `protocol/tests/protocol.rs` 的 5 个集成测试——
-  类型化与 JSON 入口共用契约、19 个命令中的完整闭环（写入 / 检索 / 上下文 / 检查点分支恢复 / 重开）、
+- 宿主命令协议（0.7 引入、当前 v3，未发布；协议 crate 6 项）：独立 crate `protocol/tests/protocol.rs` 的 6 个集成测试——
+  类型化与 JSON 入口共用契约、21 个命令中的完整闭环（写入 / 检索 / 上下文 / 检查点分支恢复 / 重开）、
   坏 JSON / 缺失或错误版本 / 未知命令 / 语义错误返回稳定 code 且不产生部分写入、
   `parse_envelope` 拒绝伪造响应、规范编码与 workspace 独占锁归属、v2 `write_batch` 成功 / 失败回滚、`quota_exceeded`
-  与 v1 请求被拒绝。
+  与旧版本请求被拒绝、v3 `get_quota` / `set_quota_policy` 的策略与用量回读、运行时限额和非法策略不生效。
 - 配额 / 批事务 / poisoned（0.8，未发布；新增 9 项）：`quota` 单元 1 + `batch` 单元 2 + `tests/quota_batch.rs` 6——
   每命名空间知识 / Episode 计数与隔离、达标后更新仍可用、超限旧数据可读可删、单条持久化字节上限与更新拒绝、
   批成功结果与失败整批回滚（含批内配额失败）、`max_batch_operations` 预检、回滚/重载后继续使用、preparing / committed
@@ -776,6 +791,9 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 聚合状态字节上限（0.8 补齐，未发布；新增 4 项）：`tests/quota_aggregate.rs` 4 项——知识与 Episode 共享上限、
   已有超限状态可读可删与删除释放额度、更新增长拒绝与释放后成功、检查点恢复 / `clear_all` 重算账本、
   批内第二项超限时整批回滚并重建共享账本。
+- 运行时配额管理与观测（0.8 补齐，未发布；新增 2 项 core + 1 项协议用例）：`tests/quota_runtime.rs` 2 项——
+  运行中改限额 / 取消 / 再收紧且 `quota_usage` 与文件一致、不重写记录；全部 `Some(0)` 非法策略被拒绝且不改变
+  当前策略与用量；协议 v3 的 `get_quota` / `set_quota_policy`、非法策略和运行时批长度限制。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
 - 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README / USAGE 里的较长代码块目前由人工检查，
   没有接进 `cargo test`。
@@ -786,4 +804,4 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 2. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 220 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 223 项测试 / demo；macOS 未验证。

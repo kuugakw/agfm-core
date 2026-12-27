@@ -3,6 +3,7 @@
 //! 默认 [`QuotaPolicy::default`] 全部为 `None`（不设上限），保持旧行为。
 //! 配额在写入前检查；超限返回 [`MemoryError::QuotaExceeded`]，不修改磁盘或内存。
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -90,6 +91,24 @@ impl QuotaPolicy {
         }
         Ok(())
     }
+}
+
+/// 当前知识 + Episode 的配额使用量快照（只读观测，不包含其他 Store / 磁盘文件）。
+///
+/// 计数包含软归档、已撤回 / 已被更正的旧事件；字节数是按实际持久化格式（pretty JSON + 换行）
+/// 序列化当前已加载记录后的规范字节数，与 `QuotaPolicy` 的写侧检查使用同一口径。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaUsage {
+    /// 各命名空间当前加载的知识文档数。
+    pub knowledge_docs_by_namespace: BTreeMap<String, usize>,
+    /// 各命名空间当前加载的 Episode 数（含撤回 / 更正的旧事件）。
+    pub episodes_by_namespace: BTreeMap<String, usize>,
+    /// 知识文档合计规范持久化 JSON 字节数。
+    pub knowledge_bytes: u64,
+    /// Episode 合计规范持久化 JSON 字节数。
+    pub episode_bytes: u64,
+    /// 两个 Store 的合计字节数，即 `max_total_record_bytes` 使用的账本口径。
+    pub total_record_bytes: u64,
 }
 
 /// 一条知识或 Episode 按实际落盘格式（pretty JSON + 换行）编码后的字节数。

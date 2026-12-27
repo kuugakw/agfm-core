@@ -19,7 +19,7 @@
 | 仍基本同源 | `archival.rs`（完全一致）、`text.rs`（仅测试措辞不同）、`error.rs` / `model.rs`（core 只多了 `PermissionDenied` 与 lint 标注） | 无需动作 |
 | 分叉，但游戏线含**通用**修复 | `util.rs`、`lock.rs`、`staging.rs`、`context.rs`、`snapshot.rs`、`behavior.rs`、`decision.rs`、`doctor.rs`、`knowledge.rs`、`hub.rs` | **0.2.1 已回灌通用部分**（见 §2） |
 | 游戏线率先实现、已通用化到 core（**均未发布**） | `checkpoint.rs`、`lifecycle.rs`、`episode.rs` / `consolidation.rs`、`graph.rs` | 0.6 已把 `checkpoint.rs` 通用化为全量记忆检查点 + 时间线分支 + 恢复事务（`src/checkpoint.rs`；不搬游戏回合 / 存档绑定，不含 `access/` 保护域）。`lifecycle.rs` 在 0.3、`episode.rs` / `consolidation.rs` 在 0.4、`graph.rs` 在 0.5 通用化；概念 / 关系带命名空间，知识 `concepts` 引用，有界加权多跳带路径 |
-| 游戏线独立包的通用化（`main` 预览） | `protocol/`（`agfm-core-protocol` 0.2.0） | 0.7 把 `bridge/` 的版本化 envelope / 稳定错误码思路抽象为宿主无关协议；当前 v2 为 19 个命令、`protocol_version=2`、类型化 + JSON 入口，含 `write_batch` 与 `quota_exceeded`；不搬游戏专属命令、不合并 bridge，也不让核心依赖协议包。见 [PROTOCOL](PROTOCOL.md) |
+| 游戏线独立包的通用化（`main` 预览） | `protocol/`（`agfm-core-protocol` 0.3.0） | 0.7 把 `bridge/` 的版本化 envelope / 稳定错误码思路抽象为宿主无关协议；当前 v3 为 21 个命令、`protocol_version=3`、类型化 + JSON 入口，含 `write_batch`、`quota_exceeded` 与配额读写；不搬游戏专属命令、不合并 bridge，也不让核心依赖协议包。见 [PROTOCOL](PROTOCOL.md) |
 | 游戏领域接入层（不进内核） | `game/*`、`bridge/` 的游戏适配部分 | 具体 NPC 人设、阵营声望、地点图数据、回合存档整合等是游戏宿主的领域层；独立仓库保留。其中的通用协议机制已在 0.7 预览单独抽象为 `agfm-core-protocol` |
 
 core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）、Episode / 显式巩固（0.4）、概念关系图（0.5）与检查点分支（0.6）目前不在游戏线里——它们是**通用的 OS 方向能力**，不是 core 专属；是否 / 何时对齐到游戏线按需求与成熟度决定。
@@ -91,7 +91,8 @@ core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）
   来自与插件的对照）**没有跟进**：它会改变 0.2.0 用户的检索 / 上下文默认行为，留作单独的调参决定。
 - 游戏线的 `poisoned` 状态机在 0.6 的全量检查点恢复事务中按 core 的需要落地：回滚失败后拒绝后续变更，必须 drop 后重新 open；
   清空事务回滚失败也进入同一保护。0.8 预览按 core 的方式补齐：写侧 `QuotaPolicy`（知识 / Episode 每命名空间计数、
-  单条与合计持久化字节）、`write_batch` 的 `.agfm-batch-tx` 批事务，并把 `close` 纳入 poisoned 检查。
+  单条与合计持久化字节）、运行时 `set_quota_policy` / `quota_usage` 观测、`write_batch` 的 `.agfm-batch-tx` 批事务，
+  并把 `close` 纳入 poisoned 检查。
   这些不是游戏线 `GameMemory` 的 32 MiB 整状态 / pending 1024 / 单批 256 预算，也不限制其它 Store 或全局磁盘。
 - 游戏线的 `chrono → jiff` 迁移没有做：`util::now_local()` 的公开返回类型会变，属于后续破坏性变更候选（0.3 生命周期未包含）
   （游戏线给出的动因是 chrono 不再维护，RUSTSEC-2026-0543 为 INFO，不是漏洞）。

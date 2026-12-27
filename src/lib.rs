@@ -117,7 +117,7 @@ pub use model::{
     ArchiveCategory, BehaviorStatus, CoarseType, Provenance, ReviewOutcome, RiskLevel, SearchMode,
     VerifyStatus,
 };
-pub use quota::QuotaPolicy;
+pub use quota::{QuotaPolicy, QuotaUsage};
 pub use snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
 pub use staging::{
     CorruptLine, CurrentFileInfo, StageOptions, StagingLog, StagingRecord, StagingScan,

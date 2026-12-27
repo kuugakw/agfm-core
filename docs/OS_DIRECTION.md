@@ -76,7 +76,7 @@
 | 旧数据零迁移兼容：缺省字段用 `#[serde(default)]`，旧请求 / 旧文件照常读 | core 已经有一份 v1 数据 | 0.2.0：旧知识 JSON 无 `namespace` → `default`；已写回归测试 |
 | 状态与审计不能只信内存；重启后不变量仍成立 | OS 的持久状态要经得起崩溃和重开 | 0.2.0：令牌、命名空间、审计全部落盘；重开仍校验；`doctor` 新增 `access` 层检查并 fail-closed |
 | 资源有上限，失败要有隔离（32 MiB / pending 1024 / poisoned 状态） | 防止模型驱动的小写入打爆内存 / 半恢复状态被继续写 | 0.6 预览的检查点恢复事务引入 poisoned；0.8 预览加入知识 / Episode 写侧配额（`QuotaPolicy`）、`write_batch` 有限批事务并补齐 poisoned 的 `close` 检查；不是全局磁盘配额 |
-| 引擎无关的版本化命令协议（游戏线独立包 `agfm-engine-bridge`） | 通用内核需要给非 Rust 宿主一个稳定的 ABI | 0.7 引入、当前 v2 预览：独立 crate `agfm-core-protocol` 0.2.0（`publish=false`），`protocol_version=2`、稳定错误 `code`、19 个命令（含 `write_batch` 与 `quota_exceeded`）；核心不依赖它。见 [PROTOCOL](PROTOCOL.md) |
+| 引擎无关的版本化命令协议（游戏线独立包 `agfm-engine-bridge`） | 通用内核需要给非 Rust 宿主一个稳定的 ABI | 0.7 引入、当前 v3 预览：独立 crate `agfm-core-protocol` 0.3.0（`publish=false`），`protocol_version=3`、稳定错误 `code`、21 个命令（含 `write_batch`、`quota_exceeded` 与配额读写）；核心不依赖它。见 [PROTOCOL](PROTOCOL.md) |
 | 生命周期、Episode、关系图、检查点、共同模块加固 | 这些机制不依赖游戏角色 / 回合等宿主语义 | 0.2.1 已回灌共享底座加固；0.3 生命周期、0.4 Episode、0.5 关系图、0.6 检查点已落地于 `main`（均未发布），详见 §6 |
 
 **没有进内核的是游戏领域接入，不是“因为来自游戏就不通用”**：具体角色卡、阵营声望、地点图数据、叙事摘要文本、回合提交与 `GameMemory` 存档包等是游戏宿主自己的领域层与整合方式；它们背后的通用机制（Episode、关系、检查点、生命周期、有界状态…）都在通用路线图上，其中 0.3–0.6 已落地于 `main` 预览（0.7 协议、0.8 资源边界见 §6）。
@@ -114,8 +114,10 @@
 0.5 把概念与关系做成宿主显式维护的图，支持带路径解释的有限跳数加权联想；
 0.6 把全部业务层做成不可变检查点，带分支注册表、恢复前自动保护和可恢复事务（不包含 `access/` 保护域）；
 0.7 把“写入 → 检索 → 检查点”的命令封成独立 `agfm-core-protocol` 的类型化 / JSON ABI（不是 C ABI、不是安全沙箱），
-后续协议 v2 在 v1 的 18 个命令上增加 `write_batch` 并提升为 19 个命令 / `protocol_version=2`；
-0.8 给知识 / Episode 加显式写侧计数与单条字节配额，给这两个 Store 加 `write_batch` 原子批事务（含 `.agfm-batch-tx` 崩溃恢复），
+后续协议 v2 在 v1 的 18 个命令上增加 `write_batch` 并提升为 19 个命令 / `protocol_version=2`；v3 再增加
+`get_quota` / `set_quota_policy`，共 21 个命令 / `protocol_version=3`；
+0.8 给知识 / Episode 加显式写侧计数、单条与合计字节配额，并提供运行时策略替换与用量观测，
+给这两个 Store 加 `write_batch` 原子批事务（含 `.agfm-batch-tx` 崩溃恢复），
 并把 poisoned 的拒绝范围补齐到 `close`。配额不是全局磁盘 / 租户配额，批事务不是全 workspace WAL；各者的不保证与边界见对应文档。
 
 0.3–0.8 均已在 `main` 实现但未随 0.2.1 发布；后续开放设计问题见 [DESIGN §7](DESIGN.md)。

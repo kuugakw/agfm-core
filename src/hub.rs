@@ -59,7 +59,7 @@ use crate::lock::WorkspaceLock;
 use crate::model::{
     ArchiveCategory, BehaviorStatus, CoarseType, RiskLevel, SearchMode, VerifyStatus,
 };
-use crate::quota::RecordBudget;
+use crate::quota::{QuotaPolicy, QuotaUsage, RecordBudget};
 use crate::snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
 use crate::staging::{StageOptions, StagingLog, StagingRecord, StagingScan};
 use crate::text;
@@ -395,8 +395,8 @@ fn attach_record_budget(
         .checked_add(episodes.persisted_state_bytes()?)
         .ok_or_else(|| MemoryError::QuotaExceeded("知识 / Episode 合计字节数溢出".into()))?;
     let budget = RecordBudget::new(limit, used);
-    knowledge.attach_record_budget(budget.clone());
-    episodes.attach_record_budget(budget);
+    knowledge.set_record_budget(Some(budget.clone()));
+    episodes.set_record_budget(Some(budget));
     Ok(())
 }
 
@@ -958,6 +958,57 @@ impl MemoryHub {
     pub fn remove_knowledge(&mut self, doc_id: &str) -> Result<bool> {
         self.ensure_usable()?;
         self.knowledge.remove(doc_id)
+    }
+
+    /// 当前写侧配额策略（只读）。
+    pub fn quota_policy(&self) -> &QuotaPolicy {
+        &self.config.quotas
+    }
+
+    /// 当前知识 + Episode 的配额使用量快照（计数按命名空间，字节为规范持久化 JSON 字节）。
+    pub fn quota_usage(&self) -> Result<QuotaUsage> {
+        let knowledge_bytes = self.knowledge.persisted_state_bytes()?;
+        let episode_bytes = self.episodes.persisted_state_bytes()?;
+        let total_record_bytes = knowledge_bytes
+            .checked_add(episode_bytes)
+            .ok_or_else(|| MemoryError::QuotaExceeded("知识 / Episode 合计字节数溢出".into()))?;
+        Ok(QuotaUsage {
+            knowledge_docs_by_namespace: self.knowledge.namespace_stats(),
+            episodes_by_namespace: self.episodes.namespace_stats(),
+            knowledge_bytes,
+            episode_bytes,
+            total_record_bytes,
+        })
+    }
+
+    /// 在运行中替换写侧配额策略；不改变磁盘上的已有数据。
+    ///
+    /// 新上限低于当前使用量是合法的：已有数据仍可读取 / 删除，后续写入只在结果不超限时接受。
+    /// `Some(0)` 等非法策略返回 `Config` 错误且当前策略保持不变。聚合字节账本按当前记录重算。
+    pub fn set_quota_policy(&mut self, quotas: QuotaPolicy) -> Result<()> {
+        self.ensure_usable()?;
+        quotas.validate()?;
+        let knowledge_bytes = self.knowledge.persisted_state_bytes()?;
+        let episode_bytes = self.episodes.persisted_state_bytes()?;
+        let total_record_bytes = knowledge_bytes
+            .checked_add(episode_bytes)
+            .ok_or_else(|| MemoryError::QuotaExceeded("知识 / Episode 合计字节数溢出".into()))?;
+        self.knowledge.set_quota_limits(
+            quotas.max_knowledge_docs_per_namespace,
+            quotas.max_record_bytes,
+        );
+        self.episodes
+            .set_quota_limits(quotas.max_episodes_per_namespace, quotas.max_record_bytes);
+        if let Some(limit) = quotas.max_total_record_bytes {
+            let budget = RecordBudget::new(limit, total_record_bytes);
+            self.knowledge.set_record_budget(Some(budget.clone()));
+            self.episodes.set_record_budget(Some(budget));
+        } else {
+            self.knowledge.set_record_budget(None);
+            self.episodes.set_record_budget(None);
+        }
+        self.config.quotas = quotas;
+        Ok(())
     }
 
     /// 各知识分类的文档数。

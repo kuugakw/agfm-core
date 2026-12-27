@@ -851,8 +851,17 @@ impl KnowledgeStore {
         Ok(total)
     }
 
-    pub(crate) fn attach_record_budget(&mut self, budget: Arc<RecordBudget>) {
-        self.record_budget = Some(budget);
+    pub(crate) fn set_record_budget(&mut self, budget: Option<Arc<RecordBudget>>) {
+        self.record_budget = budget;
+    }
+
+    pub(crate) fn set_quota_limits(
+        &mut self,
+        max_docs_per_namespace: Option<usize>,
+        max_record_bytes: Option<usize>,
+    ) {
+        self.max_docs_per_namespace = max_docs_per_namespace;
+        self.max_record_bytes = max_record_bytes;
     }
 
     pub(crate) fn reset_record_budget(&self) {
@@ -1573,6 +1582,15 @@ impl KnowledgeStore {
         let mut stats = BTreeMap::new();
         for doc in self.docs.values() {
             *stats.entry(doc.category.clone()).or_insert(0) += 1;
+        }
+        stats
+    }
+
+    /// 各命名空间的文档数量（含软归档文档）。
+    pub(crate) fn namespace_stats(&self) -> BTreeMap<String, usize> {
+        let mut stats = BTreeMap::new();
+        for doc in self.docs.values() {
+            *stats.entry(doc.namespace.clone()).or_insert(0) += 1;
         }
         stats
     }

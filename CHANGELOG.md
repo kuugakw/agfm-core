@@ -4,6 +4,48 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 运行时配额管理、用量观测与协议 v3（协议包 0.3.0，未发版）
+
+来源：0.8 配额覆盖审计的第二块——配额此前只在打开时由 Rust `Config.quotas` 固定，外部宿主既不能查看当前策略 /
+用量，也不能在运行中调整；协议 v2 也没有暴露这些能力。仍只提交、不发版。
+
+### 新增
+
+- 核心 `MemoryHub::quota_policy() -> &QuotaPolicy` 读取当前写侧配额；
+  `MemoryHub::quota_usage() -> Result<QuotaUsage>` 返回只读快照，字段为
+  `knowledge_docs_by_namespace` / `episodes_by_namespace`（各命名空间已加载记录数）、
+  `knowledge_bytes` / `episode_bytes`（两个 Store 的规范持久化 JSON 字节数）、
+  `total_record_bytes`（二者合计，与 `max_total_record_bytes` 的账本口径相同）。`QuotaUsage` 由 `lib.rs` 重新导出。
+  没有任何配额时也可读取；计数含软归档 / 已撤回 / 已被更正的旧事件，字节数用与写侧检查相同的 pretty JSON + 换行口径。
+- 核心 `MemoryHub::set_quota_policy(QuotaPolicy) -> Result<()>` 在运行中**整体替换**当前策略（不是局部补丁）：
+  先 `ensure_usable` 与 `validate`，再按当前知识 + Episode 重算合计字节、整体替换两个 Store 的限额与共享 `RecordBudget`，
+  最后更新 `config.quotas`。非法策略（如任意 `Some(0)`）返回 `Config` 错误且不改变当前策略 / 限额 / 账本 / 用量；
+  成功会立即影响后续写入、更新、合计检查与 `max_batch_operations`，但**不重写 / 删除已有记录、不写 `meta.json`**，
+  已有超限状态仍可读 / 删除。策略只存在于当前句柄，重新 `open` 以 `Config.quotas` 为准（需要跨重开保持就在打开时配置）。
+- 协议 v2 继续可用到本次变更前；**协议 v3** 新增两个命令（命令数 19 → **21**）：
+  - `get_quota`（无参数）→ `result.kind = "quota"`，含 `policy: QuotaPolicy` 与 `usage: QuotaUsage`；
+  - `set_quota_policy`，`params = {"policy": QuotaPolicy}` → `result.kind = "quota_policy_set"`，返回替换后的策略与用量。
+    `policy` 中的字段缺省 / `null` 表示不限制，`0` 返回 `config` 错误且当前策略不变；运行时策略同样不持久化。
+  公开类型 `SetQuotaPolicyParams`；`EngineCommand::{GetQuota, SetQuotaPolicy}`，`EngineReply::{Quota, QuotaPolicySet}`。
+  `PROTOCOL_VERSION` 2 → **3**；协议包 `agfm-core-protocol` 0.2.0 → **0.3.0**（仍 `publish = false`）。
+  v1 / v2 请求 / 响应被明确拒绝（`unsupported_protocol_version`）；按协议版本规则这是破坏性线升级，不静默兼容。
+
+### 兼容性 / 迁移
+
+- 核心 `agfm-core` Cargo 版本仍为 **0.2.1**、磁盘 `SCHEMA_VERSION` 仍为 **6**；`QuotaPolicy` 字段未变（仍是五项），
+  所以 `Config` / 已有配额策略无需迁移；新增的是核心方法与 `QuotaUsage` 类型。
+- 协议 v1 / v2 客户端必须升级到 `protocol_version = 3`；除了 v2 已有的 `write_batch` / `quota_exceeded`，
+  还需识别新增两个命令的结果。旧版本请求会被拒绝，不存在多版本协商。
+- 运行时 `set_quota_policy` 与协议 `set_quota_policy` 都只在当前句柄生效，不写入 `meta.json`；重启 / 重开由宿主重新应用。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**223** 项（core 217 项：54 单元 + 162 集成 + 1 文档；协议 crate 6 项集成）。
+  新增 2 项 `tests/quota_runtime.rs`（运行时改限 / 取消 / 再收紧与用量、文件一致性；非法 `Some(0)` 不改变当前策略），
+  以及协议第 6 项集成测试（`get_quota` / `set_quota_policy` 回读、运行时限额与非法策略）。
+
 ## 未发布 · 0.8 配额补齐：知识 + Episode 合计状态字节上限
 
 来源：0.8 配额覆盖审计——此前只有每命名空间计数与单条字节上限，没有“状态体积”的合计约束。
@@ -437,7 +479,7 @@ schema 均未改变。契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，设计�
 
 ## agfm-core 0.2.1 — 2026-12-27 · 共同底座对齐：从游戏线回灌通用加固
 
-> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.8 及协议 v2 开发内容不包含在本发布内。
+> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.8 及协议 v2 / v3 开发内容不包含在本发布内。
 
 `agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块。本轮逐文件对账游戏线 `df075b2`（0.8.1 之后）
 与 core 0.2.0 的共享模块，把**不带游戏语义**的通用修复回灌 core。共享模块清单、回灌约定与未跟进差异见
