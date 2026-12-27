@@ -1075,7 +1075,9 @@ impl<'a> MemorySession<'a> {
     /// 因此权限拒绝不会产生部分写入；之后仍享受整批回滚、配额与长度限制。`max_batch_operations` 等核心校验在
     /// 预检之后由 `write_batch` 执行。空批不检查任何权限并返回空报告。
     ///
-    /// 这是知识 + Episode 的有限批事务，不覆盖其它层；`write` 权利包含删除，不需要 `confirm`。
+    /// 这是知识 + Episode 的令牌作用域批事务；图操作请用单条 `MemorySession::upsert_concept` / `relate` /
+    /// `remove_concept` / `unrelate`，本方法对批次中的图操作返回 `PermissionDenied`（不修改任何数据）。
+    /// `write` 权利包含删除，不需要 `confirm`。
     pub fn write_batch(&mut self, writes: Vec<BatchWrite>) -> Result<BatchReport> {
         for write in &writes {
             match write {
@@ -1114,6 +1116,15 @@ impl<'a> MemorySession<'a> {
                     if let Some(namespace) = namespace {
                         self.check(AccessRight::Write, &namespace, Some(episode_id))?;
                     }
+                }
+                BatchWrite::UpsertConcept(_)
+                | BatchWrite::Relate(_)
+                | BatchWrite::RemoveConcept { .. }
+                | BatchWrite::Unrelate { .. } => {
+                    return Err(MemoryError::PermissionDenied(
+                        "令牌作用域的 write_batch 暂只支持知识与 Episode；图操作请使用单条 MemorySession 方法"
+                            .to_string(),
+                    ));
                 }
             }
         }

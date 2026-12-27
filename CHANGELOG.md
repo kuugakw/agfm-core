@@ -4,6 +4,36 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · `write_batch` 扩展到概念关系图
+
+来源：批事务此前只覆盖知识 + Episode，图的概念 / 关系仍只能逐条落盘；中间失败时无法与同一批业务数据一起回滚。
+本次把核心图操作纳入同一个 `.agfm-batch-tx` 事务，不改变线协议。
+
+### 新增
+
+- `BatchWrite` 新增 `UpsertConcept(ConceptRequest)`、`Relate(RelationRequest)`、`RemoveConcept { concept_id }`、
+  `Unrelate { relation_id }`；`BatchOutcome` 新增 `ConceptUpserted { concept }`、`RelationRelated { relation }`、
+  `ConceptRemoved { concept_id, removed }`、`RelationUnrelated { relation_id, removed }`。
+- `MemoryHub::write_batch` 按输入顺序调用同一个 `upsert_concept` / `relate` / `remove_concept` / `unrelate`：
+  后面的关系可见同批前面新增的概念；删除概念按核心规则级联关系；缺失概念 / 关系删除为 `removed:false`。
+  图操作也计入 `max_batch_operations`；写侧配额仍只覆盖知识 + Episode。
+- 批事务备份从两个目录扩展为 `knowledge/`、`episodes/`、`graph/`；任一条失败（包括后续 `Relate` 端点不存在、
+  配额超限或图写错误）会恢复三个目录并重建三个 Store。事务清单版本 `1` → `2`；旧 v1 的待恢复 / 清理事务仍按
+  knowledge / episodes 两个旧目标处理，不触碰 `graph/`。`open` 恢复、`doctor` 报告与 poisoned 规则不变。
+- 令牌作用域的 `MemorySession::write_batch` **仍只允许知识与 Episode**；批内出现图操作会在写盘前返回
+  `PermissionDenied`（不绕过作用域）；图仍可用受限单条 `upsert_concept` / `relate` / `remove_concept` / `unrelate`。
+- 协议 v5 / crate `0.7.0` 未变：线协议仍只有 22 个命令，`BatchWriteParams` 仍只映射知识 / Episode 四种 op；
+  核心图批量操作尚未暴露给 JSON 宿主（若暴露需提升 `PROTOCOL_VERSION`）。
+- 新增 `tests/batch_graph.rs` 1 项及 `batch` 单元测试 1 项（v1 旧清单兼容）；更新现有批事务测试覆盖 `graph/`
+  备份 / 回滚。同步更新 README、使用手册、设计说明、运行说明与方向文档。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**250** 项（core 239 项：56 单元 + 173 集成 + 10 文档；协议 crate 11 项：
+  9 集成 + 2 文档）。
+
 ## 未发布 · `MemorySession::write_batch`：令牌作用域内的原子批写 / 删
 
 来源：`ScopedEngineMemory` 刚开放时明确拒绝 `write_batch`，只给全权 `EngineMemory` 使用；只持能力令牌的调用方无法

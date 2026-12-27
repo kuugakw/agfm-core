@@ -118,7 +118,7 @@
 `get_quota` / `set_quota_policy`（21 个 / 3）；v4 再增加 `get_workspace_usage`，共 22 个命令 / 4；v5 为 `write_batch`
 增加 `remove_knowledge` / `remove_episode` 删除操作（命令数仍 22 个 / `protocol_version=5`）；
 0.8 给知识 / Episode 加显式写侧计数、单条与合计字节配额，并提供运行时策略替换、用量观测、可选策略持久化与 workspace 占用观测，
-给这两个 Store 加 `write_batch` 原子写 / 删批事务（含 `.agfm-batch-tx` 崩溃恢复），
+给这两个 Store 与概念关系图加 `write_batch` 原子写 / 删批事务（含 `.agfm-batch-tx` 崩溃恢复），
 并把 poisoned 的拒绝范围补齐到 `close`。配额不是全局磁盘 / 租户配额，批事务不是全 workspace WAL；各者的不保证与边界见对应文档。
 
 0.3–0.8 均已在 `main` 实现但未随 0.2.1 发布；后续开放设计问题见 [DESIGN §7](DESIGN.md)。

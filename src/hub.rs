@@ -1424,7 +1424,7 @@ impl MemoryHub {
     // 资源配额与批量写（0.8）
     // ------------------------------------------------------------------
 
-    /// 在一个事务中顺序执行多条知识 / Episode 的写入与删除。
+    /// 在一个事务中顺序执行多条知识 / Episode / 概念关系图的写入与删除。
     ///
     /// 批内每条写入仍走核心的命名空间、冲突闸门、因果校验与配额检查；`RemoveKnowledge` / `RemoveEpisode`
     /// 走核心的单条删除语义，不存在返回成功的 `removed:false`。全部成功后才写入事务
@@ -1432,8 +1432,9 @@ impl MemoryHub {
     /// 都会把 `knowledge/` 与 `episodes/` 恢复到批前并重建这两个 Store，调用方看不到部分写入。
     /// 批前把这两个目录完整复制到 `.agfm-batch-tx`；中断后下次 `open` 自动回滚未提交事务或清理已提交事务。
     ///
-    /// 这是**知识 + Episode** 的批事务，不是所有 Store 的通用事务：不包含上下文、访问审计、
-    /// 归档、快照、图、决策、行为与检查点。`max_batch_operations` 在准备事务前检查；空批不落盘。
+    /// 这是**知识 + Episode + 概念关系图**的批事务，不是所有 Store 的通用事务：不包含上下文、访问审计、
+    /// 归档、快照、决策、行为与检查点。`max_batch_operations` 在准备事务前检查；空批不落盘。
+    /// 图操作按输入顺序执行，之后的关系可见此前同批新增的概念；失败时 `graph/` 与两个 Store 一起恢复。
     pub fn write_batch(&mut self, writes: Vec<BatchWrite>) -> Result<BatchReport> {
         self.ensure_usable()?;
         if let Some(limit) = self.config.quotas.max_batch_operations {
@@ -1465,6 +1466,20 @@ impl MemoryHub {
                     BatchWrite::RemoveEpisode { episode_id } => BatchOutcome::EpisodeRemoved {
                         removed: self.remove_episode(&episode_id)?,
                         episode_id,
+                    },
+                    BatchWrite::UpsertConcept(request) => BatchOutcome::ConceptUpserted {
+                        concept: self.upsert_concept(request)?,
+                    },
+                    BatchWrite::Relate(request) => BatchOutcome::RelationRelated {
+                        relation: self.relate(request)?,
+                    },
+                    BatchWrite::RemoveConcept { concept_id } => BatchOutcome::ConceptRemoved {
+                        removed: self.remove_concept(&concept_id)?,
+                        concept_id,
+                    },
+                    BatchWrite::Unrelate { relation_id } => BatchOutcome::RelationUnrelated {
+                        removed: self.unrelate(&relation_id)?,
+                        relation_id,
                     },
                 };
                 outcomes.push(outcome);
@@ -1520,6 +1535,7 @@ impl MemoryHub {
         attach_record_budget(quotas.max_total_record_bytes, &mut knowledge, &mut episodes)?;
         self.knowledge = knowledge;
         self.episodes = episodes;
+        self.graph = GraphStore::new(&self.workspace)?;
         Ok(())
     }
 

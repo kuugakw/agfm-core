@@ -11,7 +11,7 @@
 - **0.7 引入、当前 v5 的宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.7.0，`protocol_version = 5`）** 不是新的存储层，
   不改变磁盘 schema；仅持能力令牌时用 Rust 侧 `ScopedEngineMemory`（不暴露 `MemoryHub`，开放权限内的知识与
   Episode 单条命令及逐项预检的 `write_batch`，宿主管理命令拒绝；不是操作系统沙箱）；见 [协议参考](PROTOCOL.md)。
-- **0.8 预览（未发布）**：写侧资源配额、`knowledge + episodes` 的原子批量写 / 删事务与 poisoned 加固；见第 14 节。
+- **0.8 预览（未发布）**：写侧资源配额、知识 / Episode / 概念关系图的原子批量写 / 删事务与 poisoned 加固；见第 14 节。
   不改变磁盘 schema（仍为 6）。
 
 | 能力 | 状态 | 章节 |
@@ -676,23 +676,30 @@ Ok(())
   不接受 `--token`；v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`）。成功扫描的 `DoctorReport.workspace_usage`
   也带同一快照，`agfm doctor` 人类输出末尾打印总字节；`busy` / 无法扫描时为 `None`，占用统计失败进入 `issues`。
 - **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
-  `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest), RemoveKnowledge { doc_id }, RemoveEpisode { episode_id }}`，
+  `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest), RemoveKnowledge { doc_id }, RemoveEpisode { episode_id },
+  UpsertConcept(ConceptRequest), Relate(RelationRequest), RemoveConcept { concept_id }, Unrelate { relation_id }}`，
   批内按顺序执行，结果 `BatchReport.outcomes` 与输入同序（`BatchOutcome::Remembered { result }` / `EpisodeRecorded { episode }` /
-  `KnowledgeRemoved { doc_id, removed }` / `EpisodeRemoved { episode_id, removed }`）。每条写入走核心的冲突闸门、
-  命名空间、因果校验与配额；删除走核心的单条删除语义，不存在返回成功的 `removed:false`，损坏 / 受保护路径错误会回滚整批。
+  `KnowledgeRemoved { doc_id, removed }` / `EpisodeRemoved { episode_id, removed }` / `ConceptUpserted { concept }` /
+  `RelationRelated { relation }` / `ConceptRemoved { concept_id, removed }` / `RelationUnrelated { relation_id, removed }`）。
+  每条写入走核心的冲突闸门、命名空间、因果校验与配额；删除走核心的单条删除语义，不存在返回成功的 `removed:false`，
+  损坏 / 受保护路径错误会回滚整批。图操作按顺序调用同一个 `upsert_concept` / `relate` / `remove_concept` / `unrelate`：
+  同批后面的 `Relate` 可见前面新增的概念；删除概念按核心规则级联其关系；缺失概念或关系删除为 `removed:false`。
   `needs_confirmation` / `unchanged` 等业务状态是成功结果，不自动确认。
-- **原子提交 / 回滚**：批前把 `knowledge/` 与 `episodes/` 完整复制到 `.agfm-batch-tx/<id>/backup`，写 `preparing` 清单后
-  才改 live；任一条返回错误（包括批内后续触发的 `QuotaExceeded`）都会恢复两个目录、重建这两个 Store，再返回原错误，
+- **原子提交 / 回滚**：批前把 `knowledge/`、`episodes/` 与 `graph/` 完整复制到 `.agfm-batch-tx/<id>/backup`，写 `preparing` 清单后
+  才改 live；任一条返回错误（包括批内后续触发的 `QuotaExceeded`）都会恢复这三个目录、重建这三个 Store，再返回原错误，
   调用方看不到部分写入。全部成功后写 `committed` 清单并清理备份。它保证**恢复后只看到批前或批后状态**（不是单次
   文件系统写入）：若进程在批中退出，下次 `open` 在加载 Store 前按清单回滚 `preparing` 或清理 `committed` 备份。
-  `doctor` 把 `.agfm-batch-tx` 残留报告为 `transactions` 问题。回滚 / 重载失败时 hub 进入 poisoned。
+  事务清单 v2 增加 `graph/`；旧 v1 的待恢复事务仍按其两个旧目标恢复，不触碰 graph。`doctor` 把 `.agfm-batch-tx`
+  残留报告为 `transactions` 问题。回滚 / 重载失败时 hub 进入 poisoned。
   协议 v5 的 `write_batch` 命令调用同一个核心事务（受当前策略的 `max_batch_operations` 与写侧配额约束）：
   `BatchWriteParams` 支持 `remember` / `record_episode` / `remove_knowledge` / `remove_episode`，删除结果分别返回
   `knowledge_removed { doc_id, removed }` / `episode_removed { episode_id, removed }`；不存在是成功的 `removed:false`。
+  协议 v5 尚未暴露核心新增的图 batch 操作，仍只映射知识 / Episode 四种；若暴露需提升协议版本。
   Rust 侧 `ScopedEngineMemory` 也开放 `write_batch`：经 `MemorySession::write_batch` 逐项预检，越权整批拒绝，
-  通过后走同一个核心事务；宿主管理命令仍不接受能力令牌。
-- **批事务边界**：只包含知识 / Episode 的写入与删除，不包含上下文、归档、访问审计、快照、图、决策、行为、检查点或
-  其它 Store；空批是成功的空报告且不落盘；`max_batch_operations` 按输入条数在准备事务前检查（删除也计数）。
+  通过后走同一个核心事务；令牌作用域的 `MemorySession::write_batch` 仍只开放知识 + Episode，批次中的图操作返回
+  `PermissionDenied`（图请用单条 `upsert_concept / relate / remove_concept / unrelate`）；宿主管理命令仍不接受能力令牌。
+- **批事务边界**：包含知识 / Episode / 概念关系图的写入与删除，不包含上下文、归档、访问审计、快照、决策、行为、检查点或
+  其它 Store；空批是成功的空报告且不落盘；`max_batch_operations` 按输入条数在准备事务前检查（删除与图操作也计数）。
   批前备份是明文完整目录副本，大 workspace 上批量操作会有与涉及目录同量级的额外 I/O / 空间成本，不是批量 WAL / 增量日志。
 - **poisoned 加固**：0.6 起恢复 / 清空事务回滚失败会使 hub 隔离；0.8 把 `close` 也纳入 `ensure_usable` 检查。
   poisoned 后所有改变状态的 API（stage、remember、更新 / 删除、记录、上下文、批写、检查点、clear_all、close 等）

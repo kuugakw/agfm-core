@@ -129,7 +129,7 @@ agfm -w project_001_memory doctor
 | 通用事件记忆 | Episode 的参与者角色、直接因果、撤回 / 更正、显式巩固为知识 | **0.4 预览，未发布** · [第 11 节](docs/USAGE.md) |
 | 概念关系图 | 概念 / 有类型权重关系、知识概念引用、最多 8 跳的加权联想 | **0.5 预览，未发布** · [第 12 节](docs/USAGE.md) |
 | 宿主命令协议 | 独立 crate 的类型化命令 + JSON envelope；22 个写入→检索→检查点 / 批量写删 / 配额管理 / workspace 占用观测命令、稳定错误 `code`、可选令牌作用域句柄 | **0.7 引入 / 当前 v5 预览，未发布** · [协议参考](docs/PROTOCOL.md) |
-| 配额与批事务 | 显式写侧配额；`knowledge + episodes` 的原子批量写 / 删与 `.agfm-batch-tx` 崩溃恢复；poisoned 拒绝所有变更直到重开 | **0.8 预览，未发布** · [第 14 节](docs/USAGE.md) |
+| 配额与批事务 | 显式写侧配额；`knowledge + episodes` 与概念关系图的原子批量写 / 删、`.agfm-batch-tx` 崩溃恢复；poisoned 拒绝所有变更直到重开 | **0.8 预览，未发布** · [第 14 节](docs/USAGE.md) |
 
 ## 文档
 
@@ -164,7 +164,7 @@ cargo test
 cargo run --example demo
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 248 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 250 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

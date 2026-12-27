@@ -1,7 +1,7 @@
-//! 0.8：知识 / Episode 的批量操作事务（写入与删除）。
+//! 0.8：知识 / Episode / 概念关系图的批量操作事务（写入与删除）。
 //!
 //! 批量写只使用公开的核心语义；本模块只保证一次调用里的多份落盘文件
-//! “全部生效或全部回到批前”。批前把 `knowledge/` 与 `episodes/` 备份到
+//! “全部生效或全部回到批前”。批前把 `knowledge/`、`episodes/` 与 `graph/` 备份到
 //! `.agfm-batch-tx/<id>/backup`，最后写 `committed` 清单；中断后下次 `open`
 //! 在加载 Store 前按清单回滚未提交事务或清理已提交事务的备份。
 
@@ -13,13 +13,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::episode::{Episode, EpisodeRequest};
 use crate::error::{MemoryError, Result};
+use crate::graph::{Concept, ConceptRequest, Relation, RelationRequest};
 use crate::knowledge::{RememberRequest, RememberResult};
 use crate::util;
 
 const BATCH_TX_ROOT: &str = ".agfm-batch-tx";
 const BATCH_TX_FORMAT: &str = "agfm-batch-transaction";
-const BATCH_TX_VERSION: u32 = 1;
-const BATCH_TARGETS: [&str; 2] = ["knowledge", "episodes"];
+/// v2 起额外备份 `graph/`；v1 的待恢复事务仍按旧的两个目标处理。
+const BATCH_TX_VERSION: u32 = 2;
+const BATCH_TARGETS: [&str; 3] = ["knowledge", "episodes", "graph"];
+const LEGACY_BATCH_TARGETS: [&str; 2] = ["knowledge", "episodes"];
 
 /// 一条批量操作；批内按输入顺序执行，执行成功的结果按同一顺序返回。
 #[derive(Debug, Clone)]
@@ -37,6 +40,20 @@ pub enum BatchWrite {
     RemoveEpisode {
         /// 要删除的事件 ID。
         episode_id: String,
+    },
+    /// 创建或替换一个概念；批内按顺序生效，之后的关系操作可见此前同批新增的概念。
+    UpsertConcept(ConceptRequest),
+    /// 新增或更新一条关系（`RelationRequest` 的端点必须在同一命名空间）。
+    Relate(RelationRequest),
+    /// 删除一个概念并级联其关系；不存在是成功的 `removed: false`。
+    RemoveConcept {
+        /// 要删除的概念 ID。
+        concept_id: String,
+    },
+    /// 按 relation_id 删除一条关系；不存在是成功的 `removed: false`。
+    Unrelate {
+        /// 要删除的关系 ID。
+        relation_id: String,
     },
 }
 
@@ -80,6 +97,30 @@ pub enum BatchOutcome {
         /// 是否确实删除了已加载事件或磁盘文件；都不存在时为 `false`。
         removed: bool,
     },
+    /// 概念已创建或替换。
+    ConceptUpserted {
+        /// 写入后的概念。
+        concept: Concept,
+    },
+    /// 关系已新增或更新。
+    RelationRelated {
+        /// 写入后的关系。
+        relation: Relation,
+    },
+    /// 概念删除结果（含级联删除的关系）。
+    ConceptRemoved {
+        /// 请求删除的概念 ID。
+        concept_id: String,
+        /// 是否确实删除了已加载概念；不存在时为 `false`。
+        removed: bool,
+    },
+    /// 关系删除结果。
+    RelationUnrelated {
+        /// 请求删除的关系 ID。
+        relation_id: String,
+        /// 是否确实删除了已加载关系；不存在时为 `false`。
+        removed: bool,
+    },
 }
 
 /// `MemoryHub::write_batch` 的成功报告；只有整批提交后才返回。
@@ -102,7 +143,7 @@ struct BatchTxManifest {
     version: u32,
     state: BatchTxState,
     created_at: String,
-    /// 与 `BATCH_TARGETS` 对齐：批前每个目标是否存在。
+    /// 与对应版本的批目标对齐：批前每个目标是否存在（v1：knowledge / episodes；v2：再加 graph）。
     had_original: Vec<bool>,
 }
 
@@ -114,7 +155,7 @@ pub(crate) struct BatchTransaction {
 }
 
 impl BatchTransaction {
-    /// 复制批前 `knowledge/` 与 `episodes/` 并写入 `preparing` 清单。
+    /// 复制批前 `knowledge/`、`episodes/` 与 `graph/` 并写入 `preparing` 清单。
     ///
     /// 清单写入前不会改 live 数据；复制或清单写入失败会清理事务目录并原样返回错误。
     pub(crate) fn prepare(workspace: &Path) -> Result<Self> {
@@ -229,9 +270,16 @@ fn cleanup_tx_dir(tx_dir: &Path) {
 }
 
 fn rollback_tx_dir(workspace: &Path, tx_dir: &Path, manifest: &BatchTxManifest) -> Result<()> {
+    let targets = targets_for(manifest.version).ok_or_else(|| {
+        MemoryError::Corrupt(format!(
+            "批量事务 {} 的版本 {} 不受支持",
+            tx_dir.display(),
+            manifest.version
+        ))
+    })?;
     let mut first_error: Option<io::Error> = None;
     let backup = tx_dir.join("backup");
-    for (index, target) in BATCH_TARGETS.iter().enumerate() {
+    for (index, target) in targets.iter().enumerate() {
         let live = workspace.join(target);
         let saved = backup.join(target);
         let result = if manifest.had_original[index] {
@@ -269,7 +317,7 @@ fn rollback_tx_dir(workspace: &Path, tx_dir: &Path, manifest: &BatchTxManifest) 
 
 /// 打开 workspace 时在加载 Store 前恢复中断的批量操作事务。
 ///
-/// `preparing`：恢复批前 `knowledge/` 与 `episodes/`；`committed`：保留批次结果，只清理备份。
+/// `preparing`：恢复批前 `knowledge/`、`episodes/` 与 `graph/`；`committed`：保留批次结果，只清理备份。
 /// 没有清单的目录只可能是备份尚未完成（live 尚未被修改）留下的空壳，可安全清理。
 pub(crate) fn recover_batch_transactions(workspace: &Path) -> Result<()> {
     let root = workspace.join(BATCH_TX_ROOT);
@@ -303,9 +351,10 @@ pub(crate) fn recover_batch_transactions(workspace: &Path) -> Result<()> {
                 manifest_path.display()
             ))
         })?;
+        let targets = targets_for(manifest.version);
         if manifest.format != BATCH_TX_FORMAT
-            || manifest.version != BATCH_TX_VERSION
-            || manifest.had_original.len() != BATCH_TARGETS.len()
+            || targets.is_none()
+            || manifest.had_original.len() != targets.map_or(0, <[&str]>::len)
         {
             return Err(MemoryError::Corrupt(format!(
                 "{} 不是受支持的批量操作事务",
@@ -319,6 +368,15 @@ pub(crate) fn recover_batch_transactions(workspace: &Path) -> Result<()> {
     }
     let _ = fs::remove_dir(&root);
     Ok(())
+}
+
+/// 事务版本对应的恢复 / 清理目标；v1 没有 graph 备份，不能拿 v2 的三项目标去恢复它。
+fn targets_for(version: u32) -> Option<&'static [&'static str]> {
+    match version {
+        1 => Some(&LEGACY_BATCH_TARGETS),
+        BATCH_TX_VERSION => Some(&BATCH_TARGETS),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -336,11 +394,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_file(dir.path(), "knowledge/old.json", b"old knowledge");
         write_file(dir.path(), "episodes/old.json", b"old episode");
+        write_file(dir.path(), "graph/graph.json", b"old graph");
         let transaction = BatchTransaction::prepare(dir.path()).unwrap();
 
         // 模拟批内已经写入部分新文件、然后在提交前进程退出。
         write_file(dir.path(), "knowledge/old.json", b"new knowledge");
         write_file(dir.path(), "episodes/extra.json", b"partial episode");
+        write_file(dir.path(), "graph/graph.json", b"new graph");
         drop(transaction);
         recover_batch_transactions(dir.path()).unwrap();
 
@@ -353,6 +413,10 @@ mod tests {
             b"old episode"
         );
         assert!(!dir.path().join("episodes/extra.json").exists());
+        assert_eq!(
+            fs::read(dir.path().join("graph/graph.json")).unwrap(),
+            b"old graph"
+        );
         assert!(!dir.path().join(BATCH_TX_ROOT).exists());
     }
 
@@ -374,6 +438,33 @@ mod tests {
         assert_eq!(
             fs::read(dir.path().join("episodes/new.json")).unwrap(),
             b"new episode"
+        );
+        assert!(!dir.path().join(BATCH_TX_ROOT).exists());
+    }
+
+    #[test]
+    fn legacy_v1_batch_recovery_still_uses_two_targets_and_keeps_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let tx = dir.path().join(BATCH_TX_ROOT).join("legacy");
+        write_file(
+            &tx,
+            "manifest.json",
+            br#"{"format":"agfm-batch-transaction","version":1,"state":"preparing","created_at":"legacy","had_original":[true,false]}"#,
+        );
+        write_file(&tx, "backup/knowledge/old.json", b"old knowledge");
+        write_file(dir.path(), "knowledge/old.json", b"new knowledge");
+        write_file(dir.path(), "episodes/extra.json", b"partial episode");
+        write_file(dir.path(), "graph/graph.json", b"current graph");
+
+        recover_batch_transactions(dir.path()).unwrap();
+        assert_eq!(
+            fs::read(dir.path().join("knowledge/old.json")).unwrap(),
+            b"old knowledge"
+        );
+        assert!(!dir.path().join("episodes/extra.json").exists());
+        assert_eq!(
+            fs::read(dir.path().join("graph/graph.json")).unwrap(),
+            b"current graph"
         );
         assert!(!dir.path().join(BATCH_TX_ROOT).exists());
     }
