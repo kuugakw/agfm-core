@@ -3,6 +3,8 @@
 //!
 //! - 纯 Rust、纯文件（JSON / JSONL）、无网络、无向量数据库依赖；
 //! - 入口是 [`MemoryHub`]；
+//! - **本质是通用记忆内核**：OS 是当前的方向与广度来源，不是领域限定——隔离、回收、恢复、审计、稳定接口，
+//!   插件、游戏、Agent、本地服务同样需要；
 //! - 0.2.0 起提供 OS 方向的**保护域**：命名空间（`KnowledgeDoc.namespace`）、能力令牌
 //!   （[`GrantRequest`] / [`AccessRight`]）、受限会话 [`MemorySession`] 与访问审计 [`AccessAuditEvent`]；
 //! - 0.3 起加入**生命周期与回收**：重要度 / `pinned` / 软归档、逻辑时钟驱动的

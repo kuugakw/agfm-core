@@ -3,6 +3,9 @@
 > 面向维护者。`agfm-core` 与游戏线 `ai-game-for-memory` 从同一套 Rust 通用引擎派生，有十几个文件级的“共同底座”。
 > 本文记录这套共享模块的现状、0.2.1 从游戏线回灌的通用修复，以及哪些差异是**有意保留**的。
 >
+> **前提：agfm-core 本质上仍是通用记忆内核。** OS 是当前的方向（也是选题与排序的广度来源），不是领域限定；
+> "来自游戏线"不意味着只对游戏有用，OS 需要的机制（回收、恢复、关系、事件、稳定协议）其它宿主同样需要。下面按**成熟度与排期**分类，不按来源领域分类。
+>
 > 对账基线（2026-12-27）：游戏线 `df075b2`（0.8.1 之后、含未发布改动的工作树提交），core 基线 0.2.0（`6608c54`）。
 > 反哺方向与路线图见 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
 
@@ -15,13 +18,14 @@
 |---|---|---|
 | 仍基本同源 | `archival.rs`（完全一致）、`text.rs`（仅测试措辞不同）、`error.rs` / `model.rs`（core 只多了 `PermissionDenied` 与 lint 标注） | 无需动作 |
 | 分叉，但游戏线含**通用**修复 | `util.rs`、`lock.rs`、`staging.rs`、`context.rs`、`snapshot.rs`、`behavior.rs`、`decision.rs`、`doctor.rs`、`knowledge.rs`、`hub.rs` | **0.2.1 已回灌通用部分**（见 §2） |
-| 游戏语义 / 游戏接入 | `episode.rs`、`graph.rs`、`lifecycle.rs`、`checkpoint.rs`、`consolidation.rs`、`game/*`、`bridge/` | 不照搬；对应的通用化在路线图 0.3–0.7。**0.3（未发布）已把 `lifecycle` 通用化为 `src/lifecycle.rs` + 知识层字段**（去掉游戏时间 / 有效期 / Episode 语义，加入显式 TTL）；`episode.rs`、`graph.rs` 等仍待 0.4+ |
+| 游戏线率先实现、**通用机制待通用化** | `episode.rs`、`graph.rs`、`checkpoint.rs`、`consolidation.rs` | 不是“游戏专属”：Episode / 关系图 / 检查点同样是 OS 所需的通用结构（事件、关系、持久化快照），只是排在 0.4+。**0.3（未发布）已把 `lifecycle` 通用化为 `src/lifecycle.rs` + 知识层字段**（通用逻辑时钟 + 显式 TTL，无有效期 / Episode 语义） |
+| 游戏领域接入层（不进内核） | `game/*`、`bridge/` 的游戏适配部分 | 具体 NPC 人设、阵营声望、地点图数据、回合存档整合等是游戏宿主的领域层；独立仓库保留。若其中的机制对其它宿主有用，同样按通用路线图吸收 |
 
-core 独有的 `access.rs`（0.2.0 保护域）不在游戏线里；游戏线无需回灌它。
+core 先落地的 `access.rs`（0.2.0 保护域）与生命周期 / TTL（0.3）目前不在游戏线里——它们是**通用的 OS 方向能力**，不是 core 专属；是否 / 何时对齐到游戏线按需求与成熟度决定。
 
 ## 2. 0.2.1 从游戏线回灌的通用修复
 
-全部去掉游戏语义（Episode、视角、有效期、生命周期字段、GameMemory…），只保留“任何使用这套 JSON 引擎的宿主都会踩到”的修复。
+0.2.1 这一批只回灌“任何使用这套 JSON 引擎的宿主都会踩到”的确定性修复，不引入任何新数据结构（Episode、视角、有效期、生命周期字段、GameMemory 等新结构留给后续版本按通用路线图吸收——**不是**因为它们“只属于游戏”）。
 来源是游戏线 0.2.1–0.8.x 之间的加固提交（`b993f0c`、`8e59166`、`2b3e21e`、`5d7a797`、`bd329a7` 等）。
 
 ### 文件与持久化安全（`util.rs` / `lock.rs` / `behavior.rs` / `snapshot.rs` / `decision.rs`）
@@ -88,16 +92,19 @@ core 独有的 `access.rs`（0.2.0 保护域）不在游戏线里；游戏线无
   “配额 / 批量事务 / poisoned 隔离”整体设计；本轮只吸收了失败不再被静默吞掉的恢复路径修复。
 - 游戏线的 `chrono → jiff` 迁移没有做：`util::now_local()` 的公开返回类型会变，属于后续破坏性变更候选（0.3 生命周期未包含）
   （游戏线给出的动因是 chrono 不再维护，RUSTSEC-2026-0543 为 INFO，不是漏洞）。
-- 游戏语义 `scope / holder / perspective / uncertainty / valid_from / valid_until`、Episode 级生命周期、`Episode`、`graph`、
-  `checkpoint`、`consolidation`、`GameMemory` 均未搬入 core；它们的通用化按 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6 的路线图推进
-  （0.3 生命周期已落地、未发布 → 0.4 Episode → 0.5 关系图 → 0.6 检查点 → 0.7 协议 → 0.8 配额 / poisoned）。
+- `scope / holder / perspective / uncertainty / valid_from / valid_until`、Episode 级生命周期、`Episode`、`graph`、`checkpoint`、`consolidation`、`GameMemory`
+  **尚未通用化**（不是判定它们只属于游戏）：其中关系、事件、检查点等正是 OS 路线图 0.4–0.6 的通用结构，只是要先设计通用形态（通用时间 / 作用域 / 可见性），
+  不能直接照搬游戏字段。已规划顺序见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6（0.3 生命周期已落地、未发布 → 0.4 Episode → 0.5 关系图 → 0.6 检查点 → 0.7 协议 → 0.8 配额 / poisoned）；
+  `GameMemory` 等具体游戏接入形态留在游戏线。
 
 ## 3. 回灌约定（以后怎么保持同步）
 
-1. **判定标准**：改动若不提游戏概念（NPC / 视角 / 回合 / 存档…），就是候选的通用修复；先看它是否修的是两个仓库共有的文件
-   （上表第二类），是则回灌 core。
+1. **判定标准：看机制是否宿主无关，不看它最早在哪条线出现。** 游戏线先做出来的 Episode / 关系 / 检查点 / 生命周期 / 有界状态同样在 OS 的通用路线图上；
+   要剥离的是**具体宿主的领域数据与接入形态**（NPC 人设、DSH 会话日志等），改用通用时间、通用命名空间、通用 ID 表达。
+   落在两仓库共有的文件里的确定性加固（上表第二类）优先立即回灌；新结构按 OS 路线图排期。
 2. **回灌要带回归测试**：从游戏线测试里剥掉游戏 API，适配 core 的公共 API；本轮新增 `tests/shared_core_regressions.rs` 12 项。
-3. **core 的 OS 方向能力（0.2.0 起）不回灌游戏线**：`access.rs`、命名空间 / 能力令牌是 core 独有的保护域；游戏线将来如需使用应显式依赖。
+3. **OS 方向能力对其它宿主同样通用，不以“core 专属”自居**：`access.rs` 命名空间 / 能力令牌、生命周期 / TTL 等先在 core 落地；
+   游戏线 / 插件线将来需要时，按同一语义对齐或直接依赖 core 的通用 crate，而不是重写一套语义。回灌方向以成熟度和需求为准，不按领域划界。
 4. **每次发版前对账**：`git log --since=<上次对账> -- <共享模块>` 检查游戏线的新通用修复；这份文档的基线随版本更新。
 
 ## 4. 本轮回归覆盖
