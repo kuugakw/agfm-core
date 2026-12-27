@@ -4,6 +4,37 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 缓存 BM25 全语料 df / total_len，消除查询侧全量统计扫描
+
+来源：DESIGN §7 的开放性能问题明确指出“全量扫描查 df”。此前每次 `search_scoped` 都为每个 query token
+遍历所有 `DocIndex` 求 df，并遍历所有索引求平均长度；本次把这两项全语料统计变成随索引增量维护的缓存。
+
+### 改动
+
+- `KnowledgeStore` 新增派生字段：
+  - `document_frequency: HashMap<String, usize>`：每个 token 出现在多少文档的索引中；
+  - `total_index_len: usize`：全语料索引长度之和（求 avgdl 不再每次遍历）。
+- 同步维护路径：初始加载按文档加统计；写入 / 替换同一 `doc_id` 先从 `index` 取出旧索引减去旧统计，
+  再加新索引统计后插入；删除减去对应索引统计；`load_inner` / `clear_all` / `reset_after_clear` 清空统计；
+  事务回滚 / 检查点恢复通过已有重建入口自然重算。统计只在 `index` 成功更新时变化，搜索只读使用。
+- `search_scoped` 直接读取缓存的 `total_len` 和每个 query token 的 df，不再有 `index.values()` 统计扫描；
+  BM25 公式、IDF / avgdl 口径、候选过滤、隐藏计数、RRF 排名与所有结果字段保持原样。
+- 新增单元测试 `knowledge::tests::corpus_stats_stay_in_sync_across_index_updates`：写入、替换同一 doc_id、
+  删除、重载、`clear_all` 后缓存与由 `index` 逐项重算的期望完全相等（含旧 token 计数移除）。
+
+### 边界与兼容性
+
+- 仍是每文档 tf 哈希 + 全量内存索引 + 对候选全量打分；没有倒排列表、分块、LRU 或十万级容量承诺。
+  本次只消除查询开始阶段的 O(文档数 × query token 数) 统计扫描，候选评分本身仍与文档数线性。
+- 不改变公开 API、磁盘格式、协议、配置或测试期望的检索结果；核心 `0.2.1`、schema `6`、协议 v4 / `0.4.0` 不变，未发版。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**242** 项（core 233 项：55 单元 + 168 集成 + 10 文档；协议 crate 9 项：
+  7 集成 + 2 文档）。
+
 ## 未发布 · CLI 新增 `usage`：查看整个 workspace 的实际磁盘占用
 
 来源：`workspace_usage()` 已可在 core / 协议 v4 使用，但命令行没有对应入口，运维与本地排查只能写 Rust

@@ -735,6 +735,10 @@ pub struct KnowledgeStore {
     record_budget: Option<Arc<RecordBudget>>,
     docs: BTreeMap<String, KnowledgeDoc>,
     index: HashMap<String, DocIndex>,
+    /// 全语料文档频率（每个 token 出现在多少文档的索引里），随索引增量维护。
+    document_frequency: HashMap<String, usize>,
+    /// 全语料索引长度之和，随索引增量维护，用于 O(1) 读取 avgdl。
+    total_index_len: usize,
     /// 已存在但不能当作正常文档加载的文件（JSON 损坏、doc_id / 文件名不匹配、重复 ID）。
     /// 规范化后的路径身份集合；写入时命中这些路径必须拒绝覆盖，保护现场供取证。
     protected_paths: HashSet<String>,
@@ -775,6 +779,8 @@ impl KnowledgeStore {
             record_budget: None,
             docs: BTreeMap::new(),
             index: HashMap::new(),
+            document_frequency: HashMap::new(),
+            total_index_len: 0,
             protected_paths: HashSet::new(),
         };
         store.load()?;
@@ -806,7 +812,7 @@ impl KnowledgeStore {
 
     fn load_inner(&mut self) -> Result<()> {
         self.docs.clear();
-        self.index.clear();
+        self.clear_index();
         self.protected_paths.clear();
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
@@ -834,6 +840,7 @@ impl KnowledgeStore {
                 continue;
             }
             let index = build_index(&doc);
+            self.add_index_stats(&index);
             self.index.insert(doc.doc_id.clone(), index);
             self.docs.insert(doc.doc_id.clone(), doc);
         }
@@ -928,6 +935,10 @@ impl KnowledgeStore {
         }
         util::write_json_atomic(&path, &doc)?;
         let index = build_index(&doc);
+        if let Some(old) = self.index.remove(&doc.doc_id) {
+            self.remove_index_stats(&old);
+        }
+        self.add_index_stats(&index);
         self.index.insert(doc.doc_id.clone(), index);
         self.docs.insert(doc.doc_id.clone(), doc);
         if let Some((budget, old_bytes, new_bytes)) = budget_change {
@@ -1556,7 +1567,9 @@ impl KnowledgeStore {
             Err(err) => return Err(err.into()),
         }
         self.docs.remove(doc_id);
-        self.index.remove(doc_id);
+        if let Some(index) = self.index.remove(doc_id) {
+            self.remove_index_stats(&index);
+        }
         if let Some(budget) = &self.record_budget {
             budget.release(old_bytes);
         }
@@ -1605,7 +1618,7 @@ impl KnowledgeStore {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 self.docs.clear();
-                self.index.clear();
+                self.clear_index();
                 if let (Some(budget), Some(bytes)) = (&self.record_budget, previous_bytes) {
                     budget.release(bytes);
                 }
@@ -1633,7 +1646,7 @@ impl KnowledgeStore {
             }
         }
         self.docs.clear();
-        self.index.clear();
+        self.clear_index();
         self.protected_paths.clear();
         if let (Some(budget), Some(bytes)) = (&self.record_budget, previous_bytes) {
             budget.release(bytes);
@@ -1644,8 +1657,33 @@ impl KnowledgeStore {
     /// 仅在磁盘数据已由外部事务移走后重置内存；不触碰文件。
     pub(crate) fn reset_after_clear(&mut self) {
         self.docs.clear();
-        self.index.clear();
+        self.clear_index();
         self.protected_paths.clear();
+    }
+
+    fn clear_index(&mut self) {
+        self.index.clear();
+        self.document_frequency.clear();
+        self.total_index_len = 0;
+    }
+
+    fn add_index_stats(&mut self, index: &DocIndex) {
+        self.total_index_len = self.total_index_len.saturating_add(index.len);
+        for token in index.tf.keys() {
+            *self.document_frequency.entry(token.clone()).or_insert(0) += 1;
+        }
+    }
+
+    fn remove_index_stats(&mut self, index: &DocIndex) {
+        self.total_index_len = self.total_index_len.saturating_sub(index.len);
+        for token in index.tf.keys() {
+            if let Some(count) = self.document_frequency.get_mut(token) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    self.document_frequency.remove(token);
+                }
+            }
+        }
     }
 
     /// 检索知识（宿主全权视角）。
@@ -1711,7 +1749,7 @@ impl KnowledgeStore {
 
         // 语料级统计；分类过滤只限制候选，不改变 IDF（稳定排序）
         let total_docs = self.docs.len() as f64;
-        let total_len: usize = self.index.values().map(|index| index.len).sum();
+        let total_len = self.total_index_len;
         let avg_len = if self.index.is_empty() {
             1.0
         } else {
@@ -1719,12 +1757,12 @@ impl KnowledgeStore {
         };
         let mut query_df: HashMap<&str, usize> = HashMap::new();
         for token in &query_tokens {
-            query_df.entry(token.as_str()).or_insert_with(|| {
-                self.index
-                    .values()
-                    .filter(|index| index.tf.contains_key(token))
-                    .count()
-            });
+            let df = self
+                .document_frequency
+                .get(token.as_str())
+                .copied()
+                .unwrap_or(0);
+            query_df.entry(token.as_str()).or_insert(df);
         }
 
         let query_token_set: HashSet<&str> = query_tokens.iter().map(String::as_str).collect();
@@ -2135,5 +2173,51 @@ mod tests {
         let index = build_index(&d);
         assert!(index.tf.contains_key("uniquetag"));
         assert!(index.tf.contains_key("specialcat"));
+    }
+
+    #[test]
+    fn corpus_stats_stay_in_sync_across_index_updates() {
+        fn assert_synced(store: &KnowledgeStore) {
+            let total_len: usize = store.index.values().map(|index| index.len).sum();
+            assert_eq!(store.total_index_len, total_len);
+            let mut expected: HashMap<String, usize> = HashMap::new();
+            for index in store.index.values() {
+                for token in index.tf.keys() {
+                    *expected.entry(token.clone()).or_insert(0) += 1;
+                }
+            }
+            assert_eq!(store.document_frequency, expected);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = KnowledgeStore::new(dir.path(), 5, 0.6, 0.5, None, None).unwrap();
+        let first = doc("p1", "alpha beta", true, Provenance::Authored);
+        let second = doc("p2", "beta gamma", true, Provenance::Authored);
+        store.upsert_doc(first.clone()).unwrap();
+        store.upsert_doc(second).unwrap();
+        assert_synced(&store);
+        assert_eq!(store.document_frequency.get("beta"), Some(&2));
+
+        // 替换同一 doc_id：旧 token 的 df / total_len 必须减去，新 token 必须加上。
+        let mut changed = first;
+        changed.text = "gamma delta".to_string();
+        store.upsert_doc(changed).unwrap();
+        assert_synced(&store);
+        assert_eq!(store.document_frequency.get("beta"), Some(&1));
+        assert_eq!(store.document_frequency.get("gamma"), Some(&2));
+        assert_eq!(store.document_frequency.get("alpha"), None);
+
+        assert!(store.remove("p1").unwrap());
+        assert_synced(&store);
+        assert_eq!(store.document_frequency.get("gamma"), Some(&1));
+        assert_eq!(store.document_frequency.get("delta"), None);
+
+        // 重载与清空也必须重建 / 清空派生统计。
+        store.load().unwrap();
+        assert_synced(&store);
+        assert!(store.clear_all().unwrap() > 0);
+        assert_synced(&store);
+        assert!(store.document_frequency.is_empty());
+        assert_eq!(store.total_index_len, 0);
     }
 }

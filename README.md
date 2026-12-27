@@ -57,7 +57,8 @@ MemoryHub（Rust 库 / agfm CLI）
 类型化 `EngineCommand` / `EngineReply` 与带 `protocol_version` 的 JSON envelope，稳定错误 `code`。见 [协议参考](docs/PROTOCOL.md)。
 协议当前为 **v4**（crate 0.4.0）：v2 增加 `write_batch` 与 `quota_exceeded`；v3 增加 `get_quota` / `set_quota_policy`；
 v4 增加 `get_workspace_usage`（共 22 个命令；旧版本请求被明确拒绝）。
-0.8 预览增加显式写侧配额（知识 / Episode 计数、单条持久化大小、批量长度）、`write_batch` 原子批事务，
+0.8 预览增加显式写侧配额（知识 / Episode 计数、单条持久化大小、批量长度）、`write_batch` 原子批事务、
+workspace 实际占用观测与检索语料统计缓存（全语料 df / total_len 不再每次查询全量扫描），
 并把 poisoned 隔离补到 `close` 等所有变更入口；见 [使用手册第 14 节](docs/USAGE.md)。
 
 ## 快速开始
@@ -161,7 +162,7 @@ cargo test
 cargo run --example demo
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 241 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 242 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。
