@@ -177,7 +177,7 @@ agfm -w project_001_memory checkpoint delete <checkpoint_id>
 | 命令 | 作用 |
 |---|---|
 | `usage` | 递归扫描 workspace 常规文件，输出总字节数与 13 个固定区域；`--json` 输出 `WorkspaceUsage { total_bytes, by_area }`。只读观测、不是配额，不会拒绝写入 |
-| `recover` | 仅对已初始化的 workspace：正常打开并关闭以完成中断事务恢复，再重新体检。`--json` 输出恢复后的 `DoctorReport`；0 健康 / 2 仍有问题 / 1 失败；不接受令牌。`doctor` 仍只读 |
+| `recover` | 仅对已初始化的 workspace：正常打开并关闭以完成中断事务恢复，报告打开前发现的残留后重新体检。`--json` 输出 `RecoverReport { recovered_transactions, report }`；0 健康 / 2 仍有问题 / 1 失败；不接受令牌。`doctor` 仍只读 |
 
 `usage` 包含检查点副本、事务残留、日志与未归类 `other`，不跟随符号链接；数值是文件逻辑长度，不是磁盘分配块。
 与 `stats` 不同：`stats` 是业务记录数量，`usage` 是实际文件字节。`usage` 是**宿主命令**，带 `--token` / `AGFM_TOKEN`
@@ -189,8 +189,24 @@ agfm -w project_001_memory checkpoint delete <checkpoint_id>
 
 `recover` 是显式的事务恢复入口：`doctor` 只报告 `.agfm-restore-tx` / `.agfm-clear-tx` / `.agfm-batch-tx` 残留；
 `recover` 用当前版本正常打开并关闭 workspace（与任何其它会打开 workspace 的命令相同，会完成恢复并可能升级
-schema），再输出恢复后的 `DoctorReport`。它要求 workspace 已初始化，未初始化时返回运行期错误且不创建目录；
-仍活跃的写者会按普通打开失败处理。它不做定时 / 阈值清理，也不忽略 `doctor` 报告的其它损坏。
+schema），再重新体检。它要求 workspace 已初始化，未初始化时返回运行期错误且不创建目录；仍活跃的写者会按普通
+打开失败处理。它不做定时 / 阈值清理，也不忽略 `doctor` 报告的其它损坏。
+
+`recover --json` 输出 `RecoverReport`：
+
+```json
+{
+  "recovered_transactions": [
+    { "layer": "transactions", "path": ".agfm-batch-tx/...", "line": null, "message": "..." }
+  ],
+  "report": { "healthy": true, "busy": false, "checked_files": 0, "issues": [], "workspace_usage": null }
+}
+```
+
+`recovered_transactions` 是打开前只读体检中 `layer == "transactions"` 的问题清单（随后由正常打开完成恢复 / 清理）；
+没有残留时为 `[]`，不是持久化恢复日志。打开失败时命令只输出普通错误。健康 / 退出码由 `report` 决定，
+因此 `--json` 调用方应读取 `report.healthy`（或退出码），不是顶层的 `healthy`。人类输出先列出清理前的残留路径，
+再打印恢复后的体检结果。
 
 ## 令牌与命名空间
 

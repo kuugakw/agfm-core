@@ -398,7 +398,20 @@ fn cli_doctor_is_read_only_and_machine_readable() {
     let out = agfm(&["-w", &w, "--json", "recover"]);
     assert_eq!(out.status.code(), Some(0), "stderr={}", stderr_text(&out));
     let report = stdout_json(&out);
-    assert_eq!(report["healthy"], true, "report={report}");
+    assert_eq!(report["report"]["healthy"], true, "report={report}");
+    let recovered = report["recovered_transactions"].as_array().unwrap();
+    assert_eq!(recovered.len(), 1, "report={report}");
+    assert_eq!(recovered[0]["layer"], "transactions");
+    assert!(recovered[0]["path"].as_str().unwrap().contains("orphan"));
+    assert!(!orphan.exists());
+    let orphan = workspace.join(".agfm-batch-tx").join("orphan-human");
+    std::fs::create_dir_all(&orphan).unwrap();
+    let out = agfm(&["-w", &w, "recover"]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let human = stdout_text(&out);
+    assert!(human.contains("中断事务残留"), "stdout={human}");
+    assert!(human.contains("orphan-human"), "stdout={human}");
+    assert!(human.contains("健康"), "stdout={human}");
     assert!(!orphan.exists());
 
     std::fs::write(workspace.join("context_state.json"), b"{not-json").unwrap();

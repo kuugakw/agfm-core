@@ -758,6 +758,14 @@ fn health_report(report: &agfm_core::DoctorReport, as_json: bool) -> CliResult {
     Ok(if report.healthy { 0 } else { EXIT_ATTENTION })
 }
 
+#[derive(Serialize)]
+struct RecoverReport {
+    /// 打开前 `diagnose_workspace` 报告的 `transactions` 问题（随后由正常打开完成恢复 / 清理）。
+    recovered_transactions: Vec<agfm_core::HealthIssue>,
+    /// 恢复完成、释放锁后重新体检得到的报告。
+    report: agfm_core::DoctorReport,
+}
+
 fn parse_json_input(raw: Option<&str>) -> Result<Option<Value>, Box<dyn std::error::Error>> {
     match raw {
         None => Ok(None),
@@ -951,6 +959,11 @@ fn run(cli: Cli) -> CliResult {
             workspace.display()
         ))));
     }
+    let recover_before = if matches!(&command, Command::Recover) {
+        Some(agfm_core::diagnose_workspace(&workspace))
+    } else {
+        None
+    };
 
     let mut hub = match MemoryHub::open(&workspace) {
         Ok(hub) => hub,
@@ -1817,8 +1830,34 @@ fn run(cli: Cli) -> CliResult {
         }
         Command::Recover => {
             // MemoryHub::open 已在加载各 Store 前完成 restore / clear / batch 中断事务的恢复或清理。
+            let recovered_transactions = recover_before
+                .expect("recover 前已做只读体检")
+                .issues
+                .into_iter()
+                .filter(|issue| issue.layer == "transactions")
+                .collect::<Vec<_>>();
             drop(hub);
             let report = agfm_core::diagnose_workspace(&workspace);
+            if as_json {
+                let healthy = report.healthy;
+                let wrapped = RecoverReport {
+                    recovered_transactions,
+                    report,
+                };
+                println!("{}", serde_json::to_string_pretty(&wrapped)?);
+                return Ok(if healthy { 0 } else { EXIT_ATTENTION });
+            }
+            if recovered_transactions.is_empty() {
+                println!("打开时未发现中断事务残留。");
+            } else {
+                println!(
+                    "打开时发现 {} 个中断事务残留，已由本次正常打开完成恢复 / 清理：",
+                    recovered_transactions.len()
+                );
+                for issue in &recovered_transactions {
+                    println!("- {}", issue.path);
+                }
+            }
             health_report(&report, as_json)
         }
         Command::Doctor => unreachable!("doctor is handled before opening MemoryHub"),

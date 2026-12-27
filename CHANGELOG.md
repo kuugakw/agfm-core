@@ -4,6 +4,24 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · `agfm recover` 报告本次清理的中断事务残留
+
+来源：`recover` 打开后直接输出恢复后的体检报告；如果确实清掉了残留，报告只显示健康，操作员无法从命令结果
+知道这次是否做过恢复。`doctor` 在打开前可以列出残留，但 `recover` 没有把两者关联起来。
+
+### 变更
+
+- `recover` 在正常打开前先做一次只读 `diagnose_workspace`，收集 `layer == "transactions"` 的问题（每条含相对
+  `path`、`state` 等 message）。随后 `MemoryHub::open` 按既有规则完成 restore / clear / batch 恢复或清理；
+  成功释放句柄后再体检。打开失败仍只返回错误，不输出可能未实际完成的“已恢复”清单。
+- `recover --json` 现在输出 `RecoverReport { recovered_transactions: [HealthIssue...], report: DoctorReport }`；
+  原先的 `DoctorReport` 位于 `report`，不再与 `doctor --json` 同形。人类输出在体检前列出打开时发现的残留路径，
+  没有残留时明确说明；退出码仍由恢复后的 `report.healthy` 决定（0 健康 / 2 仍有其它问题 / 1 失败）。
+- `recovered_transactions` 是本次命令打开前观察到的清单，不是跨调用持久化日志；无残留时为空数组。若竞争写者
+  导致无法取得独占打开，命令仍按打开失败返回错误。`doctor` 保持只读；不新增核心 API / 协议 / 版本 / 磁盘文件。
+- 扩展现有 CLI doctor 测试：断言 orphan 事务出现在 `recovered_transactions`、`report.healthy == true` 且目录被清理；
+  另造一个 orphan 覆盖人类输出的残留路径与健康提示。测试数仍 251。
+
 ## 未发布 · 相似冲突检测由 postings 收窄候选
 
 来源：正文 token 集合索引去掉了重复分词，但阈值 > 0 时每次 remember / 分类迁移仍遍历全部文档比较 Jaccard。
@@ -34,7 +52,8 @@ Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings`
 - `agfm [-w PATH] [--json] recover`：要求已有 `meta.json`（未初始化的 workspace 返回错误，不创建目录），
   以当前版本正常打开并关闭 `MemoryHub`，让 restore / clear / batch 中断事务按现有恢复规则完成，
   随后重新运行只读 `diagnose_workspace` 并输出 `DoctorReport`。
-- `--json` 输出恢复后的 `DoctorReport`（与 `doctor --json` 同形）；退出码：0 健康、2 仍有问题、1 打开 / 恢复失败。
+- `--json` 输出恢复后的 `DoctorReport`（本提交初版；下一项迭代改为带 `recovered_transactions` 的 `RecoverReport`，
+  见更上方）；退出码：0 健康、2 仍有问题、1 打开 / 恢复失败。
   `recover` 不接受能力令牌；它通过正常打开执行当前版本的格式 / schema 校验，因此也可能升级 `meta.json` schema。
 - `doctor` 保持只读不变；只把体检输出抽成共用函数。不新增核心 API、协议字段、版本或磁盘格式。
 - 扩展现有 CLI doctor 测试：未初始化 workspace 上 `recover` 失败且不创建目录；无清单的 orphan 批事务目录由
