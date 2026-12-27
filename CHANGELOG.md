@@ -4,6 +4,26 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 相似冲突改用 Jaccard 最稀有前缀候选
+
+来源：上一项已用全部正文 token 的 postings 并集取候选，但常见词会把候选扩大到几乎所有文档。对正阈值 t，
+无需并集全部 token 的 postings；按全局 token 频率排序后，只看新集合的“最稀有前缀”仍保证不漏候选。
+
+### 优化
+
+- `KnowledgeStore::best_similar_doc` 仍按阈值 > 0 分支：令新正文 token 集合 `A` 大小 a、`required = ceil(t*a)`，
+  将 A 的 token 按 `(postings 数量, token 文本)` 升序（postings 数量也含 tag / category，但只需是一个确定的
+  全局顺序），只并集前 `a - required + 1` 个 token 的 postings 作为候选。候选 `B` 若 Jaccard ≥ t，则必有
+  `|B| ≥ t*a` 且交集至少 `t/(1+t)*(a+|B|) ≥ t*a ≥ required`；若 A 的前缀 token 都不在 B 中，交集最多
+  `required - 1`，矛盾。因此前缀候选仍是完整超集，随后仍对候选的 `body_tokens` 算完整 Jaccard。
+- 新集合中语料未见过的 token 的 postings 为空、排在最前；它们确实占用 A 的长度，前缀仍按证明取，不会误放宽。
+  阈值 0 仍跳过相似检测；同文 canonical 去重、namespace / category / 归档范围、同分 doc_id 顺序均未变。
+- `tests/knowledge_search.rs` 现有相似确认用例补一个带语料全新 token 的前缀回归：新集合最稀有前缀含该无 posting
+  的 token，仍须命中 8/9 重叠的旧文档；测试数仍 253。
+- 同一阈值语料 `2000 100 10 0.6` 复测：2000 条建成，setup **13.78s**（上一版 17.63s，约 -22%；主机负载有波动）。
+  该次查询均值 BM25 3.48ms / 向量 4.01ms / hybrid 4.54ms 高于上一轮，属主机波动，只作观测。
+- 未改变 API / 协议 / 版本 / 命令数 / 磁盘格式；全量 fmt / clippy / 253 测试 / demo / docs 检查通过。
+
 ## 未发布 · C ABI 增加非 Rust 宿主的 ctypes 烟测
 
 来源：FFI 集成测试与导出符号验证都在 Rust 内调用，尚未从一个非 Rust 运行时实际加载 `cdylib` 验证导出、

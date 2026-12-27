@@ -216,9 +216,12 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 **冲突检查索引**：`KnowledgeStore` 用 `(namespace, category, canonical 正文) → doc_id 集合` 加速“同文”判断，
 随加载、upsert / 覆盖、删除 / 清空同步维护；`DocIndex.body_tokens` 缓存仅正文的 token 集合，相似检测直接复用，
 不再为每个候选重新规范化 / 分词。集合为多值以容忍旧 / 手工重复数据。Jaccard 的候选范围（同 namespace + category，
-含归档）、正文 token 口径、阈值和 `confirm` 语义不变。阈值 > 0 时先用新正文 token 的 `postings` 并集收窄候选
-（tag / category 的 posting 只让超集更大，不参与 Jaccard），再逐候选比较 `body_tokens`；未共享正文 token 的
-文档相似度为 0，不可能达到正阈值。阈值 0 时仍完全跳过相似检测。每条写入仍可能比较多篇候选，建库成本继续随语料增长。
+含归档）、正文 token 口径、阈值和 `confirm` 语义不变。阈值 > 0 时先按 `(postings 数量, token 文本)` 排新正文
+token，令 a 为新集合大小、required=ceil(threshold*a)，只并集前 `a-required+1` 个 token 的 postings 作候选；
+若候选 Jaccard ≥ threshold，则交集至少 required，故候选必含至少一个该前缀 token，候选仍是完整超集
+（tag / category 的 posting 只影响排序和超集大小，不参与 Jaccard）。随后才逐候选比较 `body_tokens`；
+未共享正文 token 的文档相似度为 0，不可能达到正阈值。阈值 0 时仍完全跳过相似检测。每条写入仍可能比较多篇
+候选，建库成本继续随语料增长。
 
 ### 3.6 决策审查：从“理由长度”改为结构闸门
 
@@ -940,8 +943,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 2. **性能**：索引仍全量内存；全语料 df / total_len 已增量缓存，BM25 / 哈希向量候选已由 postings 缩小（0.8 补齐），
    并补了可重复的 2000 文档检索冒烟基准（`examples/retrieval_bench.rs`，见运行说明），另做过一次 10000 文档 /
    50 查询的查询延迟冒烟（建库观测约 200–360s，随主机负载变化；BM25 平均约 22–37ms）；但外部向量仍全量候选、
-   每个候选仍逐篇打分；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与 `postings` 候选去掉重复
-   规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；分块 / LRU / 十万级与稳定吞吐压测仍未做；
+   每个候选仍逐篇打分；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与最稀有前缀 `postings`
+   去掉重复规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；分块 / LRU / 十万级与稳定吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 253 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，

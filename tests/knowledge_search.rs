@@ -109,6 +109,25 @@ fn similar_text_requires_confirmation_and_confirm_updates_with_history() {
     assert_eq!(doc.changes[0].reason, "similar_text_confirmed");
     assert_eq!(doc.changes[0].previous_text.as_deref(), Some(original));
     assert_eq!(hub.list_knowledge(None).len(), 1);
+
+    // 新文本带一个语料中全新的 token（它会排在“最稀有前缀”内），同时仍有足够的旧 token 重叠：
+    // 前缀候选仍必须找到这篇高相似旧文档，不能因为少数字频低的 token 没有 postings 而漏报。
+    let baseline = hub
+        .remember(RememberRequest::new(
+            "alpha beta delta epsilon eta gamma theta zeta",
+            "prefix_filter",
+        ))
+        .unwrap();
+    assert_eq!(baseline.status, RememberStatus::Created);
+    let blocked = hub
+        .remember(RememberRequest::new(
+            "alpha beta delta epsilon eta gamma theta zeta iota",
+            "prefix_filter",
+        ))
+        .unwrap();
+    assert_eq!(blocked.status, RememberStatus::NeedsConfirmation);
+    assert_eq!(blocked.conflict_reason, Some(ConflictReason::SimilarText));
+    assert!(blocked.similarity.unwrap() >= 0.6);
 }
 
 #[test]

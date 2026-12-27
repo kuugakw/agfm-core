@@ -1707,8 +1707,15 @@ impl KnowledgeStore {
         })
     }
 
-    /// 在阈值 > 0 时用全文 token postings 取候选（只是超集，仍按正文 `body_tokens` 计算 Jaccard），
+    /// 在阈值 > 0 时用 Jaccard 前缀过滤取候选（只是超集，仍按正文 `body_tokens` 计算 Jaccard），
     /// 再按 doc_id 顺序选出第一个达到阈值的最高相似文档；与逐篇扫描的候选结果和同分规则一致。
+    ///
+    /// 证明：设新集合 `A` 的大小为 `a`，`required = ceil(threshold * a)`。若候选 `B` 满足
+    /// Jaccard(A, B) ≥ threshold，则 `|B| ≥ threshold * a`，交集至少为
+    /// `threshold / (1 + threshold) * (a + |B|) ≥ threshold * a`，因此至少共享 `required` 个 token。
+    /// 两边都按同一个全序排序后，若 `A` 最前面的 `a - required + 1` 个 token 一个也没出现在 `B` 中，
+    /// 则交集至多 `required - 1`，矛盾。所以只并集 `A` 的“最稀有前缀”的 postings 仍是完整候选超集；
+    /// 按 postings 大小、再按 token 文本排序，只是选一个确定的全局顺序。
     fn best_similar_doc(
         &self,
         namespace: &str,
@@ -1716,8 +1723,21 @@ impl KnowledgeStore {
         tokens: &HashSet<String>,
         exclude_doc_id: Option<&str>,
     ) -> Option<(&KnowledgeDoc, f64)> {
+        let mut ordered: Vec<&String> = tokens.iter().collect();
+        ordered.sort_unstable_by(|left, right| {
+            let left_frequency = self.postings.get(*left).map_or(0, BTreeSet::len);
+            let right_frequency = self.postings.get(*right).map_or(0, BTreeSet::len);
+            left_frequency
+                .cmp(&right_frequency)
+                .then_with(|| left.cmp(right))
+        });
+        let token_count = tokens.len();
+        let required_overlap = (self.conflict_threshold * token_count as f64).ceil() as usize;
+        let prefix_len = token_count
+            .saturating_sub(required_overlap)
+            .saturating_add(1);
         let mut candidates: BTreeSet<&str> = BTreeSet::new();
-        for token in tokens {
+        for token in ordered.into_iter().take(prefix_len) {
             if let Some(postings) = self.postings.get(token) {
                 candidates.extend(postings.iter().map(String::as_str));
             }
