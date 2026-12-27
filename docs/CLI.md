@@ -7,7 +7,8 @@
 **状态约定**：未标注的命令和参数属于已发布的 **0.2.1**；标有 **0.3 / 0.4 / 0.5 / 0.6 预览**的内容只在 `main` 上，
 未随 crates.io 0.2.1 或 GitHub Release `agfm-core-v0.2.1` 发布。
 0.7 的独立协议包见 [协议参考](PROTOCOL.md)；0.8 的 `QuotaPolicy`、`write_batch` 与 poisoned 加固是 Rust API，
-不新增 CLI 参数或命令（CLI 超配额时仍以普通错误退出并显示“超出配额”）。
+不新增配额 / 批写 CLI 参数或命令（CLI 超配额时仍以普通错误退出并显示“超出配额”）；0.8 另提供只读 `usage`
+命令观测整个 workspace 的实际占用。
 
 ## 安装
 
@@ -170,6 +171,16 @@ agfm -w project_001_memory checkpoint delete <checkpoint_id>
 `checkpoint` 是**宿主命令**：`--token` / `AGFM_TOKEN` 不能授权它。`stats` 输出新增
 `memory_checkpoints / memory_branches / memory_branch`；`doctor` 会检查
 `memory_checkpoints` 层和 `.agfm-restore-tx` 残留。
+
+### 0.8 workspace 实际占用观测
+
+| 命令 | 作用 |
+|---|---|
+| `usage` | 递归扫描 workspace 常规文件，输出总字节数与 13 个固定区域；`--json` 输出 `WorkspaceUsage { total_bytes, by_area }`。只读观测、不是配额，不会拒绝写入 |
+
+`usage` 包含检查点副本、事务残留、日志与未归类 `other`，不跟随符号链接；数值是文件逻辑长度，不是磁盘分配块。
+与 `stats` 不同：`stats` 是业务记录数量，`usage` 是实际文件字节。`usage` 是**宿主命令**，带 `--token` / `AGFM_TOKEN`
+会被拒绝；它会在不存在的 workspace 上创建空目录结构（与 `stats` 相同）。
 
 ## 令牌与命名空间
 

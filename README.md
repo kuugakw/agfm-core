@@ -161,7 +161,7 @@ cargo test
 cargo run --example demo
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 239 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 241 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

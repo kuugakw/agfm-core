@@ -194,6 +194,8 @@ enum Command {
     Cleanup,
     /// 打印总览统计
     Stats,
+    /// 按区域查看 workspace 实际磁盘占用（只读；不是配额）
+    Usage,
     /// 数据体检（发现坏行 / 坏文件时退出码为 2）
     Doctor,
     /// 清空全部业务数据（必须显式加 --yes）
@@ -1783,6 +1785,17 @@ fn run(cli: Cli) -> CliResult {
                 "命名空间: {}；有效能力令牌: {}",
                 stats.namespaces, stats.active_capabilities
             );
+            Ok(0)
+        }
+        Command::Usage => {
+            let usage = hub.workspace_usage()?;
+            if as_json {
+                return emit_json(&usage);
+            }
+            println!("workspace 实际占用: {} 字节", usage.total_bytes);
+            for (area, bytes) in &usage.by_area {
+                println!("  {area}: {bytes} 字节");
+            }
             Ok(0)
         }
         Command::Doctor => unreachable!("doctor is handled before opening MemoryHub"),

@@ -667,7 +667,8 @@ Ok(())
   `transactions` / `other`；`transactions` 是 `.agfm-batch-tx` / `.agfm-restore-tx` / `.agfm-clear-tx` 残留，
   `metadata` 是根 `meta.json`、`.agfm.lock` 与可选 `quota_policy.json`，`other` 是其余未归类文件。它包含检查点副本、事务目录与日志，
   是文件**逻辑长度**之和而非磁盘分配块占用；符号链接不跟随也不计入。该 API 只读、不是全局磁盘配额，
-  不会拒绝写入；协议 v4 的 `get_workspace_usage` 返回同一快照（v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`）。
+  不会拒绝写入；协议 v4 的 `get_workspace_usage` 与 CLI `agfm usage [--json]` 返回同一快照（CLI 是宿主命令，
+  不接受 `--token`；v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`）。
 - **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
   `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest)}`，批内按顺序执行，结果 `BatchReport.outcomes`
   与输入同序（`BatchOutcome::Remembered { result }` / `EpisodeRecorded { episode }`）。每条都走核心的冲突闸门、

@@ -4,6 +4,36 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · CLI 新增 `usage`：查看整个 workspace 的实际磁盘占用
+
+来源：`workspace_usage()` 已可在 core / 协议 v4 使用，但命令行没有对应入口，运维与本地排查只能写 Rust
+或直接 `du`。本次把同一只读快照接到 `agfm`；仍只提交、不发版。
+
+### 新增
+
+- CLI 子命令 **`agfm usage`**（全局 `-w` / `--json` 适用）：
+  - 默认中文输出：`workspace 实际占用: <total_bytes> 字节`，随后按固定顺序列出 13 个区域（每行 `  <area>: <bytes> 字节`）。
+  - `--json` 输出 `WorkspaceUsage { total_bytes, by_area }`（`emit_json` 与其它命令相同的 pretty JSON 约定）。
+- 数据来自 `MemoryHub::workspace_usage()`，包含检查点副本、`.agfm-*` 事务残留、日志与 `other`；不跟随符号链接，
+  统计逻辑文件长度而非分配块；是**只读观测，不是全局磁盘配额**，不拒绝写入、不改变业务数据。
+- `usage` 是**宿主命令**：携带 `--token` / `AGFM_TOKEN` 时在打开 workspace 前被拒绝（退出码 1），不会创建目录或锁。
+  与 `stats` 一样，在不存在的 workspace 上会创建空 workspace 结构再报告（初始占用来自锁 / 元数据文件）。
+- 实现：`src/main.rs` 的 `Command::Usage` 与处理分支；文档新增 [CLI 0.8 预览小节](docs/CLI.md)，`stats`（业务记录数）
+  与 `usage`（实际文件字节）口径明确区分。
+- 新增 `tests/cli_usage.rs` 2 项：`--json` 的 13 个区域 / 总计与人类输出（表头 + 13 行）；`--token` 拒绝且不创建 workspace。
+
+### 兼容性
+
+- 纯新增 CLI 子命令与输出能力，不改已有命令的参数 / 输出、不改核心公开 API、磁盘格式或协议；核心仍 `0.2.1`、
+  schema `6`、协议仍 v4 / `0.4.0`。未发布。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**241** 项（core 232 项：54 单元 + 168 集成 + 10 文档；协议 crate 9 项：
+  7 集成 + 2 文档）。
+
 ## 未发布 · 协议 v4：暴露 workspace 实际占用观测
 
 来源：上次新增的 `MemoryHub::workspace_usage()` 只在原生 Rust API 可用，非 Rust 宿主无法观测整个 workspace

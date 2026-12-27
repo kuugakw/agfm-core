@@ -776,7 +776,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 单元测试贴着实现（54）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（166）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（168）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -826,10 +826,11 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 运行时配额管理与观测（0.8 补齐，未发布；新增 2 项 core + 1 项协议用例）：`tests/quota_runtime.rs` 2 项——
   运行中改限额 / 取消 / 再收紧且 `quota_usage` 与文件一致、不重写记录；全部 `Some(0)` 非法策略被拒绝且不改变
   当前策略与用量；协议 v4 的 `get_quota` / `set_quota_policy`、非法策略和运行时批长度限制。
-- workspace 实际占用观测（0.8 补齐，未发布；新增 2 项 core + 1 项协议用例）：`tests/workspace_usage.rs` 2 项——各业务区域的
+- workspace 实际占用观测（0.8 补齐，未发布；新增 2 项 core + 1 项协议用例 + 2 项 CLI 用例）：`tests/workspace_usage.rs` 2 项——各业务区域的
   `by_area` 与实际目录 / 文件大小一致、`total_bytes` 等于独立递归扫描与各区之和；`.agfm-*` 事务残留归
   `transactions`、未知目录文件归 `other`，新增字节正确累积；协议 v4 的 `get_workspace_usage` 初始占用、13 个区域、
-  写入 / 检查点后的增长与 v3 拒绝。
+  写入 / 检查点后的增长与 v3 拒绝；`tests/cli_usage.rs` 2 项——`agfm usage` 人类输出 1 行表头 + 13 个固定区域、
+  `agfm usage --json` 的 `WorkspaceUsage` 字段与总计，以及宿主命令拒绝 `--token` 且不创建 workspace。
 - 配额策略可选持久化（0.8 补齐，未发布；新增 2 项）：`tests/quota_persistence.rs` 2 项——启用后
   `set_quota_policy` 写 `quota_policy.json`、重开时持久化策略优先于新 `Config.quotas`、默认关闭时忽略 / 不改文件；
   损坏文件 / 零限额文件被拒绝，合法 set 原子写盘后非法 set 不改内存也不改文件，`metadata` 区域包含该文件。
@@ -846,4 +847,4 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 2. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 239 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 241 项测试 / demo；macOS 未验证。
