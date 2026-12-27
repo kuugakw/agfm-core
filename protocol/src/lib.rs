@@ -23,12 +23,13 @@ use agfm_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前 JSON 线协议版本（v3）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
+/// 当前 JSON 线协议版本（v4）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
 ///
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
-/// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测。
+/// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测；
+/// v4 增加 `get_workspace_usage`，读取整个 workspace 的只读占用快照。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// 引擎边界的稳定错误码；适合程序分支。`message` 只供日志 / 人读，不保证跨版本稳定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -637,6 +638,8 @@ pub enum EngineCommand {
     Status,
     /// 读取当前写侧配额策略与知识 + Episode 使用量（v3 新增，无参数）。
     GetQuota,
+    /// 读取整个 workspace 常规文件的实际占用快照（v4 新增，无参数）。
+    GetWorkspaceUsage,
     /// 在运行中替换写侧配额策略并返回新策略与当前用量（v3 新增）。
     SetQuotaPolicy {
         /// 新策略参数。
@@ -755,6 +758,11 @@ pub enum EngineReply {
         policy: QuotaPolicy,
         /// 替换后、按当前记录计算的用量快照。
         usage: QuotaUsage,
+    },
+    /// 整个 workspace 常规文件的实际占用快照（v4）。
+    WorkspaceUsage {
+        /// 13 个固定区域的字节数与总和；这是只读观测，不是全局磁盘配额。
+        usage: agfm_core::WorkspaceUsage,
     },
     /// 临时流水已写入。
     Staged {
@@ -929,6 +937,9 @@ impl EngineMemory {
             EngineCommand::GetQuota => EngineReply::Quota {
                 policy: self.hub.quota_policy().clone(),
                 usage: self.hub.quota_usage()?,
+            },
+            EngineCommand::GetWorkspaceUsage => EngineReply::WorkspaceUsage {
+                usage: self.hub.workspace_usage()?,
             },
             EngineCommand::SetQuotaPolicy { params } => {
                 self.hub.set_quota_policy(params.policy)?;

@@ -4,6 +4,39 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 协议 v4：暴露 workspace 实际占用观测
+
+来源：上次新增的 `MemoryHub::workspace_usage()` 只在原生 Rust API 可用，非 Rust 宿主无法观测整个 workspace
+（含检查点、事务残留、日志与 `other`）的磁盘占用。本次按协议版本规则新增命令并提升线协议版本；只提交、不发版。
+
+### 新增
+
+- 协议 **v4**（`PROTOCOL_VERSION` 3 → 4，命令 21 → 22）：新增无参数命令 **`get_workspace_usage`**。
+  成功结果 `kind = "workspace_usage"`，字段 `usage: WorkspaceUsage { total_bytes, by_area }`；`by_area` 固定 13 个键
+  （`knowledge` / `episodes` / `graph` / `staging` / `archival` / `snapshots` / `checkpoints` / `workflow` /
+  `access` / `context` / `metadata` / `transactions` / `other`），即使为 0 也返回。
+- 命令调用同一个 `MemoryHub::workspace_usage()`：实际递归扫描 workspace 常规文件，计入检查点副本、事务残留、日志、
+  元数据与未归类 `other`；符号链接等非普通条目不算，大小为逻辑文件长度而非分配块；`total_bytes` 等于 `by_area` 之和。
+  这是**只读观测，不是全局磁盘配额**，不拒绝任何写入、不修改 Store，也不新增配额错误。
+- 协议 crate 版本 `0.3.0` → **`0.4.0`**（仍 `publish = false`，未发版）；`EngineCommand::GetWorkspaceUsage` 与
+  `EngineReply::WorkspaceUsage { usage }` 类型化入口同步新增；`Cargo.lock` 随包版本更新。
+- 协议测试新增 `protocol_v4_reports_workspace_usage_across_all_areas`：初始总占用与 13 个区域、写入知识 / Episode /
+  检查点后的区域字节增长与总计一致、v3 请求因版本不匹配被拒绝并回报 `protocol_version: 4`。
+
+### 兼容性 / 迁移
+
+- 线协议变更按规则提升版本：v1 / v2 / v3 请求与响应都被明确拒绝（`unsupported_protocol_version`），不提供多版本协商；
+  21 个旧命令的参数 / 结果形状不变，新增字段只出现在 v4 的新命令中。`get_quota` 的 `QuotaUsage` 仍是知识 + Episode
+  的规范 JSON 字节口径，与 `get_workspace_usage` 的整个 workspace 实际字节口径不同。
+- 核心 `agfm-core` 版本仍为 `0.2.1`、磁盘 schema 仍为 `6`；本次不保存新数据、不改持久化格式、不新增依赖。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**239** 项（core 230 项：54 单元 + 166 集成 + 10 文档；协议 crate 9 项：
+  7 集成 + 2 文档）。
+
 ## 未发布 · 配额策略可选持久化（默认关闭，协议 v3 线格式不变）
 
 来源：上次加入运行时 `set_quota_policy` 后，策略只存在于当前句柄，宿主每次重开都要重新应用。
