@@ -27,7 +27,7 @@
 >
 > 0.2.1 把游戏线对**共同底座**（staging / context / knowledge / snapshot / behavior / doctor / util / lock 等共享模块）做的通用加固回灌 core；共享模块清单与剩余差异见 [`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)。
 >
-> **未发布（0.3 / 0.4 / 0.5，开发中）**：`main` 新增生命周期字段与 API、`episodes/` 事件记忆、`graph/` 概念关系图与知识 `concepts` 引用，磁盘 schema 升为 **5**（旧 workspace 打开时自动升级 meta；0.5 之前的二进制会拒绝 v5，升级前请备份）。Cargo 版本仍是 0.2.1，没有打 tag 或发版。
+> **未发布（0.3 / 0.4 / 0.5，开发中）**：`main` 新增生命周期字段与 API、`episodes/` 事件记忆、`graph/` 概念关系图与知识 `concepts` 引用，磁盘 schema 升为 **5**（旧 workspace 打开时自动升级 meta；0.5 之前的二进制会拒绝 v5，升级前请备份）。Cargo 版本仍是 0.2.1。**0.2.1 本身已发布**：GitHub release [`agfm-core-v0.2.1`](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1) 与 crates.io [`agfm-core 0.2.1`](https://crates.io/crates/agfm-core/0.2.1)，来自发布提交 `d2b3ee0`；`main` 上 0.2.1 之后的 0.3–0.5 不在该发布内，也没有为它们打 tag 或发版。
 
 ---
 

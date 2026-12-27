@@ -224,6 +224,8 @@
 
 ## agfm-core 0.2.1 — 2026-12-27 · 共同底座对齐：从游戏线回灌通用加固
 
+> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.5 开发内容不包含在本发布内。
+
 `agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块。本轮逐文件对账游戏线 `df075b2`（0.8.1 之后）
 与 core 0.2.0 的共享模块，把**不带游戏语义**的通用修复回灌 core。共享模块清单、回灌约定与未跟进差异见
 [`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)，发布说明见
