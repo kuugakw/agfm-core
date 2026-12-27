@@ -1893,24 +1893,34 @@ impl KnowledgeStore {
                         .total_cmp(&a.bm25)
                         .then_with(|| a.doc.doc_id.cmp(&b.doc.doc_id))
                 });
-                let mut hits = Vec::new();
-                for (index, row) in ranked.iter().enumerate() {
-                    hits.push(self.build_hit(
-                        row.doc,
-                        row.bm25 * row.doc.trust_weight(),
-                        row.bm25,
-                        row.vector,
-                        Some(index + 1),
-                        None,
-                        &query_tokens,
-                    ));
-                }
-                hits.sort_by(|a, b| {
-                    b.score
-                        .total_cmp(&a.score)
-                        .then_with(|| a.doc_id.cmp(&b.doc_id))
+                let mut finalists: Vec<(usize, &Row<'_>)> = ranked
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, row)| (index + 1, row))
+                    .collect();
+                finalists.sort_by(|a, b| {
+                    let a_score = a.1.bm25 * a.1.doc.trust_weight();
+                    let b_score = b.1.bm25 * b.1.doc.trust_weight();
+                    b_score
+                        .total_cmp(&a_score)
+                        .then_with(|| a.1.doc.doc_id.cmp(&b.1.doc.doc_id))
                 });
-                hits.truncate(top_k);
+                finalists.truncate(top_k);
+                // snippet / 正文克隆只给最终 top_k 构造，避免为所有候选分配后立刻丢弃。
+                let hits = finalists
+                    .into_iter()
+                    .map(|(rank, row)| {
+                        self.build_hit(
+                            row.doc,
+                            row.bm25 * row.doc.trust_weight(),
+                            row.bm25,
+                            row.vector,
+                            Some(rank),
+                            None,
+                            &query_tokens,
+                        )
+                    })
+                    .collect();
                 Ok(SearchOutcome { hits, hidden })
             }
             SearchMode::Vector => {
@@ -1923,24 +1933,33 @@ impl KnowledgeStore {
                         .total_cmp(&a.vector)
                         .then_with(|| a.doc.doc_id.cmp(&b.doc.doc_id))
                 });
-                let mut hits = Vec::new();
-                for (index, row) in ranked.iter().enumerate() {
-                    hits.push(self.build_hit(
-                        row.doc,
-                        row.vector * row.doc.trust_weight(),
-                        row.bm25,
-                        row.vector,
-                        None,
-                        Some(index + 1),
-                        &query_tokens,
-                    ));
-                }
-                hits.sort_by(|a, b| {
-                    b.score
-                        .total_cmp(&a.score)
-                        .then_with(|| a.doc_id.cmp(&b.doc_id))
+                let mut finalists: Vec<(usize, &Row<'_>)> = ranked
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, row)| (index + 1, row))
+                    .collect();
+                finalists.sort_by(|a, b| {
+                    let a_score = a.1.vector * a.1.doc.trust_weight();
+                    let b_score = b.1.vector * b.1.doc.trust_weight();
+                    b_score
+                        .total_cmp(&a_score)
+                        .then_with(|| a.1.doc.doc_id.cmp(&b.1.doc.doc_id))
                 });
-                hits.truncate(top_k);
+                finalists.truncate(top_k);
+                let hits = finalists
+                    .into_iter()
+                    .map(|(rank, row)| {
+                        self.build_hit(
+                            row.doc,
+                            row.vector * row.doc.trust_weight(),
+                            row.bm25,
+                            row.vector,
+                            None,
+                            Some(rank),
+                            &query_tokens,
+                        )
+                    })
+                    .collect();
                 Ok(SearchOutcome { hits, hidden })
             }
             SearchMode::Hybrid => {
@@ -1974,7 +1993,7 @@ impl KnowledgeStore {
                 for (index, row) in vector_ranked.iter().enumerate() {
                     vector_ranks.insert(row.doc.doc_id.as_str(), index + 1);
                 }
-                let mut hits = Vec::new();
+                let mut ranked: Vec<(f64, Option<usize>, Option<usize>, &Row<'_>)> = Vec::new();
                 for row in rows.iter().filter(|row| visible(row)) {
                     let bm25_rank = bm25_ranks.get(row.doc.doc_id.as_str()).copied();
                     let vector_rank = vector_ranks.get(row.doc.doc_id.as_str()).copied();
@@ -1988,22 +2007,30 @@ impl KnowledgeStore {
                     if let Some(rank) = vector_rank {
                         fused += self.hybrid_vector_weight / (RRF_K + rank as f64);
                     }
-                    hits.push(self.build_hit(
-                        row.doc,
-                        fused * row.doc.trust_weight(),
-                        row.bm25,
-                        row.vector,
-                        bm25_rank,
-                        vector_rank,
-                        &query_tokens,
-                    ));
+                    ranked.push((fused, bm25_rank, vector_rank, row));
                 }
-                hits.sort_by(|a, b| {
-                    b.score
-                        .total_cmp(&a.score)
-                        .then_with(|| a.doc_id.cmp(&b.doc_id))
+                ranked.sort_by(|a, b| {
+                    let a_score = a.0 * a.3.doc.trust_weight();
+                    let b_score = b.0 * b.3.doc.trust_weight();
+                    b_score
+                        .total_cmp(&a_score)
+                        .then_with(|| a.3.doc.doc_id.cmp(&b.3.doc.doc_id))
                 });
-                hits.truncate(top_k);
+                ranked.truncate(top_k);
+                let hits = ranked
+                    .into_iter()
+                    .map(|(fused, bm25_rank, vector_rank, row)| {
+                        self.build_hit(
+                            row.doc,
+                            fused * row.doc.trust_weight(),
+                            row.bm25,
+                            row.vector,
+                            bm25_rank,
+                            vector_rank,
+                            &query_tokens,
+                        )
+                    })
+                    .collect();
                 Ok(SearchOutcome { hits, hidden })
             }
         }

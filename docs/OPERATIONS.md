@@ -235,8 +235,9 @@ cargo run --release --example retrieval_bench -- [docs] [queries] [top_k]
 
 写入耗时单独打印，不计入查询延迟；结束后删除临时 workspace。它不是 CI 性能断言，也不是生产 SLA。
 默认规模在本机 Windows + Rust 1.100.1 release 的一次实测（合成语料所有文档都含共享词，属于偏重候选集；
-不同机器 / 负载不可直接比较）：2000 文档写入 22.26s；100 次查询、top_k=10 时 BM25 mean 10.16ms /
-p95 13.59ms，向量 mean 10.83ms / p95 15.15ms，hybrid mean 12.67ms / p95 18.01ms。
+不同机器 / 负载不可直接比较）：2000 文档写入 19.04s；100 次查询、top_k=10 时 BM25 mean 3.11ms /
+p50 3.00ms / p95 3.58ms，向量 mean 3.64ms / p50 3.56ms / p95 4.14ms，
+hybrid mean 4.26ms / p50 4.18ms / p95 4.69ms。检索现在只为最终 top_k 命中构造 snippet 与正文克隆。
 这不是万级 / 十万级吞吐压测，也不代表外部 embedding 或真实语料。
 
 ---

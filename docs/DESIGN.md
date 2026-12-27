@@ -255,6 +255,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **hybrid**：不再对分数做 min-max 线性混合（对分数量纲 / 离群值敏感），改为 RRF：
   `score = Σ weight / (10 + rank)`，BM25 权重 1.0，向量权重 `hybrid_vector_weight`（默认 0.5）。
   只有进入某通道正分排名才拿该通道的贡献；权重为 0 时不建立向量排名，不返回零分向量命中。
+- **top-k 命中物化**：三种模式都先对候选完成通道名次 / RRF 融合 / trust 加权重排与 `top_k` 截断，
+  再只为最终保留的命中构造 `SearchHit`（snippet 与正文克隆）；`bm25_rank / vector_rank` 仍是截断前的
+  通道名次，同分 `doc_id` 决胜与 `hidden` 计数不变。2000 文档冒烟基准中 BM25 平均延迟从约 10ms 降到约 3ms。
 - **trust**：最终得分乘文档 trust 权重；`bm25_rank / vector_rank` 仍报告通道内原始名次。
 - **外部向量**：文档带 `vector` 则标记为 external；只有调用方提供 `query_vector` 时才参与向量通道。
   没有 `query_vector` 时外部向量文档不参与向量通道（避免把哈希查询向量和外部空间混算）。
