@@ -23,13 +23,13 @@ use agfm_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前 JSON 线协议版本（v4）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
+/// 当前 JSON 线协议版本（v5）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
 ///
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
 /// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测；
-/// v4 增加 `get_workspace_usage`，读取整个 workspace 的只读占用快照。
+/// v4 增加 `get_workspace_usage`，读取整个 workspace 的只读占用快照；v5 为 `write_batch` 增加删除知识 / Episode 的操作。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// 引擎边界的稳定错误码；适合程序分支。`message` 只供日志 / 人读，不保证跨版本稳定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -453,7 +453,8 @@ impl RecordEpisodeParams {
     }
 }
 
-/// `write_batch` 中的一条操作；JSON 使用内部标签 `op`（`remember` / `record_episode`）。
+/// `write_batch` 中的一条操作；JSON 使用内部标签 `op`
+/// （`remember` / `record_episode` / `remove_knowledge` / `remove_episode`）。
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -468,9 +469,33 @@ pub enum BatchWriteParams {
         /// 与独立 `record_episode` 命令相同的参数。
         params: RecordEpisodeParams,
     },
+    /// 按 ID 删除一条知识（v5 新增）；`removed:false` 表示不存在，不是错误。
+    RemoveKnowledge {
+        /// 要删除的知识 ID。
+        params: RemoveKnowledgeParams,
+    },
+    /// 按 ID 硬删除一条 Episode（v5 新增）；`removed:false` 表示不存在，不是错误。
+    RemoveEpisode {
+        /// 要删除的 Episode ID。
+        params: RemoveEpisodeParams,
+    },
 }
 
-/// `write_batch` 的参数（v2 新增）；`writes` 必填，可以是空数组（不落盘）。
+/// `write_batch` 中 `remove_knowledge` 的参数（v5 新增）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveKnowledgeParams {
+    /// 精确知识 ID。
+    pub doc_id: String,
+}
+
+/// `write_batch` 中 `remove_episode` 的参数（v5 新增）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveEpisodeParams {
+    /// 精确 Episode ID。
+    pub episode_id: String,
+}
+
+/// `write_batch` 的参数（v2 新增，v5 扩展可删除）；`writes` 必填，可以是空数组（不落盘）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WriteBatchParams {
     /// 按顺序执行的批量写操作。
@@ -488,6 +513,12 @@ impl WriteBatchParams {
                 BatchWriteParams::RecordEpisode { params } => {
                     BatchWrite::RecordEpisode(params.into_request())
                 }
+                BatchWriteParams::RemoveKnowledge { params } => BatchWrite::RemoveKnowledge {
+                    doc_id: params.doc_id,
+                },
+                BatchWriteParams::RemoveEpisode { params } => BatchWrite::RemoveEpisode {
+                    episode_id: params.episode_id,
+                },
             })
             .collect()
     }
@@ -814,7 +845,8 @@ pub enum EngineReply {
         /// 命中列表。
         hits: Vec<EpisodeHit>,
     },
-    /// v2 的批量写结果；只在整批核心提交成功后返回。
+    /// v2 的批量操作结果；只在整批核心提交成功后返回。v5 起 `report.outcomes` 还可能是
+    /// `knowledge_removed { doc_id, removed }` 或 `episode_removed { episode_id, removed }`。
     BatchWritten {
         /// 与输入同序的批量写报告。
         report: BatchReport,

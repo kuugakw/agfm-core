@@ -8,7 +8,7 @@
 - **0.2.1（已发布）**：crates.io 与 GitHub Release `agfm-core-v0.2.1`（发布提交 `d2b3ee0`，磁盘 schema 2）。见第 1–9 节。
 - **`main` 预览（未发布）**：0.3 生命周期、0.4 Episode、0.5 概念关系图、0.6 全量记忆检查点与时间线分支（schema 6）。见第 10–13 节。
   它们**不在 crates.io 0.2.1 / 该 GitHub Release 内**，核心 Cargo 版本只是为了开发仍保持 0.2.1。
-- **0.7 引入、当前 v4 的宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.4.0，`protocol_version = 4`）** 不是新的存储层，
+- **0.7 引入、当前 v5 的宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.5.0，`protocol_version = 5`）** 不是新的存储层，
   不改变磁盘 schema；见 [协议参考](PROTOCOL.md)。
 - **0.8 预览（未发布）**：写侧资源配额、`knowledge + episodes` 的原子批量写 / 删事务与 poisoned 加固；见第 14 节。
   不改变磁盘 schema（仍为 6）。
@@ -643,8 +643,8 @@ Ok(())
   不是整个 workspace 的磁盘配额 / 速率限制 / 租户计费，不计 `access/`、`.agfm-*` 事务备份、检查点副本、staging、
   archival、snapshots、graph、workflow、上下文、访问日志或外部向量。已有检查点 / 旧数据不会因新配额被迁移或删除。
   CLI 没有配额参数；用 Rust `Config`（或 `EngineMemory::open_with_config`）设置，或在运行时调用 `set_quota_policy`。
-  当前协议 v4 把核心 `QuotaExceeded` 映射为独立错误码 `quota_exceeded`（v1 曾在 `invalid_input` 中承载配额拒绝；v1 / v2 / v3 请求现已明确拒绝），
-  v3 起提供 `get_quota` / `set_quota_policy` 命令，v4 增加 `get_workspace_usage`。
+  当前协议 v5 把核心 `QuotaExceeded` 映射为独立错误码 `quota_exceeded`（v1 曾在 `invalid_input` 中承载配额拒绝；v1 / v2 / v3 / v4 请求现已明确拒绝），
+  v3 起提供 `get_quota` / `set_quota_policy` 命令，v4 增加 `get_workspace_usage`，v5 为 `write_batch` 增加删除操作。
 - **运行时策略与用量观察**（0.8 补齐，协议 v3 起暴露）：
   - `MemoryHub::quota_policy() -> &QuotaPolicy` 返回当前策略。
   - `MemoryHub::quota_usage() -> Result<QuotaUsage>` 返回只读快照：`knowledge_docs_by_namespace` / `episodes_by_namespace`
@@ -667,7 +667,7 @@ Ok(())
   `transactions` / `other`；`transactions` 是 `.agfm-batch-tx` / `.agfm-restore-tx` / `.agfm-clear-tx` 残留，
   `metadata` 是根 `meta.json`、`.agfm.lock` 与可选 `quota_policy.json`，`other` 是其余未归类文件。它包含检查点副本、事务目录与日志，
   是文件**逻辑长度**之和而非磁盘分配块占用；符号链接不跟随也不计入。该 API 只读、不是全局磁盘配额，
-  不会拒绝写入；协议 v4 的 `get_workspace_usage` 与 CLI `agfm usage [--json]` 返回同一快照（CLI 是宿主命令，
+  不会拒绝写入；协议 v5 的 `get_workspace_usage` 与 CLI `agfm usage [--json]` 返回同一快照（CLI 是宿主命令，
   不接受 `--token`；v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`）。成功扫描的 `DoctorReport.workspace_usage`
   也带同一快照，`agfm doctor` 人类输出末尾打印总字节；`busy` / 无法扫描时为 `None`，占用统计失败进入 `issues`。
 - **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
@@ -681,8 +681,9 @@ Ok(())
   调用方看不到部分写入。全部成功后写 `committed` 清单并清理备份。它保证**恢复后只看到批前或批后状态**（不是单次
   文件系统写入）：若进程在批中退出，下次 `open` 在加载 Store 前按清单回滚 `preparing` 或清理 `committed` 备份。
   `doctor` 把 `.agfm-batch-tx` 残留报告为 `transactions` 问题。回滚 / 重载失败时 hub 进入 poisoned。
-  协议 v4 的 `write_batch` 命令调用同一个核心事务（受当前策略的 `max_batch_operations` 与写侧配额约束），
-  但其 `BatchWriteParams` 仍只暴露 `remember` / `record_episode`，尚未暴露核心新增的删除操作。
+  协议 v5 的 `write_batch` 命令调用同一个核心事务（受当前策略的 `max_batch_operations` 与写侧配额约束）：
+  `BatchWriteParams` 支持 `remember` / `record_episode` / `remove_knowledge` / `remove_episode`，删除结果分别返回
+  `knowledge_removed { doc_id, removed }` / `episode_removed { episode_id, removed }`；不存在是成功的 `removed:false`。
 - **批事务边界**：只包含知识 / Episode 的写入与删除，不包含上下文、归档、访问审计、快照、图、决策、行为、检查点或
   其它 Store；空批是成功的空报告且不落盘；`max_batch_operations` 按输入条数在准备事务前检查（删除也计数）。
   批前备份是明文完整目录副本，大 workspace 上批量操作会有与涉及目录同量级的额外 I/O / 空间成本，不是批量 WAL / 增量日志。

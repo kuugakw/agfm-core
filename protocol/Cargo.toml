@@ -1,6 +1,6 @@
 [package]
 name = "agfm-core-protocol"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.85.1"
 description = "Versioned, safe-Rust JSON command protocol for embedding agfm-core from any host."

@@ -4,6 +4,41 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 协议 v5：`write_batch` 暴露知识 / Episode 删除操作
+
+来源：核心 `write_batch` 已支持 `RemoveKnowledge` / `RemoveEpisode`，但协议 v4 的 `BatchWriteParams` 仍只接受
+`remember` / `record_episode`，非 Rust 宿主无法使用原子删除。本次按版本规则扩展线格式并提升协议版本；仍只提交、不发版。
+
+### 新增
+
+- 协议 **v5**（`PROTOCOL_VERSION` 4 → 5，协议 crate `0.4.0` → **`0.5.0`**，`Cargo.lock` 同步；命令数仍 22）。
+  `write_batch` 的 `writes` 新增两种内部标签：
+  - `{"op":"remove_knowledge","params":{"doc_id":"..."}}`（`BatchWriteParams::RemoveKnowledge`）；
+  - `{"op":"remove_episode","params":{"episode_id":"..."}}`（`BatchWriteParams::RemoveEpisode`）。
+- 新增公开参数类型 `RemoveKnowledgeParams { doc_id }` 与 `RemoveEpisodeParams { episode_id }`，并在类型化枚举
+  `BatchWriteParams` 中映射到核心 `BatchWrite::RemoveKnowledge` / `RemoveEpisode`。
+- `batch_written.report.outcomes` 新增元素 `kind = "knowledge_removed"`（含 `doc_id` / `removed`）与
+  `kind = "episode_removed"`（含 `episode_id` / `removed`）。它们直接来自核心 `BatchOutcome`，删除不存在返回成功的
+  `removed:false`；删除也计入 `max_batch_operations`，任一后续项失败仍整批回滚并返回普通错误信封。
+- 新增协议测试 `protocol_v5_write_batch_can_remove_knowledge_and_episodes`：批内删除知识与 Episode、缺失 ID 返回
+  `removed:false`、保留项仍有；先删后遇到非法 `remember` 时整批恢复且错误为 `invalid_input`；v4 请求被拒绝并回报
+  `protocol_version: 5`。
+- 同步更新协议文档与测试中的所有当前版本字面值：v1 / v2 / v3 / v4 请求与响应都被明确拒绝。旧的 22 个命令参数 /
+  结果形状不变（只给 `write_batch` 增加新 op 与 outcome 变体）。
+
+### 兼容性 / 边界
+
+- 线协议变更按规则提升版本，不提供多版本协商；协议 v4 客户端必须升级到 `protocol_version = 5`。
+- 仍是知识 + Episode 的批事务，不覆盖其他 Store；删除是硬删除（与核心单条删除 API 一致）；不改变核心包版本
+  `0.2.1`、磁盘 schema `6`、配置或存储格式。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**246** 项（core 236 项：55 单元 + 171 集成 + 10 文档；协议 crate 10 项：
+  8 集成 + 2 文档）。
+
 ## 未发布 · `write_batch` 支持原子删除知识与 Episode
 
 来源：`write_batch` 的事务此前只接受写入，想“原子地删旧写新”只能逐条调用并自行补偿。本次在同一个 K/E 目录级事务内
