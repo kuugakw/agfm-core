@@ -899,7 +899,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 可选 C ABI 预览（未发布；FFI crate 2 项集成测试）：`protocol/ffi/tests/c_abi.rs` 直接调用导出符号——
   全权句柄验证协议版本、`status`、非法 JSON、空句柄 JSON 错误、同一 workspace 第二句柄打开失败并给出错误字符串、
   空路径 / 空指针释放；受限句柄验证读令牌下 `list_knowledge` 成功、`status` 返回 `permission_denied`、
-  坏令牌打开失败并释放错误字符串。
+  坏令牌打开失败并释放错误字符串。另有 `protocol/ffi/tests/c_abi_smoke.py` 用 Python `ctypes` 从 Windows
+  真实 DLL 验证版本、`status` JSON / `out_len` / NUL、空句柄、忙锁错误串与坏令牌（不计入 Rust 测试数）。
 - 配额 / 批事务 / poisoned（0.8，未发布；新增 11 项）：`quota` 单元 1 + `batch` 单元 3 + `tests/quota_batch.rs` 6 + `tests/batch_graph.rs` 1——
   每命名空间知识 / Episode 计数与隔离、达标后更新仍可用、超限旧数据可读可删、单条持久化字节上限与更新拒绝、
   批成功结果与失败整批回滚（含批内配额失败）、`max_batch_operations` 预检、回滚/重载后继续使用、preparing / committed
@@ -946,5 +947,6 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
    也可用 `agfm recover` 显式打开恢复并重新体检；尚无定时的残留清理或阈值告警策略。
 5. **协议边界**：`ScopedEngineMemory` 目前只开放知识、Episode 与概念图单条命令及 `write_batch`，尚不支持其它层或
-管理只读命令；已有可选 `agfm-core-ffi` 薄 C ABI 预览（Windows 构建 / Rust 调用测试，未用真实 C 编译器联调），
+管理只读命令；已有可选 `agfm-core-ffi` 薄 C ABI 预览（Windows 构建 / Rust 调用与 Python ctypes 真实 DLL 烟测，
+未用真实 C 编译器联调），
 仍无独立进程隔离 / 操作系统级安全沙箱。

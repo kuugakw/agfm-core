@@ -4,6 +4,26 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · C ABI 增加非 Rust 宿主的 ctypes 烟测
+
+来源：FFI 集成测试与导出符号验证都在 Rust 内调用，尚未从一个非 Rust 运行时实际加载 `cdylib` 验证导出、
+字符串所有权、`out_len` / NUL 与错误返回。无需引入 C 工具链，Python 标准库 `ctypes` 即可作为宿主冒烟。
+
+### 新增
+
+- [`protocol/ffi/tests/c_abi_smoke.py`](protocol/ffi/tests/c_abi_smoke.py)：不依赖第三方包的 Python 3 脚本，
+  定位 `target/{debug,release}` 下的 cdylib（也可显式传入路径），用 `ctypes` 调用 DLL 导出。验证：
+  - `agfm_protocol_version()` 返回 `6`；
+  - 全权打开，`status` 响应为非空 JSON、`ok:true`、`out_len` 等于 UTF-8 字节数且末尾为 NUL；
+  - 空句柄调用返回 JSON `ok:false`；
+  - 同一 workspace 的第二个句柄失败，`out_error` 返回可释放的非空 UTF-8 错误；
+  - 坏令牌的受限打开失败，同样通过 `out_error` 返回错误；
+  - 每种返回字符串都由非 Rust 一侧按长度读取并用 `agfm_string_free` 释放。
+- 在 Windows `target/debug/agfm_core_ffi.dll` 上实跑通过：`protocol_version=6`、status 673 字节、
+  busy 错误 101 字节、坏令牌错误 58 字节。没有修改 FFI ABI / 核心 / 协议 / 版本 / 测试总数（仍 253）。
+- FFI README / 运行说明 / 设计边界同步：现在已有真实 DLL 的非 Rust ctypes 验证，但仍未使用 C 编译器，
+  macOS / Linux 产物和真实 C 代码联调仍未验证；没有新增 CI 任务。
+
 ## 未发布 · 可选 C ABI 预览 `agfm-core-ffi`
 
 来源：协议 crate 提供 Rust 类型化 / JSON 入口，但非 Rust 宿主仍需自己写 `extern "C"` 适配。新增一个可选的

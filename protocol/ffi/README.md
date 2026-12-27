@@ -49,6 +49,18 @@ cargo build -p agfm-core-ffi --locked
 macOS 为 `libagfm_core_ffi.dylib` / `libagfm_core_ffi.a`。本仓库主要在 Windows 验证；macOS / Linux
 产物名称按平台惯例，未在本轮验证。
 
+非 Rust 宿主的零依赖烟测（Python 3 标准库 `ctypes`，构建 cdylib 后运行）：
+
+```bash
+cargo build -p agfm-core-ffi --locked
+python protocol/ffi/tests/c_abi_smoke.py
+# 可选：python protocol/ffi/tests/c_abi_smoke.py path/to/agfm_core_ffi.dll
+```
+
+脚本从真实动态库调用 `agfm_protocol_version`、全权打开、`status`、空句柄误用、同 workspace 第二句柄失败和
+坏令牌受限打开，检查 JSON、`out_len`、NUL 结尾及字符串释放。Windows `target/debug/agfm_core_ffi.dll`
+已实际通过；它仍不是 C 编译器测试，也没有覆盖 Linux / macOS 或新增 CI 任务。
+
 宿主引入 [`include/agfm_core_ffi.h`](include/agfm_core_ffi.h)，链接动态库或静态库后即可调用。最小流程：
 
 ```c

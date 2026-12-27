@@ -226,7 +226,9 @@ cargo run --example demo
 
 可选 C ABI 预览用 `cargo build -p agfm-core-ffi --locked` 构建，产物为 `cdylib` / `staticlib` / `rlib`；
 头文件与所有权 / 线程边界见 [`protocol/ffi/README.md`](../protocol/ffi/README.md)。FFI 集成测试在 Rust 中调用
-导出符号验证全权 / 令牌句柄与错误字符串；本轮只在 Windows 构建，未在真实 C 编译器或 macOS / Linux 联调。
+导出符号验证全权 / 令牌句柄与错误字符串；另有 `python protocol/ffi/tests/c_abi_smoke.py` 用标准库 `ctypes`
+从真实 Windows DLL 做非 Rust 宿主烟测（版本、status 的 JSON / out_len / NUL、空句柄、忙锁错误串、坏令牌）。
+仍未用真实 C 编译器或 macOS / Linux 联调。
 
 ### 可重复的检索冒烟基准
 
