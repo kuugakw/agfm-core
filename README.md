@@ -65,7 +65,8 @@ Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内�
 提供全权 / 受限打开、JSON 执行与释放函数及 C 头文件，仍基于同一 JSON 协议、不是安全沙箱；见
 [FFI 说明](protocol/ffi/README.md)。
 0.8 预览增加显式写侧配额（知识 / Episode 计数、单条持久化大小、批量长度）、`write_batch` 原子批量写 / 删事务、
-workspace 实际占用观测与检索优化（全语料 df / total_len 增量缓存，BM25 / 哈希向量从 postings 取候选），
+workspace 实际占用观测与检索优化（全语料 df / total_len 增量缓存，BM25 / 哈希向量从 postings 取候选，
+外部向量按非零维度倒排精确累加点积并复用范数），
 并把 poisoned 隔离补到 `close` 等所有变更入口；见 [使用手册第 14 节](docs/USAGE.md)。
 
 ## 快速开始

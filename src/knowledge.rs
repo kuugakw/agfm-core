@@ -995,6 +995,8 @@ struct DocIndex {
     tf: HashMap<String, u32>,
     len: usize,
     vector: Vec<f32>,
+    /// 向量平方范数，按原始维度顺序以 f64 累加；供精确余弦打分复用。
+    vector_norm_sq: f64,
     has_external_vector: bool,
     /// 仅正文的 token 集合（不含 tags / category），供冲突相似度检测复用，避免每次写入重新分词。
     body_tokens: HashSet<String>,
@@ -1244,6 +1246,12 @@ pub struct KnowledgeStore {
     /// 倒排候选表：token → 含该 token 的 doc_id 集合，随索引增量维护。
     /// 只用于缩小 BM25 / 哈希向量检索的候选；评分仍读取每篇文档的 `DocIndex`。
     postings: HashMap<String, BTreeSet<String>>,
+    /// 外部向量按维度倒排：dimension → [(slot, value)]，只保存非零值并由 `DocIndex` 增量维护。
+    /// slot 指向 `external_vector_doc_ids`，避免为每个非零维度重复分配 doc_id 字符串。
+    external_vector_postings: HashMap<usize, Vec<(u32, f32)>>,
+    external_vector_slots: HashMap<String, u32>,
+    external_vector_doc_ids: Vec<Option<String>>,
+    external_vector_free_slots: Vec<u32>,
     /// `(namespace, category, 规范化正文)` → doc_id 集合，随 docs / index 同步维护。
     /// 让 remember / 分类迁移的“同文条目”检查从全量扫描变为按 key 查询；集合保留重复项以容忍旧数据。
     canonical_docs: HashMap<CanonicalKey, BTreeSet<String>>,
@@ -1299,6 +1307,10 @@ impl KnowledgeStore {
             document_frequency: HashMap::new(),
             total_index_len: 0,
             postings: HashMap::new(),
+            external_vector_postings: HashMap::new(),
+            external_vector_slots: HashMap::new(),
+            external_vector_doc_ids: Vec::new(),
+            external_vector_free_slots: Vec::new(),
             canonical_docs: HashMap::new(),
             protected_paths: HashSet::new(),
             search_cache: RefCell::new(SearchCache::new(search_cache_entries)),
@@ -2304,6 +2316,10 @@ impl KnowledgeStore {
         self.document_frequency.clear();
         self.total_index_len = 0;
         self.postings.clear();
+        self.external_vector_postings.clear();
+        self.external_vector_slots.clear();
+        self.external_vector_doc_ids.clear();
+        self.external_vector_free_slots.clear();
         self.canonical_docs.clear();
         self.invalidate_search_cache();
     }
@@ -2419,6 +2435,26 @@ impl KnowledgeStore {
                 .or_default()
                 .insert(doc_id.to_string());
         }
+        if index.has_external_vector {
+            let slot = if let Some(slot) = self.external_vector_free_slots.pop() {
+                self.external_vector_doc_ids[slot as usize] = Some(doc_id.to_string());
+                slot
+            } else {
+                let slot = u32::try_from(self.external_vector_doc_ids.len())
+                    .expect("外部向量文档数必须适合 u32 slot");
+                self.external_vector_doc_ids.push(Some(doc_id.to_string()));
+                slot
+            };
+            self.external_vector_slots.insert(doc_id.to_string(), slot);
+            for (dimension, value) in index.vector.iter().enumerate() {
+                if *value != 0.0 {
+                    self.external_vector_postings
+                        .entry(dimension)
+                        .or_default()
+                        .push((slot, *value));
+                }
+            }
+        }
     }
 
     fn remove_index_stats(&mut self, doc_id: &str, index: &DocIndex) {
@@ -2435,6 +2471,32 @@ impl KnowledgeStore {
                 if postings.is_empty() {
                     self.postings.remove(token);
                 }
+            }
+        }
+        if index.has_external_vector {
+            if let Some(slot) = self.external_vector_slots.remove(doc_id) {
+                for (dimension, value) in index.vector.iter().enumerate() {
+                    if *value == 0.0 {
+                        continue;
+                    }
+                    let empty =
+                        if let Some(entries) = self.external_vector_postings.get_mut(&dimension) {
+                            if let Some(position) = entries
+                                .iter()
+                                .position(|(entry_slot, _)| *entry_slot == slot)
+                            {
+                                entries.swap_remove(position);
+                            }
+                            entries.is_empty()
+                        } else {
+                            false
+                        };
+                    if empty {
+                        self.external_vector_postings.remove(&dimension);
+                    }
+                }
+                self.external_vector_doc_ids[slot as usize] = None;
+                self.external_vector_free_slots.push(slot);
             }
         }
     }
@@ -2739,29 +2801,72 @@ impl KnowledgeStore {
         }
         let matches_filters =
             |doc: &KnowledgeDoc| matches_search_filters(doc, options, required_tags);
-        // BM25 与哈希向量只给“至少共享一个查询 token”的文档正分；从 postings 取候选并集，
-        // 不再扫描全部文档。外部 query_vector 可与任意文档的向量比较，仍保留全量候选。
-        let candidates: Vec<&String> =
-            if options.mode != SearchMode::Bm25 && options.query_vector.is_some() {
-                self.docs
-                    .iter()
-                    .filter(|(_, doc)| matches_filters(doc))
-                    .map(|(id, _)| id)
-                    .collect()
-            } else {
-                let mut ids: BTreeSet<&str> = BTreeSet::new();
-                for token in &query_tokens {
-                    if let Some(postings) = self.postings.get(token) {
-                        ids.extend(postings.iter().map(String::as_str));
+        // BM25 与哈希向量只给“至少共享一个查询 token”的文档正分。外部 query_vector 改为按维度倒排：
+        // 查询非零维度 × 文档同维非零值，按维度升序累加出与原余弦完全相同的点积；零贡献文档不进入候选。
+        let query_external = options.query_vector.as_deref();
+        let external_query_active = options.mode != SearchMode::Bm25 && query_external.is_some();
+        let mut external_scores: HashMap<&str, f64> = HashMap::new();
+        if external_query_active {
+            let qv = query_external.expect("external_query_active 保证 query_vector 存在");
+            let mut query_norm_sq = 0.0f64;
+            for value in qv {
+                let value = *value as f64;
+                query_norm_sq += value * value;
+            }
+            if query_norm_sq > 0.0 {
+                let query_norm = query_norm_sq.sqrt();
+                let mut dots: HashMap<u32, f64> = HashMap::new();
+                for (dimension, query_value) in qv.iter().enumerate() {
+                    if *query_value == 0.0 {
+                        continue;
+                    }
+                    let Some(postings) = self.external_vector_postings.get(&dimension) else {
+                        continue;
+                    };
+                    let query_value = *query_value as f64;
+                    for (slot, value) in postings {
+                        *dots.entry(*slot).or_insert(0.0) += query_value * (*value as f64);
                     }
                 }
-                ids.into_iter()
-                    .filter_map(|id| {
-                        let (doc_id, doc) = self.docs.get_key_value(id)?;
-                        matches_filters(doc).then_some(doc_id)
-                    })
-                    .collect()
-            };
+                for (slot, dot) in dots {
+                    if dot <= 0.0 {
+                        continue;
+                    }
+                    let Some(doc_id) = self
+                        .external_vector_doc_ids
+                        .get(slot as usize)
+                        .and_then(Option::as_deref)
+                    else {
+                        continue;
+                    };
+                    let Some(index) = self.index.get(doc_id) else {
+                        continue;
+                    };
+                    if index.has_external_vector && index.vector_norm_sq > 0.0 {
+                        external_scores
+                            .insert(doc_id, dot / (query_norm * index.vector_norm_sq.sqrt()));
+                    }
+                }
+            }
+        }
+
+        let mut candidate_ids: BTreeSet<&str> = BTreeSet::new();
+        // 外部向量的纯 Vector 模式只需要正点积候选；Hybrid 还要并上 BM25 的 token 候选用以融合。
+        if !(options.mode == SearchMode::Vector && query_external.is_some()) {
+            for token in &query_tokens {
+                if let Some(postings) = self.postings.get(token) {
+                    candidate_ids.extend(postings.iter().map(String::as_str));
+                }
+            }
+        }
+        candidate_ids.extend(external_scores.keys().copied());
+        let candidates: Vec<&String> = candidate_ids
+            .into_iter()
+            .filter_map(|id| {
+                let (doc_id, doc) = self.docs.get_key_value(id)?;
+                matches_filters(doc).then_some(doc_id)
+            })
+            .collect();
         if candidates.is_empty() {
             return Ok(empty(0));
         }
@@ -2785,7 +2890,6 @@ impl KnowledgeStore {
         }
 
         let query_token_set: HashSet<&str> = query_tokens.iter().map(String::as_str).collect();
-        let query_external = options.query_vector.as_deref();
         let hashed_query = if query_external.is_none() && options.mode != SearchMode::Bm25 {
             Some(text::hashed_vector(&query_tokens, text::VECTOR_DIM))
         } else {
@@ -2823,17 +2927,12 @@ impl KnowledgeStore {
             // 向量通道
             let mut vector = 0.0f64;
             if options.mode != SearchMode::Bm25 {
-                if let Some(qv) = query_external {
+                if query_external.is_some() {
                     if index.has_external_vector {
-                        if qv.len() != index.vector.len() {
-                            return Err(MemoryError::InvalidInput(format!(
-                                "query_vector 维度 {} 与文档 {} 的向量维度 {} 不一致",
-                                qv.len(),
-                                doc.doc_id,
-                                index.vector.len()
-                            )));
-                        }
-                        vector = text::cosine(qv, &index.vector);
+                        vector = external_scores
+                            .get(doc.doc_id.as_str())
+                            .copied()
+                            .unwrap_or(0.0);
                     }
                 } else if let Some(hq) = &hashed_query {
                     if !index.has_external_vector
@@ -3235,13 +3334,24 @@ fn build_index(doc: &KnowledgeDoc) -> DocIndex {
         Some(vector) if !vector.is_empty() => (vector.clone(), true),
         _ => (text::hashed_vector(&tokens, text::VECTOR_DIM), false),
     };
+    let vector_norm_sq = vector_norm_sq(&vector);
     DocIndex {
         tf,
         len,
         vector,
+        vector_norm_sq,
         has_external_vector,
         body_tokens,
     }
+}
+
+fn vector_norm_sq(vector: &[f32]) -> f64 {
+    let mut norm = 0.0f64;
+    for value in vector {
+        let value = *value as f64;
+        norm += value * value;
+    }
+    norm
 }
 
 #[cfg(test)]
@@ -3320,6 +3430,47 @@ mod tests {
                 }
             }
             assert_eq!(store.postings, expected_postings);
+            let mut actual_external: BTreeMap<usize, BTreeMap<String, f32>> = BTreeMap::new();
+            for (dimension, entries) in &store.external_vector_postings {
+                for (slot, value) in entries {
+                    let doc_id = store.external_vector_doc_ids[*slot as usize]
+                        .as_ref()
+                        .expect("posting 的 slot 必须指向在册外部向量文档");
+                    actual_external
+                        .entry(*dimension)
+                        .or_default()
+                        .insert(doc_id.clone(), *value);
+                }
+            }
+            let mut expected_external: BTreeMap<usize, BTreeMap<String, f32>> = BTreeMap::new();
+            for (doc_id, index) in &store.index {
+                if !index.has_external_vector {
+                    continue;
+                }
+                for (dimension, value) in index.vector.iter().enumerate() {
+                    if *value != 0.0 {
+                        expected_external
+                            .entry(dimension)
+                            .or_default()
+                            .insert(doc_id.clone(), *value);
+                    }
+                }
+            }
+            assert_eq!(actual_external, expected_external);
+            assert_eq!(
+                store.external_vector_slots.len(),
+                store
+                    .external_vector_doc_ids
+                    .iter()
+                    .filter(|doc_id| doc_id.is_some())
+                    .count()
+            );
+            for (doc_id, slot) in &store.external_vector_slots {
+                assert_eq!(
+                    store.external_vector_doc_ids[*slot as usize].as_deref(),
+                    Some(doc_id.as_str())
+                );
+            }
         }
 
         let dir = tempfile::tempdir().unwrap();
@@ -3352,6 +3503,112 @@ mod tests {
         assert_synced(&store);
         assert!(store.document_frequency.is_empty());
         assert_eq!(store.total_index_len, 0);
+    }
+
+    #[test]
+    fn external_vector_postings_accumulate_exact_cosine_and_stay_in_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = KnowledgeStore::new(dir.path(), 5, 0.6, 0.5, 32, None, None).unwrap();
+        let mut first = doc("v_alpha", "alpha", true, Provenance::Authored);
+        first.vector = Some(vec![0.5, 0.0, -0.25, 0.0]);
+        let mut second = doc("v_beta", "beta", true, Provenance::Authored);
+        second.vector = Some(vec![0.0, 2.0, 0.0, 0.0]);
+        let mut negative = doc("v_negative", "gamma", true, Provenance::Authored);
+        negative.vector = Some(vec![-1.0, 0.0, 0.0, 0.0]);
+        let hashed = doc("v_hashed", "alpha beta", true, Provenance::Authored);
+        for document in [first.clone(), second, negative.clone(), hashed] {
+            store.upsert_doc(document).unwrap();
+        }
+        assert_eq!(store.external_vector_postings.len(), 3);
+        assert!(store
+            .external_vector_postings
+            .get(&1)
+            .unwrap()
+            .iter()
+            .all(|(slot, _)| {
+                store.external_vector_doc_ids[*slot as usize].as_deref() == Some("v_beta")
+            }));
+
+        let query = vec![2.0, 0.0, -4.0, 0.0];
+        let options = SearchOptions::default()
+            .mode(SearchMode::Vector)
+            .top_k(10)
+            .query_vector(query.clone());
+        let hits = store.search("alpha", &options).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].doc_id, "v_alpha");
+        assert_eq!(
+            hits[0].vector_score.to_bits(),
+            text::cosine(&query, first.vector.as_deref().unwrap()).to_bits(),
+            "倒排累加必须与原余弦在同一维度顺序得到完全相同的 f64"
+        );
+
+        // 更新外部向量必须移除旧维度 postings 并加入新维度；删除文档与清空同样同步。
+        let mut first_moved = first;
+        first_moved.vector = Some(vec![0.0, 0.0, 3.0, 0.0]);
+        store.upsert_doc(first_moved.clone()).unwrap();
+        assert_eq!(store.external_vector_postings.get(&0).unwrap().len(), 1);
+        let negative_slot = store.external_vector_postings[&0][0].0;
+        assert_eq!(
+            store.external_vector_doc_ids[negative_slot as usize].as_deref(),
+            Some("v_negative")
+        );
+        assert_eq!(store.external_vector_postings.get(&2).unwrap().len(), 1);
+        let hits = store
+            .search(
+                "alpha",
+                &SearchOptions::default()
+                    .mode(SearchMode::Vector)
+                    .query_vector(vec![0.0, 0.0, 1.0, 0.0]),
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].doc_id, "v_alpha");
+        assert_eq!(hits[0].vector_score.to_bits(), 1.0f64.to_bits());
+        assert!(store.remove("v_negative").unwrap());
+        assert!(!store.external_vector_postings.contains_key(&0));
+        store.clear_all().unwrap();
+        assert!(store.external_vector_postings.is_empty());
+    }
+
+    #[test]
+    fn external_vector_candidates_preserve_hybrid_union_and_hidden_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = KnowledgeStore::new(dir.path(), 5, 0.6, 0.5, 32, None, None).unwrap();
+        let mut visible_external = doc("visible_external", "alpha", true, Provenance::Authored);
+        visible_external.vector = Some(vec![1.0, 0.0]);
+        let mut hidden_external = doc("hidden_external", "alpha", true, Provenance::Authored);
+        hidden_external.namespace = "private".to_string();
+        hidden_external.vector = Some(vec![1.0, 0.0]);
+        let bm25_only = doc("bm25_only", "alpha", true, Provenance::Authored);
+        for document in [visible_external, hidden_external, bm25_only] {
+            store.upsert_doc(document).unwrap();
+        }
+        let readable: BTreeSet<String> = ["default".to_string()].into_iter().collect();
+        let options = SearchOptions::default()
+            .mode(SearchMode::Hybrid)
+            .top_k(10)
+            .query_vector(vec![1.0, 0.0]);
+        let outcome = store
+            .search_scoped("alpha", &options, Some(&readable))
+            .unwrap();
+        let mut ids: Vec<&str> = outcome.hits.iter().map(|hit| hit.doc_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec!["bm25_only", "visible_external"]);
+        assert_eq!(outcome.hidden, 1);
+
+        // 查询向量与外部向量正交时，纯 Vector 通道没有候选，也不应把零分外部文档算进 hidden。
+        let outcome = store
+            .search_scoped(
+                "alpha",
+                &SearchOptions::default()
+                    .mode(SearchMode::Vector)
+                    .query_vector(vec![0.0, 1.0]),
+                Some(&readable),
+            )
+            .unwrap();
+        assert!(outcome.hits.is_empty());
+        assert_eq!(outcome.hidden, 0);
     }
 
     #[test]

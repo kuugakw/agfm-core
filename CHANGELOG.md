@@ -4,6 +4,36 @@
 > 最新发布版本是 **0.7.0**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.7.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 外部向量检索改为按非零维度倒排精确累加
+
+来源：BM25 与哈希向量早已由 token postings 缩小候选，但外部 `query_vector` 仍遍历全部文档，逐篇调用
+`text::cosine` 重算查询范数、文档范数与点积。本次补上外部向量自己的精确维度倒排，不引入近似最近邻。
+
+### 新增 / 变更
+
+- `DocIndex` 新增 `vector_norm_sq: f64`，按原始维度顺序累加平方范数；`KnowledgeStore` 新增
+  `external_vector_postings: dimension → Vec<(slot, f32)>`，只为带非零外部向量的文档、只为其非零维度建 posting。
+  slot 指向紧凑的 `external_vector_doc_ids`，删除时释放并在下次写入复用，避免为每个维度复制 doc_id 字符串。
+  随 `load_inner`、`upsert_doc`（先移除旧索引再添加新索引）、`remove`、`clear_index`、事务回滚后的 Store 重建同步维护。
+- Vector / Hybrid 带外部 `query_vector` 时：查询范数只算一次；按维度升序仅遍历查询非零维度对应 postings，
+  把 `q[i] * v[i]` 以 f64 累加到文档点积，再用预计算文档范数归一化。只把正点积文档作为外部向量候选，
+  零贡献、负余弦、全零查询或正交查询不进入候选（也不被计入 `hidden`）。查询向量维度继续由原
+  `validate_vector_dimension` 在任何模式下统一校验，`InvalidInput` 语义与错误文本不变。
+- 外部 Vector 模式只取正点积候选；Hybrid 仍并上 BM25 的 token postings，故没有外部向量的 BM25-only 文档、
+  带外部向量但只有词面命中的文档都保留。BM25 模式即使带 `query_vector` 仍只走词面通道。精确保留原余弦的
+  f64 点积顺序与除数顺序，测试逐 bit 比对 `vector_score`；不改变正分门槛、通道排名、RRF、trust 加权或返回字段。
+- 稠密外部向量仍需遍历其非零维度与对应文档，复杂度随共享维度 × 文档数增长；这是精确优化，不是 ANN / 向量压缩。
+  无新公开 API / 配置 / schema / 协议 / CLI 参数变化，0.8 未发布。
+
+### 验证
+
+- 新增 `knowledge::tests::external_vector_postings_accumulate_exact_cosine_and_stay_in_sync`：仅非零维度进入 postings；
+  正 / 负点积与原 `text::cosine` 的 f64 bits 完全相同；替换向量移除旧维度、删除与清空同步。
+- 新增 `knowledge::tests::external_vector_candidates_preserve_hybrid_union_and_hidden_count`：Hybrid 保留 BM25-only
+  命中，不可读命名空间只计 hidden；正交外部查询没有向量候选且 hidden=0。原语料统计单元测试也扩展核对外部倒排。
+- 原有外部向量 / 维度 / 检索集成测试保持通过；fmt、clippy workspace all-targets `-D warnings`、workspace
+  **260** 项测试、文档测试、demo、C ABI smoke 与文档链接检查通过。
+
 ## 未发布 · 已激活持久 passage 索引随知识写删自动维护
 
 来源：上一提交的持久词频索引只能显式全量预构建，之后新增 / 改正文会让该篇缓存失效，需要再次手工重建。

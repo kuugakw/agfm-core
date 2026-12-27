@@ -208,6 +208,7 @@
   CLI 显式预构建为宿主命令 `agfm knowledge build-passage-index [--passage-chars 400] [--passage-overlap 80]`
   （`--json` 输出上述报告；带能力令牌会被拒绝）。
 - **外部 embedding**：`RememberRequest::vector(vec![...])` 存的向量只与 `SearchOptions::query_vector(...)` 的查询在向量通道比较；没有 `query_vector` 时这些文档不参与向量通道。一个知识库只接受一种外部向量维度：写入维度不一致的第二个向量会返回 `InvalidInput`；查询向量也必须是同维度的非空有限数字列表（不比较部分维度）。同一空间内仍请使用同一模型；
+  外部向量评分按维度倒排只累加共享的非零维度并复用预计算范数，精确等价于原余弦（f64 分数不变），零贡献文档不进入候选；Hybrid 仍并上 BM25 候选，因此没有外部向量的词面命中不会丢。稠密向量仍是随非零维度 / 文档数增长的精确计算，不是 ANN。
 - 结果只保留分数 > 0 的文档，按 `score` 降序（同分按 `doc_id`）；空 / 纯标点查询返回空；`top_k` 默认取 `rag_top_k`，显式传 0 返回 `InvalidInput`；
   `hybrid_vector_weight = 0` 表示 hybrid 不启用向量通道，不会泄漏零分向量命中；
   进程内同一检索选项（含 required_tags、query_vector、归档开关、过滤与可读命名空间）重复查询可命中 `search_cache_entries`

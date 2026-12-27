@@ -261,8 +261,16 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **倒排候选表**：`KnowledgeStore` 另维护 `postings: token → BTreeSet<doc_id>`，与 `index` 同步增删（替换时先移除旧
   token 的 posting 再插入新 token）。BM25 与哈希向量检索只对查询 token postings 并集的文档应用 category /
   namespace / required_tags / include_archived 过滤后评分，不再遍历全部文档；`BTreeSet` 保持 doc_id 稳定顺序。
-  外部 `query_vector` 可与任意文档向量比较（且维度校验依赖文档），因此该路径仍保留全量候选；候选评分仍读取
-  每篇文档的 `DocIndex`；需要窗口级定位时另用固定窗口 passage 检索（见下）。
+  另维护 `external_vector_postings: dimension → [(slot, value)]`，只列外部向量的非零值；紧凑 slot 指向
+  `external_vector_doc_ids` 并为已删除文档保留可复用空位，避免每个非零维度重复分配 doc_id 字符串。倒排随
+  `DocIndex` 的加载、写入 / 替换、删除、清空同步增删。外部 `query_vector` 在 Vector / Hybrid 模式下按查询维度
+  升序，只遍历查询非零维度对应的 posting，把 `q[i] * v[i]` 累加到文档点积；零贡献文档不进入候选。Hybrid
+  再并上 BM25 的 token postings，所以没有外部向量的 BM25-only 命中不会丢。查询向量维度仍由公共
+  `validate_vector_dimension` 在任何模式下统一校验，错误文本 / 顺序语义不变。`DocIndex.vector_norm_sq` 按原
+  维度顺序预计算 f64 平方范数，查询范数只算一次；共享维度按原升序累加，
+  与原 `text::cosine` 的 f64 点积和除数顺序一致，余弦分数 bit 级不变（`-0.0` / 零值贡献不改变结果）。
+  稠密外部向量仍随非零维度数 × 文档数增长，不是近似最近邻；候选评分仍读取每篇 `DocIndex`；需要窗口级定位时
+  另用固定窗口 passage 检索（见下）。
 - **哈希向量**：128 维，`crc32(token) % 128` 累加 TF，L2 归一化。确定、跨进程稳定，**不是语义 embedding**。
   向量通道只给与查询共享至少一个 token 的哈希文档非零分，避免哈希碰撞把零共享词的文档拉进来。
 - **hybrid**：不再对分数做 min-max 线性混合（对分数量纲 / 离群值敏感），改为 RRF：
@@ -308,6 +316,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   两套向量可以共存：一次查询只走其中一种空间。`query_vector` 必须非空且全部有限，并与每个参与比较的
   外部文档向量严格同维；`text::cosine` 不再截断比较不同长度向量，维度不一致返回 `InvalidInput`。
   写入端还要求整个知识库只使用一种外部向量维度，之后的 `remember` 若维度不同直接返回 `InvalidInput`。
+  向量检索的点积使用上述维度倒排和预计算范数精确累加；不近似、不改变正分门槛、通道排名、RRF、trust 加权或
+  `hidden` 计数。查询向量全零 / 与外部文档正交时没有向量候选。
 - **摘要**：`snippet` 对整串做与索引相同的 NFKC + 小写来定位最长命中 token，再用原文前缀规范化后
   的字符数二分映射回原文位置（处理 `İ` 扩张、`e + ◌́ → é` 之类跨字符规范化），向前 1/3 窗口、
   向后取满 max 160 字符，两端加 `…`；
@@ -938,6 +948,9 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 检索语料统计缓存与倒排候选（0.8 补齐，未发布；新增 1 项单元测试）：`knowledge::tests::corpus_stats_stay_in_sync_across_index_updates`——
   写入、替换同一 doc_id、删除、重载与 `clear_all` 后，缓存的 `document_frequency` / `total_index_len` / `postings`
   与实际 `index` 逐一相等；替换 / 删除 / 清空必须移除旧 token 计数与 posting，BM25 分值与排序口径不变。
+  外部向量倒排另由 `external_vector_postings_accumulate_exact_cosine_and_stay_in_sync` 与
+  `external_vector_candidates_preserve_hybrid_union_and_hidden_count` 核对：只保存非零维度、更新 / 删除 / 清空同步、
+  与原余弦 f64 bit 相同、Hybrid 保留 BM25-only 命中、可见性与 hidden 计数不变，正交查询没有候选。
 - 生命周期与回收（0.3.0；新增 18 项）：`tests/lifecycle.rs` 12 项、`tests/cli_lifecycle.rs` 2 项、`lifecycle` 单元 4 项——
   旧文档 / schema 缺省与 v2→v3 升级、importance / ttl 校验、衰减步数与封顶、预览不改盘 / 应用软归档不删除 / 重复应用幂等、
   阈值与 0 关闭、pinned 跳过自动但允许手动、TTL 到期与强化续期、强化 +1 / 封顶 / 拒绝锚点倒退、
@@ -1011,8 +1024,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 2. **性能**：索引仍全量内存；全语料 df / total_len 已增量缓存，BM25 / 哈希向量候选已由 postings 缩小（0.8 补齐），
    并补了可重复的 2000 文档检索冒烟基准（`examples/retrieval_bench.rs`，见运行说明），另做过一次 10000 文档 /
-   50 查询的查询延迟冒烟（建库观测约 200–360s，随主机负载变化；BM25 平均约 22–37ms）；但外部向量仍全量候选、
-   每个候选仍逐篇打分；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与最稀有前缀 `postings`
+   50 查询的查询延迟冒烟（建库观测约 200–360s，随主机负载变化；BM25 平均约 22–37ms）；外部向量已改为按维度
+   倒排只累加共享非零维度并复用范数（精确余弦、稠密向量仍不是 ANN）；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与最稀有前缀 `postings`
    去掉重复规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；重复的知识 / Episode
    检索、passage 与图关联已有容量有界的 LRU，并有显式固定窗口 passage BM25 Rust API / CLI / 协议可选响应；passage
    已有独立的 `agfm passage` CLI、跨查询复用的进程内窗口分词索引，以及 `build_passage_index` 显式激活、
