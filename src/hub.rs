@@ -978,7 +978,8 @@ impl MemoryHub {
     }
 
     /// 长文档固定字符窗口的词面 passage 检索；参数与返回项见
-    /// [`KnowledgeStore::search_passages`]。仅支持 BM25、不使用向量，也不进检索结果 LRU。
+    /// [`KnowledgeStore::search_passages`]。仅支持 BM25、不使用向量；结果与窗口词频索引使用各自的
+    /// 有界进程内缓存，容量由 `search_cache_entries` 控制。
     pub fn search_passages(
         &self,
         query: &str,

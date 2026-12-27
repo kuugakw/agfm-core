@@ -165,6 +165,51 @@ fn cli_namespace_capability_token_flow() {
     let all = stdout_json(&out);
     assert_eq!(all.as_array().unwrap().len(), 2);
 
+    // 独立 passage 搜索也走受限 session：令牌只能看见 alpha 的窗口，宿主全权视角能看见两边；
+    // 与 recall --passages 一样返回顶层窗口数组，不提供 hidden 数量。
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "--token",
+        &token,
+        "passage",
+        "默认端口",
+        "--top-k",
+        "8",
+        "--passage-chars",
+        "8",
+        "--passage-overlap",
+        "1",
+    ]);
+    assert!(out.status.success(), "{}", stdout_text(&out));
+    let scoped = stdout_json(&out);
+    let scoped = scoped.as_array().unwrap();
+    assert!(!scoped.is_empty());
+    assert!(scoped.iter().all(|hit| hit["namespace"] == "alpha"));
+    assert!(scoped.iter().all(|hit| hit["doc_id"] == alpha_id));
+    assert!(scoped.iter().all(|hit| hit.get("hidden").is_none()));
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "passage",
+        "默认端口",
+        "--top-k",
+        "8",
+        "--passage-chars",
+        "8",
+        "--passage-overlap",
+        "1",
+    ]);
+    assert!(out.status.success(), "{}", stdout_text(&out));
+    let all_windows = stdout_json(&out);
+    let all_windows = all_windows.as_array().unwrap();
+    assert!(all_windows.iter().any(|hit| hit["namespace"] == "alpha"));
+    assert!(all_windows.iter().any(|hit| hit["namespace"] == "beta"));
+    assert!(all_windows.iter().any(|hit| hit["doc_id"] == beta_id));
+    assert!(all_windows.iter().all(|hit| hit.get("hidden").is_none()));
+
     // --token + knowledge list 只列 alpha。
     let out = agfm(&["-w", w, "--json", "--token", &token, "knowledge", "list"]);
     assert!(out.status.success(), "{}", stdout_text(&out));

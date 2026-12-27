@@ -4,6 +4,37 @@
 > 最新发布版本是 **0.7.0**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.7.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 独立 `agfm passage <query>` 命令与 CLI debug 解析栈修复
+
+来源：passage 检索已有 Rust API、协议 `recall.passages` 和 `recall --passages` 入口，但仍没有独立命令；
+同时，CLI 的 Clap 命令树在 debug 构建中已接近 Windows 默认主线程栈上限，再增加命令会在生成 / 解析帮助时溢出。
+本次补上独立命令，并让参数解析在具名的 8 MiB 栈线程上完成（执行逻辑仍在主线程）。
+
+### 新增
+
+- `agfm passage <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--include-archived]
+  [--passage-chars 400] [--passage-overlap 80]`：独立固定字符窗口检索，固定 BM25，沿用分类 / 命名空间 / AND 标签 /
+  归档过滤；`--top-k` 限制窗口条数，同一文档可多个窗口。`--json` 输出顶层 `PassageHit` 数组，人类输出显示文档、
+  分类、命名空间与可回查的 `bytes start..end`。参数仍由核心校验（0 窗口、重叠不小于窗口返回普通错误）。
+- 与 `recall --passages` 共用 `report_passage_hits` 输出函数；原有 `recall --passages --mode bm25` 行为兼容不变。
+  CLI 令牌允许列表加入 passage；带 `--token` 时经受限 session，只返回可读命名空间的窗口且不提供 hidden 计数。
+- `parse_cli()` 在 8 MiB 栈的 `agfm-arg-parse` 线程调用 `Cli::parse`，主线程继续运行原逻辑；修复 debug 构建
+  `--help` / 普通命令在增加 passage 命令后于主线程栈溢出，不改变参数、输出或退出码契约。
+
+### 兼容性 / 范围
+
+- 不改变磁盘 schema、核心 Rust API、协议命令 / 字段 / `PROTOCOL_VERSION`，不提升 crate 版本，也不发布 0.8。
+- CLI 文档、使用手册、设计说明及 Hub / session 的 passage 注释同步：结果与窗口词频索引各自有界且由
+  `search_cache_entries` 控制；仍无持久化 chunk index / 语义分块。
+
+### 验证
+
+- 新增 `cli_passage_search_supports_filters_offsets_json_and_archived`：帮助可用、分类与 AND 标签过滤、窗口 / 偏移与
+  原文切片一致、JSON 与人类输出、非法窗口参数、归档过滤；扩展 `cli_namespace_capability_token_flow` 覆盖受限令牌与
+  宿主全权两种视角的独立 passage 搜索结果。
+- fmt、clippy workspace all-targets -D warnings、workspace 254 项测试、文档测试、demo、C ABI ctypes smoke 与文档链接
+  / anchor 检查通过。
+
 ## 未发布 · 运行时启用 / 调整 workspace 写入门槛
 
 来源：上一提交的 workspace 高水位准入只能在构造 `Config` 或 CLI 环境变量时设定；长生命周期宿主要临时调高、

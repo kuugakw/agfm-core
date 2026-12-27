@@ -12,8 +12,8 @@ use agfm_core::{
     Config, ConsolidationPolicy, DecisionRequest, EpisodeParticipantRole, EpisodeRequest,
     EpisodeRole, EpisodeSearchOptions, EpisodeStatus, GrantRequest, KnowledgeUpdate,
     LifecycleArchiveReason, LifecyclePolicy, LifecycleStatus, MemoryError, MemoryHub,
-    MemoryRestoreOptions, Provenance, RelationRequest, RememberRequest, RememberStatus, RiskLevel,
-    SearchMode, SearchOptions, StageOptions, VerifyStatus,
+    MemoryRestoreOptions, PassageHit, Provenance, RelationRequest, RememberRequest, RememberStatus,
+    RiskLevel, SearchMode, SearchOptions, StageOptions, VerifyStatus,
 };
 
 #[derive(Parser, Debug)]
@@ -166,6 +166,32 @@ enum Command {
         /// passage 模式相邻窗口重叠字符数
         #[arg(long)]
         passage_overlap: Option<usize>,
+    },
+    /// 长文档固定窗口检索（仅 BM25；返回字符偏移可核对的 PassageHit）
+    Passage {
+        /// 查询文本
+        query: String,
+        /// 返回窗口条数
+        #[arg(long)]
+        top_k: Option<usize>,
+        /// 只在指定分类内检索
+        #[arg(long)]
+        category: Option<String>,
+        /// 必须出现的标签，可重复（多个标签是 AND）
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// 只在指定命名空间内检索
+        #[arg(long)]
+        namespace: Option<String>,
+        /// 连已软归档的知识一起检索（默认只搜 Active）
+        #[arg(long)]
+        include_archived: bool,
+        /// 每窗 Unicode 字符数（默认 400）
+        #[arg(long, default_value_t = 400)]
+        passage_chars: usize,
+        /// 相邻窗口重叠字符数（必须小于 --passage-chars；默认 80）
+        #[arg(long, default_value_t = 80)]
+        passage_overlap: usize,
     },
     /// 查看 / 确认 / 删除知识
     Knowledge {
@@ -720,8 +746,20 @@ const EXIT_NEEDS_ACTION: i32 = 3;
 /// 决策被明确拒绝。
 const EXIT_REJECTED: i32 = 4;
 
+/// Clap 构建完整命令树需要较多栈空间；独立解析线程给 debug 构建留出余量，
+/// 避免新增命令后在 Windows 的默认主线程栈上溢出。运行逻辑仍在主线程执行。
+fn parse_cli() -> Cli {
+    std::thread::Builder::new()
+        .name("agfm-arg-parse".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(Cli::parse)
+        .expect("spawn CLI parser")
+        .join()
+        .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+}
+
 fn main() {
-    let cli = Cli::parse();
+    let cli = parse_cli();
     let as_json = cli.json;
     match run(cli) {
         Ok(code) => {
@@ -744,7 +782,7 @@ fn main() {
     }
 }
 
-fn emit_json<T: Serialize>(value: &T) -> CliResult {
+fn emit_json<T: Serialize + ?Sized>(value: &T) -> CliResult {
     println!("{}", serde_json::to_string_pretty(value)?);
     Ok(0)
 }
@@ -927,6 +965,30 @@ fn report_behavior_status(
     Ok(0)
 }
 
+fn report_passage_hits(hits: &[PassageHit], as_json: bool) -> CliResult {
+    if as_json {
+        return emit_json(hits);
+    }
+    if hits.is_empty() {
+        println!("没有命中的窗口。");
+        return Ok(0);
+    }
+    for (index, hit) in hits.iter().enumerate() {
+        println!(
+            "{}. [{:.4}] {} · [{}] · [{}] · bytes {}..{}",
+            index + 1,
+            hit.score,
+            hit.doc_id,
+            hit.category,
+            hit.namespace,
+            hit.byte_start,
+            hit.byte_end
+        );
+        println!("   {}", hit.passage.replace('\n', " ⏎ "));
+    }
+    Ok(0)
+}
+
 fn run(cli: Cli) -> CliResult {
     let Cli {
         workspace,
@@ -960,13 +1022,14 @@ fn run(cli: Cli) -> CliResult {
             &command,
             Command::Remember { .. }
                 | Command::Recall { .. }
+                | Command::Passage { .. }
                 | Command::Knowledge { .. }
                 | Command::Episode { .. }
                 | Command::Graph { .. }
         )
     {
         return Err(Box::new(MemoryError::PermissionDenied(
-            "能力令牌只适用于知识层、Episode 与 Graph 命令（remember / recall / knowledge / episode / graph）；其它层仍是宿主私有"
+            "能力令牌只适用于知识层、Episode 与 Graph 命令（remember / recall / passage / knowledge / episode / graph）；其它层仍是宿主私有"
                 .into(),
         )));
     }
@@ -1441,27 +1504,7 @@ fn run(cli: Cli) -> CliResult {
                         passage_overlap.unwrap_or(80),
                     )?
                 };
-                if as_json {
-                    return emit_json(&hits);
-                }
-                if hits.is_empty() {
-                    println!("没有命中的窗口。");
-                    return Ok(0);
-                }
-                for (index, hit) in hits.iter().enumerate() {
-                    println!(
-                        "{}. [{:.4}] {} · [{}] · [{}] · bytes {}..{}",
-                        index + 1,
-                        hit.score,
-                        hit.doc_id,
-                        hit.category,
-                        hit.namespace,
-                        hit.byte_start,
-                        hit.byte_end
-                    );
-                    println!("   {}", hit.passage.replace('\n', " ⏎ "));
-                }
-                return Ok(0);
+                return report_passage_hits(&hits, as_json);
             }
             let (hits, hidden) = if let Some(token) = &token {
                 let mut session = hub.session(token)?;
@@ -1501,6 +1544,40 @@ fn run(cli: Cli) -> CliResult {
                 println!("另有 {hidden} 条命中在令牌未授权的命名空间内。");
             }
             Ok(0)
+        }
+        Command::Passage {
+            query,
+            top_k,
+            category,
+            tags,
+            namespace,
+            include_archived,
+            passage_chars,
+            passage_overlap,
+        } => {
+            let mut options = SearchOptions::default().mode(SearchMode::Bm25);
+            if include_archived {
+                options = options.include_archived(true);
+            }
+            if let Some(top_k) = top_k {
+                options = options.top_k(top_k);
+            }
+            if let Some(category) = category {
+                options = options.category(category);
+            }
+            if !tags.is_empty() {
+                options = options.require_tags(tags);
+            }
+            if let Some(namespace) = namespace {
+                options = options.namespace(namespace);
+            }
+            let hits = if let Some(token) = &token {
+                let mut session = hub.session(token)?;
+                session.search_passages(&query, &options, passage_chars, passage_overlap)?
+            } else {
+                hub.search_passages(&query, &options, passage_chars, passage_overlap)?
+            };
+            report_passage_hits(&hits, as_json)
         }
         Command::Knowledge { command } => match command {
             KnowledgeCommand::List {

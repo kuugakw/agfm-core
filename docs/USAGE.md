@@ -183,8 +183,11 @@
   不同查询会复用按 doc_id 懒构建的进程内窗口词频索引（按当前过滤文档构建、`passage_chars` / `overlap_chars` 变化
   会重建，同一变更失效；`search_cache_entries=0` 时也不保留），避免每查一次就重新切窗分词；它不是持久化分块索引。
   受限 session 只返回令牌可读
-  命名空间，且不提供 hidden 计数。CLI 为 `agfm recall <query> --passages --mode bm25 [--passage-chars N]
-  [--passage-overlap N]`（默认 400 / 80；`--json` 输出 `PassageHit` 数组，`--top-k` 限窗口数）；协议 v6 `recall`
+  命名空间，且不提供 hidden 计数。CLI 可用 `agfm recall <query> --passages --mode bm25 [--passage-chars N]
+  [--passage-overlap N]`，也可用独立的 `agfm passage <query> [--top-k N] [--category C] [--namespace NS]
+  [--tag TAG]... [--include-archived] [--passage-chars N] [--passage-overlap N]`；两者默认 400 / 80，
+  `--json` 输出顶层 `PassageHit` 数组，`--top-k` 限窗口数。独立命令固定走 BM25，带 `--token` 时经受限 session
+  只返回可读窗口（不报告 hidden）；协议 v6 `recall`
   用可选 `passages=true / passage_chars / passage_overlap` 返回同一 `PassageHit`（`hits=[]`，仅 BM25），C ABI 经通用
   `execute_json` 透传。默认 `search` 的整篇评分 / snippet 不变。
 - **外部 embedding**：`RememberRequest::vector(vec![...])` 存的向量只与 `SearchOptions::query_vector(...)` 的查询在向量通道比较；没有 `query_vector` 时这些文档不参与向量通道。一个知识库只接受一种外部向量维度：写入维度不一致的第二个向量会返回 `InvalidInput`；查询向量也必须是同维度的非空有限数字列表（不比较部分维度）。同一空间内仍请使用同一模型；

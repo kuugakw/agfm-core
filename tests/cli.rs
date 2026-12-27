@@ -659,3 +659,144 @@ fn cli_knowledge_update_sets_and_clears_metadata() {
     assert!(out.status.success());
     assert_eq!(stdout_json(&out)["revision"], 3);
 }
+
+#[test]
+fn cli_passage_search_supports_filters_offsets_json_and_archived() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = dir.path().to_string_lossy().into_owned();
+    let w = w.as_str();
+    let full = "项目负责人叫老约翰";
+
+    // 帮助也在独立的解析栈上生成；新增命令后不能再触发 debug 构建的栈溢出。
+    let out = agfm(&["--help"]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert!(stdout_text(&out).contains("passage"));
+    let out = agfm(&["passage", "--help"]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let help = stdout_text(&out);
+    assert!(help.contains("--passage-chars"));
+    assert!(help.contains("--include-archived"));
+
+    let out = agfm(&[
+        "-w",
+        w,
+        "remember",
+        full,
+        "--category",
+        "project_facts",
+        "--tag",
+        "release",
+        "--doc-id",
+        "owner",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+
+    // 独立 passage 命令默认只走 BM25，并沿用分类 / 标签过滤与窗口参数。
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "passage",
+        "项目负责人",
+        "--top-k",
+        "1",
+        "--category",
+        "project_facts",
+        "--tag",
+        "release",
+        "--passage-chars",
+        "6",
+        "--passage-overlap",
+        "1",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let hits = stdout_json(&out);
+    let hits = hits.as_array().expect("passage --json 应为顶层数组");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["doc_id"], "owner");
+    assert_eq!(hits[0]["category"], "project_facts");
+    let start = hits[0]["byte_start"].as_u64().unwrap() as usize;
+    let end = hits[0]["byte_end"].as_u64().unwrap() as usize;
+    let passage = hits[0]["passage"].as_str().unwrap();
+    assert_eq!(passage, &full[start..end]);
+    assert!(hits[0]["score"].as_f64().unwrap() > 0.0);
+    assert!(hits[0]["bm25_score"].as_f64().unwrap() > 0.0);
+    assert!(passage.contains("项目负责人"));
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "passage",
+        "项目负责人",
+        "--namespace",
+        "default",
+        "--top-k",
+        "1",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let namespaced = stdout_json(&out);
+    assert_eq!(namespaced.as_array().unwrap().len(), 1);
+    assert_eq!(namespaced[0]["namespace"], "default");
+
+    // 过滤条件不满足时是成功的空数组，不是错误或放宽条件。
+    for filter in ["--tag", "--category"] {
+        let value = if filter == "--tag" { "missing" } else { "lore" };
+        let out = agfm(&["-w", w, "--json", "passage", "项目负责人", filter, value]);
+        assert!(out.status.success(), "stderr={}", stderr_text(&out));
+        assert!(stdout_json(&out).as_array().unwrap().is_empty());
+    }
+
+    // 人类可读输出同样给出文档、分类、命名空间与可回查的字节区间。
+    let out = agfm(&[
+        "-w",
+        w,
+        "passage",
+        "项目负责人",
+        "--category",
+        "project_facts",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let text = stdout_text(&out);
+    assert!(text.contains("owner"), "{text}");
+    assert!(text.contains("project_facts"), "{text}");
+    assert!(text.contains("bytes 0..27"), "{text}");
+    assert!(text.contains(full), "{text}");
+
+    // 参数由核心校验：0 窗口、重叠不小于窗口都不写入且返回普通错误。
+    for args in [
+        vec!["--passage-chars", "0"],
+        vec!["--passage-chars", "6", "--passage-overlap", "6"],
+    ] {
+        let mut command = vec!["-w", w, "--json", "passage", "项目负责人"];
+        command.extend(args);
+        let out = agfm(&command);
+        assert_eq!(out.status.code(), Some(1));
+        let error = stdout_json(&out);
+        assert_eq!(error["ok"], false);
+    }
+
+    // 已软归档内容默认不命中，显式 --include-archived 才返回。
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "knowledge",
+        "update",
+        "owner",
+        "--archive",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    let out = agfm(&["-w", w, "--json", "passage", "项目负责人"]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert!(stdout_json(&out).as_array().unwrap().is_empty());
+    let out = agfm(&[
+        "-w",
+        w,
+        "--json",
+        "passage",
+        "项目负责人",
+        "--include-archived",
+    ]);
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert_eq!(stdout_json(&out)[0]["doc_id"], "owner");
+}
