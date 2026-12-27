@@ -119,9 +119,9 @@ my_workspace/
   `<workspace>/quota_policy.json` 成功再改内存，下次同选项打开若文件存在则优先于 `Config.quotas`；损坏文件拒绝打开
   （`Corrupt` / 非法限额 `Config`），未启用时忽略文件。该根文件归 `workspace_usage().by_area["metadata"]`。
   `quota_policy` / `quota_usage` 可读取当前策略与知识 + Episode 用量；
-  协议 v5 的 `get_quota` / `set_quota_policy` 暴露相同语义。
+  协议 v6 的 `get_quota` / `set_quota_policy` 暴露相同语义。
   `workspace_usage()` 另行递归统计整个 workspace 常规文件的逻辑字节（含检查点副本与事务残留，按 13 个固定区域），
-  是只读观测 / 非全局配额；协议 v5 的 `get_workspace_usage` 与 CLI `agfm usage` 返回同一快照，`get_quota` 仍只覆盖知识 + Episode。
+  是只读观测 / 非全局配额；协议 v6 的 `get_workspace_usage` 与 CLI `agfm usage` 返回同一快照，`get_quota` 仍只覆盖知识 + Episode。
 - 批量写 / 删（0.8，未发布）`MemoryHub::write_batch` 接受知识写入、Episode 记录、概念 upsert、关系 relate，以及按 ID 删除
   知识 / Episode / 概念 / 关系：批前把 `knowledge/`、`episodes/` 与 `graph/` 完整复制到
   `.agfm-batch-tx/<id>/backup`（清单 v2），写 `preparing` 清单后再改 live；全部成功写 `committed` 并清备份，任一条失败则恢复
@@ -130,7 +130,7 @@ my_workspace/
   旧 v1 清单仍按 knowledge / episodes 两个旧目标恢复，不触碰 graph。回滚 / 重载失败会让 `MemoryHub` 进入 poisoned。
   `doctor` 把 `.agfm-batch-tx` 残留报告为 `transactions` 问题。这个事务不覆盖上下文、归档、审计、快照、决策、行为、
   检查点或其它 Store；每次批操作复制三个目录，成本与目录大小同量级。令牌作用域 `MemorySession::write_batch` 仍只支持
-  知识 / Episode，批次内图操作返回 `PermissionDenied`；协议 v5 也尚未暴露图 batch。
+  知识 / Episode，批次内图操作返回 `PermissionDenied`；协议 v6 的 `write_batch` 已暴露图操作（仅全权句柄）。
 - poisoned（0.6 引入、0.8 补齐 `close`）：恢复 / 清空 / 批量事务回滚失败后，所有改变状态的 API 都返回错误直到 drop 后重新 `open`；
   只读查询、统计与 `doctor` 仍可用于诊断。`close()` 在 poisoned 状态下也返回错误，不应用它代替重新打开。
 
@@ -216,8 +216,8 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **250** 项测试：core 239 项（56 个单元测试 + 173 个集成测试 + 10 个文档编译测试）
-加独立协议 crate 11 项（9 个集成测试 + 2 个文档编译测试）。文档测试以 `no_run` 只编译不执行，
+当前 workspace 共 **251** 项测试：core 239 项（56 个单元测试 + 173 个集成测试 + 10 个文档编译测试）
+加独立协议 crate 12 项（10 个集成测试 + 2 个文档编译测试）。文档测试以 `no_run` 只编译不执行，
 嵌入的是真实 README / 协议 / 使用手册 / 运行数据 Markdown，避免示例与 API 漂移。
 各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见

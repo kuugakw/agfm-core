@@ -13,23 +13,24 @@ use std::fmt;
 use std::path::Path;
 
 use agfm_core::{
-    ArchivalStats, ArchiveCategory, BatchReport, BatchWrite, CoarseType, Config, ContextInfo,
-    Episode, EpisodeHit, EpisodeParticipantRole, EpisodeRequest, EpisodeSearchOptions, Evidence,
-    KnowledgeDoc, MemoryBranch, MemoryCheckpoint, MemoryError, MemoryHub, MemoryRestoreOptions,
-    MemoryRestoreReport, NamespaceInfo, Provenance, QuotaPolicy, QuotaUsage, RememberRequest,
-    RememberResult, RiskLevel, SearchHit, SearchMode, SearchOptions, StageOptions, StagingRecord,
-    VerifyStatus,
+    ArchivalStats, ArchiveCategory, BatchReport, BatchWrite, CoarseType, ConceptRequest, Config,
+    ContextInfo, Episode, EpisodeHit, EpisodeParticipantRole, EpisodeRequest, EpisodeSearchOptions,
+    Evidence, KnowledgeDoc, MemoryBranch, MemoryCheckpoint, MemoryError, MemoryHub,
+    MemoryRestoreOptions, MemoryRestoreReport, NamespaceInfo, Provenance, QuotaPolicy, QuotaUsage,
+    RelationRequest, RememberRequest, RememberResult, RiskLevel, SearchHit, SearchMode,
+    SearchOptions, StageOptions, StagingRecord, VerifyStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前 JSON 线协议版本（v5）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
+/// 当前 JSON 线协议版本（v6）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
 ///
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
 /// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测；
-/// v4 增加 `get_workspace_usage`，读取整个 workspace 的只读占用快照；v5 为 `write_batch` 增加删除知识 / Episode 的操作。
+/// v4 增加 `get_workspace_usage`，读取整个 workspace 的只读占用快照；v5 为 `write_batch` 增加删除知识 / Episode 的操作；
+/// v6 为 `write_batch` 增加概念图操作（概念 upsert / 删除、关系 relate / unrelate）。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// 引擎边界的稳定错误码；适合程序分支。`message` 只供日志 / 人读，不保证跨版本稳定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -453,8 +454,8 @@ impl RecordEpisodeParams {
     }
 }
 
-/// `write_batch` 中的一条操作；JSON 使用内部标签 `op`
-/// （`remember` / `record_episode` / `remove_knowledge` / `remove_episode`）。
+/// `write_batch` 中的一条操作；JSON 使用内部标签 `op`（`remember` / `record_episode` /
+/// `remove_knowledge` / `remove_episode` / `upsert_concept` / `relate` / `remove_concept` / `unrelate`）。
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -479,6 +480,26 @@ pub enum BatchWriteParams {
         /// 要删除的 Episode ID。
         params: RemoveEpisodeParams,
     },
+    /// 创建或替换一个概念（v6 新增）。
+    UpsertConcept {
+        /// 概念参数。
+        params: UpsertConceptParams,
+    },
+    /// 新增或更新一条概念关系（v6 新增）。
+    Relate {
+        /// 关系参数。
+        params: RelateParams,
+    },
+    /// 删除一个概念并级联删除其关系（v6 新增）；`removed:false` 表示不存在。
+    RemoveConcept {
+        /// 要删除的概念 ID。
+        params: RemoveConceptParams,
+    },
+    /// 删除一条关系（v6 新增）；`removed:false` 表示不存在。
+    Unrelate {
+        /// 要删除的关系 ID。
+        params: UnrelateParams,
+    },
 }
 
 /// `write_batch` 中 `remove_knowledge` 的参数（v5 新增）。
@@ -495,7 +516,88 @@ pub struct RemoveEpisodeParams {
     pub episode_id: String,
 }
 
-/// `write_batch` 的参数（v2 新增，v5 扩展可删除）；`writes` 必填，可以是空数组（不落盘）。
+fn default_graph_namespace() -> String {
+    "default".to_string()
+}
+
+fn default_relation_weight() -> f64 {
+    1.0
+}
+
+/// `write_batch` 中 `upsert_concept` 的参数（v6 新增）；程序化构造和 JSON 都省略空别名 / 描述即可。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpsertConceptParams {
+    /// 稳定概念 ID。
+    pub concept_id: String,
+    /// 主名称。
+    pub name: String,
+    /// 目标命名空间；缺省 `"default"`。
+    #[serde(default = "default_graph_namespace")]
+    pub namespace: String,
+    /// 别名列表；缺省空。
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// 可选描述。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+impl UpsertConceptParams {
+    fn into_request(self) -> ConceptRequest {
+        ConceptRequest {
+            concept_id: self.concept_id,
+            name: self.name,
+            namespace: self.namespace,
+            aliases: self.aliases,
+            description: self.description,
+        }
+    }
+}
+
+/// `write_batch` 中 `relate` 的参数（v6 新增）；`from` / `to` 是概念 ID。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RelateParams {
+    /// 起点概念 ID。
+    pub from: String,
+    /// 终点概念 ID。
+    pub to: String,
+    /// 关系类型。
+    pub kind: String,
+    /// 关联强度 `(0, 1]`；缺省 1.0。
+    #[serde(default = "default_relation_weight")]
+    pub weight: f64,
+    /// 可选备注。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl RelateParams {
+    fn into_request(self) -> RelationRequest {
+        RelationRequest {
+            from: self.from,
+            to: self.to,
+            kind: self.kind,
+            weight: self.weight,
+            note: self.note,
+        }
+    }
+}
+
+/// `write_batch` 中 `remove_concept` 的参数（v6 新增）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveConceptParams {
+    /// 精确概念 ID。
+    pub concept_id: String,
+}
+
+/// `write_batch` 中 `unrelate` 的参数（v6 新增）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnrelateParams {
+    /// 精确关系 ID。
+    pub relation_id: String,
+}
+
+/// `write_batch` 的参数（v2 新增，v5 扩展可删除，v6 扩展概念图）；`writes` 必填，可以是空数组（不落盘）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WriteBatchParams {
     /// 按顺序执行的批量写操作。
@@ -518,6 +620,16 @@ impl WriteBatchParams {
                 },
                 BatchWriteParams::RemoveEpisode { params } => BatchWrite::RemoveEpisode {
                     episode_id: params.episode_id,
+                },
+                BatchWriteParams::UpsertConcept { params } => {
+                    BatchWrite::UpsertConcept(params.into_request())
+                }
+                BatchWriteParams::Relate { params } => BatchWrite::Relate(params.into_request()),
+                BatchWriteParams::RemoveConcept { params } => BatchWrite::RemoveConcept {
+                    concept_id: params.concept_id,
+                },
+                BatchWriteParams::Unrelate { params } => BatchWrite::Unrelate {
+                    relation_id: params.relation_id,
                 },
             })
             .collect()
@@ -846,7 +958,9 @@ pub enum EngineReply {
         hits: Vec<EpisodeHit>,
     },
     /// v2 的批量操作结果；只在整批核心提交成功后返回。v5 起 `report.outcomes` 还可能是
-    /// `knowledge_removed { doc_id, removed }` 或 `episode_removed { episode_id, removed }`。
+    /// `knowledge_removed { doc_id, removed }` / `episode_removed { episode_id, removed }`；v6 起还可能是
+    /// `concept_upserted { concept }` / `relation_related { relation }` /
+    /// `concept_removed { concept_id, removed }` / `relation_unrelated { relation_id, removed }`。
     BatchWritten {
         /// 与输入同序的批量写报告。
         report: BatchReport,
@@ -1175,7 +1289,9 @@ impl EngineMemory {
 /// `remember` / `recall` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` /
 /// `record_episode` / `search_episodes`，以及逐项预检的 `write_batch`。每次执行都通过核心
 /// [`agfm_core::MemorySession`] 重新校验权利与命名空间，保留核心的审计与隐藏计数语义；协议结果只返回允许的
-/// 命中，不暴露 `hidden`。批次预检覆盖每项写入 / 删除，整批预检失败时不会进入核心事务或产生部分写入。
+/// 命中，不暴露 `hidden`。批次预检覆盖每项知识与 Episode 写入 / 删除，整批预检失败时不会进入核心事务或产生部分写入；
+/// v6 新增的图 batch 操作经此受限句柄提交时由核心 `MemorySession::write_batch` 返回 `permission_denied`
+/// （不绕过作用域；图可用原生受限会话的单条方法）。
 ///
 /// 这是**协议命令层的权限边界**，不是操作系统沙箱 / 进程隔离：令牌字符串由宿主持有，句柄仍独占 workspace 锁。
 /// 宿主管理命令（`status` / 配额 / workspace 占用 / `stage` / `archive` / 命名空间 / 上下文 / 检查点等）在此句柄下
@@ -1211,7 +1327,7 @@ impl ScopedEngineMemory {
             .map_err(EngineError::from)
     }
 
-    /// 执行一条类型化命令；只接受令牌作用域内的知识与 Episode 单条命令及 `write_batch`。
+    /// 执行一条类型化命令；只接受令牌作用域内的知识与 Episode 单条命令及知识 / Episode `write_batch`。
     pub fn execute(&mut self, command: EngineCommand) -> Result<EngineReply, EngineError> {
         let reply = match command {
             EngineCommand::Remember { params } => {

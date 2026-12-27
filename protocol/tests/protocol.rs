@@ -38,7 +38,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let dir = tempfile::tempdir().unwrap();
     let mut engine = EngineMemory::open(dir.path()).unwrap();
 
-    let status = ok_result(&mut engine, json!({"protocol_version": 5, "op": "status"}));
+    let status = ok_result(&mut engine, json!({"protocol_version": 6, "op": "status"}));
     assert_eq!(status["kind"], "status");
     assert_eq!(status["stats"]["memory_checkpoints"], 0);
     assert_eq!(status["stats"]["memory_branch"], "main");
@@ -47,7 +47,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let staged = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "stage",
+            "protocol_version": 6, "op": "stage",
             "params": {"kind": "action", "content": "打开设置页", "source": "protocol"}
         }),
     );
@@ -55,14 +55,14 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     assert_eq!(staged["record"]["content"], "打开设置页");
 
     // 没有 params 的 archive 等同于全部归档；serde default 必须工作。
-    let archived = ok_result(&mut engine, json!({"protocol_version": 5, "op": "archive"}));
+    let archived = ok_result(&mut engine, json!({"protocol_version": 6, "op": "archive"}));
     assert_eq!(archived["kind"], "archived");
     assert_eq!(archived["stats"]["archived"], 1);
 
     let namespace = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "create_namespace", "params": {"name": "alpha"}
+            "protocol_version": 6, "op": "create_namespace", "params": {"name": "alpha"}
         }),
     );
     assert_eq!(namespace["kind"], "namespace_created");
@@ -71,7 +71,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let remembered = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {
                 "text": "alpha 默认端口是 7000",
                 "category": "project_facts",
@@ -93,7 +93,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let conflict = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {
                 "text": "alpha 默认端口是 7001",
                 "category": "project_facts",
@@ -107,7 +107,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let recalled = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "recall",
+            "protocol_version": 6, "op": "recall",
             "params": {"query": "默认端口", "top_k": 3, "namespace": "alpha"}
         }),
     );
@@ -118,7 +118,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let fetched = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "alpha_port"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "alpha_port"}
         }),
     );
     assert_eq!(fetched["kind"], "knowledge");
@@ -126,7 +126,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let missing = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "missing"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "missing"}
         }),
     );
     assert!(missing["doc"].is_null());
@@ -134,7 +134,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let listed = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "list_knowledge",
+            "protocol_version": 6, "op": "list_knowledge",
             "params": {"category": "project_facts"}
         }),
     );
@@ -144,7 +144,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let confirmed = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "confirm_knowledge", "params": {"doc_id": "alpha_port"}
+            "protocol_version": 6, "op": "confirm_knowledge", "params": {"doc_id": "alpha_port"}
         }),
     );
     assert_eq!(confirmed["kind"], "knowledge_confirmed");
@@ -154,7 +154,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let episode = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "record_episode",
+            "protocol_version": 6, "op": "record_episode",
             "params": {
                 "occurred_at": 10,
                 "summary": "用户把部署窗口改到周三",
@@ -175,7 +175,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let episodes = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "search_episodes",
+            "protocol_version": 6, "op": "search_episodes",
             "params": {"query": "部署窗口", "namespace": "alpha"}
         }),
     );
@@ -186,7 +186,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let added = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "context_add",
+            "protocol_version": 6, "op": "context_add",
             "params": {"text": "部署前检查清单", "source": "protocol"}
         }),
     );
@@ -197,7 +197,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let cleared = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "context_clear", "params": {"snapshot": false}
+            "protocol_version": 6, "op": "context_clear", "params": {"snapshot": false}
         }),
     );
     assert_eq!(cleared["kind"], "context_cleared");
@@ -207,7 +207,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let base = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "checkpoint_create",
+            "protocol_version": 6, "op": "checkpoint_create",
             "params": {"name": "before_deploy", "message": "部署前完整记忆"}
         }),
     );
@@ -223,21 +223,21 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "检查点之后的新事实", "category": "lore", "doc_id": "after"}
         }),
     );
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "create_namespace", "params": {"name": "after_checkpoint"}
+            "protocol_version": 6, "op": "create_namespace", "params": {"name": "after_checkpoint"}
         }),
     );
 
     let restored = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "checkpoint_restore",
+            "protocol_version": 6, "op": "checkpoint_restore",
             "params": {"target": base_id}
         }),
     );
@@ -259,21 +259,21 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let after_restore = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "after"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "after"}
         }),
     );
     assert!(after_restore["doc"].is_null());
     let kept = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "alpha_port"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "alpha_port"}
         }),
     );
     assert_eq!(kept["doc"]["text"], "alpha 默认端口是 7000");
 
     let branches = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "checkpoint_branches"}),
+        json!({"protocol_version": 6, "op": "checkpoint_branches"}),
     );
     assert_eq!(branches["kind"], "branches_listed");
     assert_eq!(branches["active_branch"], "main");
@@ -281,7 +281,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let forked = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "checkpoint_restore",
+            "protocol_version": 6, "op": "checkpoint_restore",
             "params": {"target": "before_deploy", "branch": "what-if", "save_current": false}
         }),
     );
@@ -293,14 +293,14 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "what-if 分支的新事实", "category": "lore", "doc_id": "fork_fact"}
         }),
     );
     let fork_checkpoint = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "checkpoint_create", "params": {"name": "fork_base"}
+            "protocol_version": 6, "op": "checkpoint_create", "params": {"name": "fork_base"}
         }),
     );
     assert_eq!(fork_checkpoint["checkpoint"]["branch"], "what-if");
@@ -311,14 +311,14 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
 
     let listed = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "checkpoint_list"}),
+        json!({"protocol_version": 6, "op": "checkpoint_list"}),
     );
     assert_eq!(listed["kind"], "checkpoints_listed");
     assert_eq!(listed["checkpoints"].as_array().unwrap().len(), 3);
 
     let branches = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "checkpoint_branches"}),
+        json!({"protocol_version": 6, "op": "checkpoint_branches"}),
     );
     assert_eq!(branches["active_branch"], "what-if");
     let records = branches["branches"].as_array().unwrap();
@@ -338,7 +338,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let mut reopened = EngineMemory::open(dir.path()).unwrap();
     let status = ok_result(
         &mut reopened,
-        json!({"protocol_version": 5, "op": "status"}),
+        json!({"protocol_version": 6, "op": "status"}),
     );
     assert_eq!(status["stats"]["memory_checkpoints"], 3);
     assert_eq!(status["stats"]["memory_branches"], 2);
@@ -346,7 +346,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let fork_fact = ok_result(
         &mut reopened,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "fork_fact"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "fork_fact"}
         }),
     );
     assert_eq!(fork_fact["doc"]["text"], "what-if 分支的新事实");
@@ -354,7 +354,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let deleted_base = ok_result(
         &mut reopened,
         json!({
-            "protocol_version": 5, "op": "checkpoint_delete",
+            "protocol_version": 6, "op": "checkpoint_delete",
             "params": {"checkpoint_id": "ckpt_missing"}
         }),
     );
@@ -363,7 +363,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     let protected = call(
         &mut reopened,
         json!({
-            "protocol_version": 5, "op": "checkpoint_delete", "params": {"checkpoint_id": base_id}
+            "protocol_version": 6, "op": "checkpoint_delete", "params": {"checkpoint_id": base_id}
         }),
     );
     assert_eq!(protected["ok"], false);
@@ -377,14 +377,14 @@ fn malformed_versions_and_semantic_errors_use_stable_codes_without_mutation() {
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "必须保留", "category": "lore", "doc_id": "keep"}
         }),
     );
 
     let malformed = engine.execute_json("{");
     let reply: Value = serde_json::from_str(&malformed).unwrap();
-    assert_eq!(reply["protocol_version"], 5);
+    assert_eq!(reply["protocol_version"], 6);
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["error"]["code"], "invalid_command");
 
@@ -395,25 +395,25 @@ fn malformed_versions_and_semantic_errors_use_stable_codes_without_mutation() {
     assert_eq!(
         error_code(
             &mut engine,
-            json!({"protocol_version": "5", "op": "status"})
+            json!({"protocol_version": "6", "op": "status"})
         ),
         "invalid_command"
     );
     assert_eq!(
-        error_code(&mut engine, json!({"protocol_version": 6, "op": "status"})),
+        error_code(&mut engine, json!({"protocol_version": 7, "op": "status"})),
         "unsupported_protocol_version"
     );
     assert_eq!(
         error_code(
             &mut engine,
-            json!({"protocol_version": 5, "op": "no_such_op"})
+            json!({"protocol_version": 6, "op": "no_such_op"})
         ),
         "invalid_command"
     );
     assert_eq!(
         error_code(
             &mut engine,
-            json!({"protocol_version": 5, "op": "stage", "params": {"kind": "action"}})
+            json!({"protocol_version": 6, "op": "stage", "params": {"kind": "action"}})
         ),
         "invalid_command"
     );
@@ -421,7 +421,7 @@ fn malformed_versions_and_semantic_errors_use_stable_codes_without_mutation() {
         error_code(
             &mut engine,
             json!({
-                "protocol_version": 5, "op": "recall", "params": {"query": "必须保留", "top_k": 0}
+                "protocol_version": 6, "op": "recall", "params": {"query": "必须保留", "top_k": 0}
             })
         ),
         "invalid_input"
@@ -430,7 +430,7 @@ fn malformed_versions_and_semantic_errors_use_stable_codes_without_mutation() {
         error_code(
             &mut engine,
             json!({
-                "protocol_version": 5, "op": "remember",
+                "protocol_version": 6, "op": "remember",
                 "params": {"text": "   ", "category": "lore"}
             })
         ),
@@ -440,7 +440,7 @@ fn malformed_versions_and_semantic_errors_use_stable_codes_without_mutation() {
         error_code(
             &mut engine,
             json!({
-                "protocol_version": 5, "op": "checkpoint_restore",
+                "protocol_version": 6, "op": "checkpoint_restore",
                 "params": {"target": "missing"}
             })
         ),
@@ -450,11 +450,11 @@ fn malformed_versions_and_semantic_errors_use_stable_codes_without_mutation() {
     let kept = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "keep"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "keep"}
         }),
     );
     assert_eq!(kept["doc"]["text"], "必须保留");
-    let status = ok_result(&mut engine, json!({"protocol_version": 5, "op": "status"}));
+    let status = ok_result(&mut engine, json!({"protocol_version": 6, "op": "status"}));
     assert_eq!(status["stats"]["knowledge_docs"], 1);
     assert_eq!(status["stats"]["memory_checkpoints"], 0);
     assert_eq!(status["stats"]["memory_branch"], "main");
@@ -535,7 +535,7 @@ fn typed_execute_and_wire_encoding_share_the_same_contract() {
     })
     .unwrap();
     let encoded_value: Value = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(encoded_value["protocol_version"], 5);
+    assert_eq!(encoded_value["protocol_version"], 6);
     let reply = call(&mut engine, encoded_value);
     assert_eq!(reply["result"]["namespace"]["name"], "encoded");
 
@@ -568,7 +568,7 @@ fn typed_execute_and_wire_encoding_share_the_same_contract() {
     let reply = call(
         &mut limited,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "这条知识会超过很小的单条字节配额"}
         }),
     );
@@ -585,17 +585,17 @@ fn envelope_parser_rejects_forged_responses_and_handle_owns_the_lock() {
     let dir = tempfile::tempdir().unwrap();
     let mut engine = EngineMemory::open(dir.path()).unwrap();
 
-    let success = engine.execute_json(r#"{"protocol_version":5,"op":"status"}"#);
+    let success = engine.execute_json(r#"{"protocol_version":6,"op":"status"}"#);
     let result = EngineMemory::parse_envelope(&success).unwrap();
     assert_eq!(result["kind"], "status");
 
     let failure = engine
-        .execute_json(r#"{"protocol_version":5,"op":"recall","params":{"query":"x","top_k":0}}"#);
+        .execute_json(r#"{"protocol_version":6,"op":"recall","params":{"query":"x","top_k":0}}"#);
     let error = EngineMemory::parse_envelope(&failure).unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
 
     let wrong_version = EngineMemory::parse_envelope(
-        r#"{"protocol_version":6,"ok":true,"result":{"kind":"status"}}"#,
+        r#"{"protocol_version":7,"ok":true,"result":{"kind":"status"}}"#,
     )
     .unwrap_err();
     assert_eq!(
@@ -603,17 +603,17 @@ fn envelope_parser_rejects_forged_responses_and_handle_owns_the_lock() {
         "unsupported_protocol_version"
     );
 
-    let forged = EngineMemory::parse_envelope(r#"{"protocol_version":5,"ok":true}"#).unwrap_err();
+    let forged = EngineMemory::parse_envelope(r#"{"protocol_version":6,"ok":true}"#).unwrap_err();
     assert_eq!(error_code_from(&forged), "invalid_response");
     let bad_json = EngineMemory::parse_envelope("{").unwrap_err();
     assert_eq!(error_code_from(&bad_json), "invalid_response");
     let dual = EngineMemory::parse_envelope(
-        r#"{"protocol_version":5,"ok":true,"result":{},"error":{"code":"io","message":"x"}}"#,
+        r#"{"protocol_version":6,"ok":true,"result":{},"error":{"code":"io","message":"x"}}"#,
     )
     .unwrap_err();
     assert_eq!(error_code_from(&dual), "invalid_response");
     let forged_error = EngineMemory::parse_envelope(
-        r#"{"protocol_version":5,"ok":false,"error":{"code":"made_up","message":"x"}}"#,
+        r#"{"protocol_version":6,"ok":false,"error":{"code":"made_up","message":"x"}}"#,
     )
     .unwrap_err();
     assert_eq!(error_code_from(&forged_error), "invalid_response");
@@ -627,7 +627,7 @@ fn envelope_parser_rejects_forged_responses_and_handle_owns_the_lock() {
     let mut reopened = EngineMemory::open(dir.path()).unwrap();
     let reply = call(
         &mut reopened,
-        json!({"protocol_version": 5, "op": "status"}),
+        json!({"protocol_version": 6, "op": "status"}),
     );
     assert_eq!(reply["ok"], true);
 }
@@ -640,7 +640,7 @@ fn protocol_v2_write_batch_exposes_core_batch_and_rolls_back_on_error() {
     let reply = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "write_batch",
+            "protocol_version": 6, "op": "write_batch",
             "params": {"writes": [
                 {"op": "remember", "params": {"text": "批内知识一", "doc_id": "wb1", "category": "lore"}},
                 {"op": "record_episode", "params": {"occurred_at": 10, "summary": "批内事件", "episode_id": "we1"}},
@@ -660,7 +660,7 @@ fn protocol_v2_write_batch_exposes_core_batch_and_rolls_back_on_error() {
     let fetched = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "wb1"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "wb1"}
         }),
     );
     assert_eq!(fetched["doc"]["text"], "批内知识一");
@@ -668,7 +668,7 @@ fn protocol_v2_write_batch_exposes_core_batch_and_rolls_back_on_error() {
     let failed = call(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "write_batch",
+            "protocol_version": 6, "op": "write_batch",
             "params": {"writes": [
                 {"op": "remember", "params": {"text": "应被回滚", "doc_id": "wb_rollback", "category": "rollback_scope"}},
                 {"op": "record_episode", "params": {"occurred_at": 20, "summary": "坏因果", "episode_id": "we_bad", "caused_by": ["missing"]}}
@@ -680,35 +680,35 @@ fn protocol_v2_write_batch_exposes_core_batch_and_rolls_back_on_error() {
     let rolled_back = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "wb_rollback"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "wb_rollback"}
         }),
     );
     assert!(rolled_back["doc"].is_null());
     let kept = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "wb2"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "wb2"}
         }),
     );
     assert_eq!(kept["doc"]["text"], "批内知识二");
 
     let empty = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "write_batch", "params": {"writes": []}}),
+        json!({"protocol_version": 6, "op": "write_batch", "params": {"writes": []}}),
     );
     assert_eq!(empty["kind"], "batch_written");
     assert!(empty["report"]["outcomes"].as_array().unwrap().is_empty());
     assert_eq!(
         error_code(
             &mut engine,
-            json!({"protocol_version": 5, "op": "write_batch", "params": {}})
+            json!({"protocol_version": 6, "op": "write_batch", "params": {}})
         ),
         "invalid_command"
     );
     let v1 = call(&mut engine, json!({"protocol_version": 1, "op": "status"}));
     assert_eq!(v1["ok"], false);
     assert_eq!(v1["error"]["code"], "unsupported_protocol_version");
-    assert_eq!(v1["protocol_version"], 5);
+    assert_eq!(v1["protocol_version"], 6);
 }
 
 #[test]
@@ -718,7 +718,7 @@ fn protocol_v5_write_batch_can_remove_knowledge_and_episodes() {
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "write_batch",
+            "protocol_version": 6, "op": "write_batch",
             "params": {"writes": [
                 {"op": "remember", "params": {"text": "待删知识", "doc_id": "pk_del", "category": "lore"}},
                 {"op": "remember", "params": {"text": "保留知识", "doc_id": "pk_keep", "category": "lore"}},
@@ -731,7 +731,7 @@ fn protocol_v5_write_batch_can_remove_knowledge_and_episodes() {
     let removed = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "write_batch",
+            "protocol_version": 6, "op": "write_batch",
             "params": {"writes": [
                 {"op": "remove_knowledge", "params": {"doc_id": "pk_del"}},
                 {"op": "remove_episode", "params": {"episode_id": "pe_del"}},
@@ -764,7 +764,7 @@ fn protocol_v5_write_batch_can_remove_knowledge_and_episodes() {
     let failed = call(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "write_batch",
+            "protocol_version": 6, "op": "write_batch",
             "params": {"writes": [
                 {"op": "remove_knowledge", "params": {"doc_id": "pk_keep"}},
                 {"op": "remember", "params": {"text": "", "doc_id": "invalid", "category": "lore"}}
@@ -778,11 +778,11 @@ fn protocol_v5_write_batch_can_remove_knowledge_and_episodes() {
 
     let old = call(
         &mut engine,
-        json!({"protocol_version": 4, "op": "write_batch", "params": {"writes": []}}),
+        json!({"protocol_version": 5, "op": "write_batch", "params": {"writes": []}}),
     );
     assert_eq!(old["ok"], false);
     assert_eq!(old["error"]["code"], "unsupported_protocol_version");
-    assert_eq!(old["protocol_version"], 5);
+    assert_eq!(old["protocol_version"], 6);
 }
 
 #[test]
@@ -792,7 +792,7 @@ fn protocol_v3_reads_and_replaces_quota_policy_and_reports_usage() {
 
     let initial = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "get_quota"}),
+        json!({"protocol_version": 6, "op": "get_quota"}),
     );
     assert_eq!(initial["kind"], "quota");
     assert!(initial["policy"]["max_record_bytes"].is_null());
@@ -801,20 +801,20 @@ fn protocol_v3_reads_and_replaces_quota_policy_and_reports_usage() {
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "配额观测知识", "doc_id": "quota_k", "category": "lore"}
         }),
     );
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "record_episode",
+            "protocol_version": 6, "op": "record_episode",
             "params": {"occurred_at": 1, "summary": "配额观测事件", "episode_id": "quota_e"}
         }),
     );
     let before = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "get_quota"}),
+        json!({"protocol_version": 6, "op": "get_quota"}),
     );
     let usage = &before["usage"];
     assert_eq!(usage["knowledge_docs_by_namespace"]["default"], 1);
@@ -828,7 +828,7 @@ fn protocol_v3_reads_and_replaces_quota_policy_and_reports_usage() {
     let set = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "set_quota_policy",
+            "protocol_version": 6, "op": "set_quota_policy",
             "params": {"policy": {"max_total_record_bytes": total, "max_batch_operations": 1}}
         }),
     );
@@ -841,7 +841,7 @@ fn protocol_v3_reads_and_replaces_quota_policy_and_reports_usage() {
     let blocked = call(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "超限新增", "doc_id": "quota_blocked", "category": "lore"}
         }),
     );
@@ -849,14 +849,14 @@ fn protocol_v3_reads_and_replaces_quota_policy_and_reports_usage() {
     assert_eq!(blocked["error"]["code"], "quota_exceeded");
     let after_blocked = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "get_quota"}),
+        json!({"protocol_version": 6, "op": "get_quota"}),
     );
     assert_eq!(after_blocked["usage"]["total_record_bytes"], total);
 
     let invalid = call(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "set_quota_policy",
+            "protocol_version": 6, "op": "set_quota_policy",
             "params": {"policy": {"max_record_bytes": 0}}
         }),
     );
@@ -865,21 +865,21 @@ fn protocol_v3_reads_and_replaces_quota_policy_and_reports_usage() {
     // 非法策略不改变当前策略。
     let kept = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "get_quota"}),
+        json!({"protocol_version": 6, "op": "get_quota"}),
     );
     assert_eq!(kept["policy"]["max_total_record_bytes"], total);
     assert_eq!(kept["policy"]["max_batch_operations"], 1);
 
     let unlimited = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "set_quota_policy", "params": {"policy": {}}}),
+        json!({"protocol_version": 6, "op": "set_quota_policy", "params": {"policy": {}}}),
     );
     assert!(unlimited["policy"]["max_total_record_bytes"].is_null());
     assert!(unlimited["policy"]["max_batch_operations"].is_null());
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "重置后新增", "doc_id": "quota_after_reset", "category": "lore"}
         }),
     );
@@ -887,14 +887,14 @@ fn protocol_v3_reads_and_replaces_quota_policy_and_reports_usage() {
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "set_quota_policy",
+            "protocol_version": 6, "op": "set_quota_policy",
             "params": {"policy": {"max_batch_operations": 1}}
         }),
     );
     let batch_blocked = call(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "write_batch",
+            "protocol_version": 6, "op": "write_batch",
             "params": {"writes": [
                 {"op": "remember", "params": {"text": "批量一", "doc_id": "quota_b1", "category": "batch"}},
                 {"op": "remember", "params": {"text": "批量二", "doc_id": "quota_b2", "category": "batch"}}
@@ -906,14 +906,14 @@ fn protocol_v3_reads_and_replaces_quota_policy_and_reports_usage() {
     let b1 = ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "get_knowledge", "params": {"doc_id": "quota_b1"}
+            "protocol_version": 6, "op": "get_knowledge", "params": {"doc_id": "quota_b1"}
         }),
     );
     assert!(b1["doc"].is_null());
     let v2 = call(&mut engine, json!({"protocol_version": 2, "op": "status"}));
     assert_eq!(v2["ok"], false);
     assert_eq!(v2["error"]["code"], "unsupported_protocol_version");
-    assert_eq!(v2["protocol_version"], 5);
+    assert_eq!(v2["protocol_version"], 6);
 }
 
 #[test]
@@ -922,7 +922,7 @@ fn protocol_v5_reports_workspace_usage_across_all_areas() {
     let mut engine = EngineMemory::open(dir.path()).unwrap();
     let initial = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "get_workspace_usage"}),
+        json!({"protocol_version": 6, "op": "get_workspace_usage"}),
     );
     assert_eq!(initial["kind"], "workspace_usage");
     let initial_usage = &initial["usage"];
@@ -942,27 +942,27 @@ fn protocol_v5_reports_workspace_usage_across_all_areas() {
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "占用观测知识", "doc_id": "usage_k", "category": "lore"}
         }),
     );
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "record_episode",
+            "protocol_version": 6, "op": "record_episode",
             "params": {"occurred_at": 1, "summary": "占用观测事件", "episode_id": "usage_e"}
         }),
     );
     ok_result(
         &mut engine,
         json!({
-            "protocol_version": 5, "op": "checkpoint_create",
+            "protocol_version": 6, "op": "checkpoint_create",
             "params": {"name": "usage_snapshot", "message": "占用观测检查点"}
         }),
     );
     let after = ok_result(
         &mut engine,
-        json!({"protocol_version": 5, "op": "get_workspace_usage"}),
+        json!({"protocol_version": 6, "op": "get_workspace_usage"}),
     );
     let usage = &after["usage"];
     let areas = usage["by_area"].as_object().unwrap();
@@ -981,11 +981,75 @@ fn protocol_v5_reports_workspace_usage_across_all_areas() {
 
     let v4 = call(
         &mut engine,
-        json!({"protocol_version": 4, "op": "get_workspace_usage"}),
+        json!({"protocol_version": 5, "op": "get_workspace_usage"}),
     );
     assert_eq!(v4["ok"], false);
     assert_eq!(v4["error"]["code"], "unsupported_protocol_version");
-    assert_eq!(v4["protocol_version"], 5);
+    assert_eq!(v4["protocol_version"], 6);
+}
+
+#[test]
+fn protocol_v6_write_batch_exposes_graph_operations() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = EngineMemory::open(dir.path()).unwrap();
+    let created = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 6, "op": "write_batch",
+            "params": {"writes": [
+                {"op": "upsert_concept", "params": {
+                    "concept_id": "g_alpha", "name": "Alpha", "aliases": ["A"], "description": "alpha concept"
+                }},
+                {"op": "upsert_concept", "params": {"concept_id": "g_beta", "name": "Beta", "namespace": "default"}},
+                {"op": "relate", "params": {
+                    "from": "g_alpha", "to": "g_beta", "kind": "depends_on", "weight": 0.8, "note": "batch relation"
+                }}
+            ]}
+        }),
+    );
+    assert_eq!(created["kind"], "batch_written");
+    let outcomes = created["report"]["outcomes"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 3);
+    assert_eq!(outcomes[0]["kind"], "concept_upserted");
+    assert_eq!(outcomes[0]["concept"]["concept_id"], "g_alpha");
+    assert_eq!(outcomes[0]["concept"]["namespace"], "default");
+    assert_eq!(outcomes[0]["concept"]["aliases"][0], "A");
+    assert_eq!(outcomes[0]["concept"]["description"], "alpha concept");
+    assert_eq!(outcomes[1]["kind"], "concept_upserted");
+    assert_eq!(outcomes[1]["concept"]["concept_id"], "g_beta");
+    assert_eq!(outcomes[2]["kind"], "relation_related");
+    assert_eq!(outcomes[2]["relation"]["from"], "g_alpha");
+    assert_eq!(outcomes[2]["relation"]["to"], "g_beta");
+    assert_eq!(outcomes[2]["relation"]["kind"], "depends_on");
+    assert_eq!(outcomes[2]["relation"]["weight"], 0.8);
+    assert_eq!(outcomes[2]["relation"]["note"], "batch relation");
+    assert!(engine.hub().get_concept("g_alpha").is_some());
+    assert_eq!(engine.hub().list_relations(None).len(), 1);
+
+    let removed = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 6, "op": "write_batch",
+            "params": {"writes": [
+                {"op": "remove_concept", "params": {"concept_id": "g_beta"}},
+                {"op": "unrelate", "params": {"relation_id": "missing_relation"}},
+                {"op": "remove_concept", "params": {"concept_id": "missing_concept"}}
+            ]}
+        }),
+    );
+    let outcomes = removed["report"]["outcomes"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 3);
+    assert_eq!(outcomes[0]["kind"], "concept_removed");
+    assert_eq!(outcomes[0]["concept_id"], "g_beta");
+    assert_eq!(outcomes[0]["removed"], true);
+    assert_eq!(outcomes[1]["kind"], "relation_unrelated");
+    assert_eq!(outcomes[1]["relation_id"], "missing_relation");
+    assert_eq!(outcomes[1]["removed"], false);
+    assert_eq!(outcomes[2]["kind"], "concept_removed");
+    assert_eq!(outcomes[2]["concept_id"], "missing_concept");
+    assert_eq!(outcomes[2]["removed"], false);
+    assert!(engine.hub().get_concept("g_beta").is_none());
+    assert!(engine.hub().list_relations(None).is_empty());
 }
 
 #[test]
@@ -1024,7 +1088,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     let recalled = scoped_call(
         &mut scoped,
         json!({
-            "protocol_version": 5, "op": "recall",
+            "protocol_version": 6, "op": "recall",
             "params": {"query": "知识", "top_k": 10}
         }),
     );
@@ -1035,7 +1099,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
 
     let listed = scoped_call(
         &mut scoped,
-        json!({"protocol_version": 5, "op": "list_knowledge"}),
+        json!({"protocol_version": 6, "op": "list_knowledge"}),
     );
     assert_eq!(listed["ok"], true, "list={listed}");
     let docs = listed["result"]["docs"].as_array().unwrap();
@@ -1045,7 +1109,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     let denied_read = scoped_call(
         &mut scoped,
         json!({
-            "protocol_version": 5, "op": "get_knowledge",
+            "protocol_version": 6, "op": "get_knowledge",
             "params": {"doc_id": "beta_doc"}
         }),
     );
@@ -1055,7 +1119,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     let denied_write = scoped_call(
         &mut scoped,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "越权写入", "category": "lore", "doc_id": "beta_new", "namespace": "beta"}
         }),
     );
@@ -1064,7 +1128,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     let allowed_write = scoped_call(
         &mut scoped,
         json!({
-            "protocol_version": 5, "op": "remember",
+            "protocol_version": 6, "op": "remember",
             "params": {"text": "苹果香蕉樱桃", "category": "lore", "doc_id": "alpha_new", "namespace": "alpha"}
         }),
     );
@@ -1074,7 +1138,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     let episode = scoped_call(
         &mut scoped,
         json!({
-            "protocol_version": 5, "op": "record_episode",
+            "protocol_version": 6, "op": "record_episode",
             "params": {"occurred_at": 1, "summary": "alpha 权限内事件", "episode_id": "alpha_event", "namespace": "alpha"}
         }),
     );
@@ -1082,7 +1146,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     let searched = scoped_call(
         &mut scoped,
         json!({
-            "protocol_version": 5, "op": "search_episodes",
+            "protocol_version": 6, "op": "search_episodes",
             "params": {"query": "权限内事件"}
         }),
     );
@@ -1094,7 +1158,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     );
 
     for op in ["status", "checkpoint_list", "get_workspace_usage"] {
-        let denied = scoped_call(&mut scoped, json!({"protocol_version": 5, "op": op}));
+        let denied = scoped_call(&mut scoped, json!({"protocol_version": 6, "op": op}));
         assert_eq!(denied["ok"], false, "{op}: {denied}");
         assert_eq!(
             denied["error"]["code"], "permission_denied",
@@ -1103,7 +1167,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     }
     let empty_batch = scoped_call(
         &mut scoped,
-        json!({"protocol_version": 5, "op": "write_batch", "params": {"writes": []}}),
+        json!({"protocol_version": 6, "op": "write_batch", "params": {"writes": []}}),
     );
     assert_eq!(empty_batch["ok"], true, "empty batch={empty_batch}");
     assert_eq!(
@@ -1117,7 +1181,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     let allowed_batch = scoped_call(
         &mut scoped,
         json!({
-            "protocol_version": 5, "op": "write_batch",
+            "protocol_version": 6, "op": "write_batch",
             "params": {"writes": [
                 {"op": "remember", "params": {"text": "量子纠缠实验", "category": "lore", "doc_id": "alpha_batch", "namespace": "alpha"}},
                 {"op": "remove_knowledge", "params": {"doc_id": "alpha_doc"}},
@@ -1143,7 +1207,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     let denied_batch = scoped_call(
         &mut scoped,
         json!({
-            "protocol_version": 5, "op": "write_batch",
+            "protocol_version": 6, "op": "write_batch",
             "params": {"writes": [
                 {"op": "remember", "params": {"text": "不应落盘", "category": "lore", "doc_id": "alpha_rollback", "namespace": "alpha"}},
                 {"op": "remove_knowledge", "params": {"doc_id": "beta_doc"}}
@@ -1152,9 +1216,20 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     );
     assert_eq!(denied_batch["ok"], false);
     assert_eq!(denied_batch["error"]["code"], "permission_denied");
+    let denied_graph_batch = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 6, "op": "write_batch",
+            "params": {"writes": [
+                {"op": "upsert_concept", "params": {"concept_id": "token_graph", "name": "Scoped Graph"}}
+            ]}
+        }),
+    );
+    assert_eq!(denied_graph_batch["ok"], false);
+    assert_eq!(denied_graph_batch["error"]["code"], "permission_denied");
     let listed_after = scoped_call(
         &mut scoped,
-        json!({"protocol_version": 5, "op": "list_knowledge"}),
+        json!({"protocol_version": 6, "op": "list_knowledge"}),
     );
     let docs_after = listed_after["result"]["docs"].as_array().unwrap();
     assert_eq!(docs_after.len(), 2, "list={listed_after}");
@@ -1167,11 +1242,11 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     assert!(!ids.contains(&"alpha_rollback"));
 
     let bad_version: Value =
-        serde_json::from_str(&scoped.execute_json(r#"{"protocol_version":4,"op":"status"}"#))
+        serde_json::from_str(&scoped.execute_json(r#"{"protocol_version":5,"op":"status"}"#))
             .unwrap();
     assert_eq!(bad_version["ok"], false);
     assert_eq!(bad_version["error"]["code"], "unsupported_protocol_version");
-    assert_eq!(bad_version["protocol_version"], 5);
+    assert_eq!(bad_version["protocol_version"], 6);
 }
 
 fn error_code_from(error: &EngineError) -> &'static str {

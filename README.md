@@ -55,8 +55,9 @@ MemoryHub（Rust 库 / agfm CLI）
 
 0.7 预览另提供独立的 opt-in 宿主协议 crate `agfm-core-protocol`（单向依赖本 crate，核心不反向依赖）：
 类型化 `EngineCommand` / `EngineReply` 与带 `protocol_version` 的 JSON envelope，稳定错误 `code`。见 [协议参考](docs/PROTOCOL.md)。
-协议当前为 **v5**（crate 0.7.0）：v2 增加 `write_batch` 与 `quota_exceeded`；v3 增加 `get_quota` / `set_quota_policy`；
-v4 增加 `get_workspace_usage`；v5 为 `write_batch` 增加 `remove_knowledge` / `remove_episode`（仍 22 个命令；旧版本请求被明确拒绝）。
+协议当前为 **v6**（crate 0.8.0）：v2 增加 `write_batch` 与 `quota_exceeded`；v3 增加 `get_quota` / `set_quota_policy`；
+v4 增加 `get_workspace_usage`；v5 为 `write_batch` 增加知识 / Episode 删除；v6 为 `write_batch` 增加概念图操作
+（仍 22 个命令；旧版本请求被明确拒绝）。
 Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内的知识与 Episode 单条命令及 `write_batch`，
 不暴露 `MemoryHub`，写 / 删批次逐项预检；宿主管理命令一律 `permission_denied`；线格式未变。
 0.8 预览增加显式写侧配额（知识 / Episode 计数、单条持久化大小、批量长度）、`write_batch` 原子批量写 / 删事务、
@@ -128,7 +129,7 @@ agfm -w project_001_memory doctor
 | 生命周期与回收 | 重要度 / `pinned`、逻辑时钟衰减、TTL、不删除的软归档、强化复活 | **0.3 预览，未发布** · [第 10 节](docs/USAGE.md) |
 | 通用事件记忆 | Episode 的参与者角色、直接因果、撤回 / 更正、显式巩固为知识 | **0.4 预览，未发布** · [第 11 节](docs/USAGE.md) |
 | 概念关系图 | 概念 / 有类型权重关系、知识概念引用、最多 8 跳的加权联想 | **0.5 预览，未发布** · [第 12 节](docs/USAGE.md) |
-| 宿主命令协议 | 独立 crate 的类型化命令 + JSON envelope；22 个写入→检索→检查点 / 批量写删 / 配额管理 / workspace 占用观测命令、稳定错误 `code`、可选令牌作用域句柄 | **0.7 引入 / 当前 v5 预览，未发布** · [协议参考](docs/PROTOCOL.md) |
+| 宿主命令协议 | 独立 crate 的类型化命令 + JSON envelope；22 个写入→检索→检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测命令、稳定错误 `code`、可选令牌作用域句柄 | **0.7 引入 / 当前 v6 预览，未发布** · [协议参考](docs/PROTOCOL.md) |
 | 配额与批事务 | 显式写侧配额；`knowledge + episodes` 与概念关系图的原子批量写 / 删、`.agfm-batch-tx` 崩溃恢复；poisoned 拒绝所有变更直到重开 | **0.8 预览，未发布** · [第 14 节](docs/USAGE.md) |
 
 ## 文档
@@ -164,7 +165,7 @@ cargo test
 cargo run --example demo
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 250 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 251 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

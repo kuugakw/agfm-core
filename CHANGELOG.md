@@ -4,6 +4,45 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 协议 v6：`write_batch` 暴露概念图操作
+
+来源：核心 `write_batch` 已支持概念 / 关系的写入与删除，但协议 `BatchWriteParams` 仍只映射知识 / Episode；
+非 Rust 宿主无法原子提交概念图批次。本次按版本规则扩展线格式并提升协议版本，仍只提交、不发版。
+
+### 新增
+
+- 协议 **v6**（`PROTOCOL_VERSION` 5 → 6，协议 crate `0.7.0` → **`0.8.0`**，`Cargo.lock` 同步；命令数仍 22）。
+  `write_batch` 的 `writes` 新增四种 op：
+  - `{"op":"upsert_concept","params":{"concept_id":"...","name":"...","namespace?":"default","aliases?":[],"description?":"..."}}`；
+  - `{"op":"relate","params":{"from":"...","to":"...","kind":"...","weight?":1.0,"note?":"..."}}`（端点均为概念 ID）；
+  - `{"op":"remove_concept","params":{"concept_id":"..."}}`（级联删除关系）；
+  - `{"op":"unrelate","params":{"relation_id":"..."}}`。
+- 新增公开协议参数类型 `UpsertConceptParams`、`RelateParams`、`RemoveConceptParams`、`UnrelateParams`，并在
+  `BatchWriteParams` 中映射到核心 `BatchWrite::UpsertConcept` / `Relate` / `RemoveConcept` / `Unrelate`。
+- `batch_written.report.outcomes` 新增 `concept_upserted { concept }`、`relation_related { relation }`、
+  `concept_removed { concept_id, removed }`、`relation_unrelated { relation_id, removed }`；均直接来自核心
+  `BatchOutcome`。同批后面的 `relate` 可见前面新增的概念；缺失概念 / 关系删除返回成功 `removed:false`。
+- 协议 v6 的图 batch 可由全权 `EngineMemory` 使用；`ScopedEngineMemory` 仍只开放知识 / Episode 批次，提交图 batch
+  会在核心 `MemorySession::write_batch` 预检返回 `permission_denied`，不产生部分写入。
+- 新增协议测试 `protocol_v6_write_batch_exposes_graph_operations`，并扩展现有受限句柄测试确认图 batch 被拒。
+  同步把测试中的所有当前版本字面值 5 → 6、错误版本用例推进到 7、旧版本拒绝用例推进到 5。
+- 同步更新协议 / README / 使用 / 设计 / 运行 / 方向 / 共享文档与测试计数。
+
+### 兼容性 / 边界
+
+- 线协议变更按规则提升版本，不提供多版本协商；协议 v5 客户端必须升级到 `protocol_version = 6`。
+- 只给 `write_batch` 增加概念图 op / outcome，仍无独立的图命令；概念图联想、单条管理及其它层仍用原生 Rust API。
+- 图 batch 不新增写侧配额；仍只计 `max_batch_operations`，配额继续只覆盖知识 + Episode。事务仍备份 / 恢复
+  `knowledge/`、`episodes/`、`graph/` 三个目录，不是全 workspace 事务。
+- 不改变核心包版本 `0.2.1`、磁盘 schema `6`、核心 API 语义与存储格式。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**251** 项（core 239 项：56 单元 + 173 集成 + 10 文档；协议 crate 12 项：
+  10 集成 + 2 文档）。
+
 ## 未发布 · `write_batch` 扩展到概念关系图
 
 来源：批事务此前只覆盖知识 + Episode，图的概念 / 关系仍只能逐条落盘；中间失败时无法与同一批业务数据一起回滚。
