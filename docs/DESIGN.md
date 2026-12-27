@@ -1,6 +1,8 @@
 # AGFM Core 设计说明（Rust）
 
-> 面向维护者。用户文档见 [README](../README.md)。
+> 面向维护者。用户文档见 [使用手册](USAGE.md) 与 [CLI 参考](CLI.md)，文档总索引见 [docs/README](README.md)。
+> 版本约定：**0.2.1 是当前已发布版本**；§3.11–3.13 的 0.3–0.5 及文中标注“未发布 / `main` 预览”的内容
+> 不在 crates.io 0.2.1 内。
 >
 > 分支约定：`main` 是 Rust 实现，是唯一的开发主线；`prototype` 是冻结的 Python 原型，只作参考、不再更新。
 
@@ -12,6 +14,24 @@
 来源治理、冲突闸门、结构化决策审查、RRF 检索、原子写入、锁、体检等大量工程与产品经验。
 
 原型长期未更新。本次任务把它重构为**可发布、可嵌入、可维护的 Rust 记忆引擎**。
+
+### 从 Python 原型到 Rust：保留什么，改了什么
+
+原型（纯 Python 标准库、约 500 行 README 的原型）验证了分层记忆的方向，之后长期未动。
+DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收**对所有本地 AI 应用都通用**的经验，不照搬插件形态：
+
+| 原型 | Rust 版 | 来自哪里的经验 |
+|---|---|---|
+| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 完整测试集 + CI | 工程化 |
+| 状态直接用 `open(..., "w")` 写 | 所有 JSON 状态**原子写**（临时文件 + `sync_all` + rename） | 崩溃安全 |
+| 无并发保护 | 每个 workspace 打开时获取**操作系统级独占文件锁** | 单写者是硬约束 |
+| 错误打印一行然后吞掉 | 库返回 [`MemoryError`](../src/error.rs)，读取坏行时跳过但 `doctor()` 可查 | 诚实报错 |
+| 知识只有 `text / category / vector` | 知识有 `source`、`provenance`、`verified`、`tags`、`evidence`、`revision`、`changes` | 插件：模型自述不是事实 |
+| 相同 `doc_id` 直接覆盖、相似文本随便写 | 改写已有 `doc_id` 或与同分类已有条目高度相似 → 返回 `needs_confirmation`，`confirm` 才覆盖，并记录旧正文 | 插件：冲突 / 更新闸门 |
+| BM25 与 128 维哈希向量做 min-max 分数线性混合 | BM25 与向量各自排名后做 **RRF 排名融合**；token 加 NFKC + 中文单字/双字；标签与分类可检索；结果带摘要片段 | 插件：RRF、分词与召回经验 |
+| 正反合按**理由文本长度**决定批准 / 拒绝 | 长度占比降级为**仅审计**；改为**结构闸门**：不可逆一律拒绝、可逆必须给出恢复路径、缺信息返回 `needs_more_info` | 插件：长度阈值会被“多写点理由”绕过，已废弃 |
+| 纯文本上下文 / 恢复时按行切 | 结构化上下文条目；快照保存结构化 `ContextState`；仍兼容读取原型的旧纯文本 | 状态精确恢复 |
+| 原型 `rag_index/documents` 目录 | `knowledge/<脱敏ID>_<哈希>.json`；**JSON 文档是唯一事实来源**，内存索引由文档构建 / 增量更新 | 派生视图可丢 |
 
 ### 目标
 
@@ -194,7 +214,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 审计里的 `thesis_weight / antithesis_weight / risk_adjusted_score / risk_multiplier` 保留（权重字段
 `advisory_only=true`），可读但不再参与任何比较。测试专门验证“理由长短不改变结论”。
 
-这仍不是安全边界：`risk_level` / `irreversible` 都是调用方声明。文档与 README 都明确写了这一点；
+这仍不是安全边界：`risk_level` / `irreversible` 都是调用方声明。设计文档与用户文档都明确写了这一点；
 后续可做的是把“可逆且有快照”与实际快照存在性关联，而不是再发明一套可被写理由操纵的评分。
 
 ### 3.7 检索：BM25 + 哈希向量，用 RRF 融合
@@ -406,7 +426,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   回滚 / 提交语义不变），提交后 `EpisodeStore::reset_after_clear` 并重建空目录；`doctor` 新增 `episodes` 层
   `check_bound_json_files::<Episode>` + `check_episode_fields`（越界 importance、非法 namespace）。`SCHEMA_VERSION=4`：
   打开 v3 写回 v4，0.4 之前二进制拒绝 v4（避免忽略 `episodes/` 或新字段）。
-- **CLI**：`episode record|get|list|search|retract|correct|remove|consolidate`，字段见 README §11；`--role P:ROLE` 与 `EpisodeRole::from_str`；
+- **CLI**：`episode record|get|list|search|retract|correct|remove|consolidate`，字段见 [使用手册 §11](USAGE.md)；`--role P:ROLE` 与 `EpisodeRole::from_str`；
   带 `--token` 的 `episode get|list|search|record|retract|correct|remove` 走 `MemorySession` 并按事件命名空间授权；
   `episode consolidate` 与 `lifecycle` 是宿主命令、带令牌拒绝；带令牌 `episode search --json` 输出 `{hits, hidden}`。
 - **不保证 / 未做**：Episode 暂无知识式的 `pinned / status=Archived / ttl` 生命周期清扫（`importance` 只用于排序与巩固阈值）；
@@ -537,6 +557,11 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 游戏线的“scope / holder 只是宿主声明的标签，不是权限” | LIMITATIONS 第 7 条与“后续可做”把真正的身份认证 / ACL 列为未完成 | 0.2.0 把“声明标签”升级为被检查的能力：命名空间 + 令牌 + 默认拒绝 + fail-closed；仍是句柄不是身份认证 |
 | 游戏线的格式门槛 / 有界状态 / 恢复隔离 | 新持久字段升 `SCHEMA_VERSION`；32 MiB 上限；回滚失败 poisoned | 0.2.0 吸收 schema v2 与 fail-closed 校验；配额 / 批事务 / poisoned 在 0.8 路线图 |
 
+**刻意不搬的完整列表**：DSH 面板与工具 schema、用户画像层、技能库、MCP / HTTP 服务、NAS / Git 同步、
+SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH 会话日志修复、自动注入与上下文续接包。
+这些形态只对 DSH 宿主成立；本项目提供宿主无关的记忆内核。0.2.0 起的保护域只覆盖知识层（0.4 / 0.5 预览再扩到
+Episode 与概念图），其它层仍是宿主私有的工作记忆；它不是用户身份认证系统，也没有多租户服务端。
+
 ## 6. 测试策略
 
 - 单元测试贴着实现（47）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
@@ -572,20 +597,13 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `max_hops` / `min_score` / kind 过滤 / 显式与文本种子；最终知识的命名空间 / 生命周期 / 同命名空间概念引用 / 排序 / `top_k`；
   会话可见性与写权限 / 跨命名空间边拒绝 / 审计；持久化 / schema 5 / `clear_all` / doctor / fail-closed；`graph` CLI 与令牌边界。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
-- 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README 里的较长代码块目前由人工检查，
+- 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README / USAGE 里的较长代码块目前由人工检查，
   没有接进 `cargo test`。
 
 ## 7. 后续工作（开放问题）
 
-OS 职责顺序与来源映射见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6。简述：
+版本顺序、每版的职责与来源映射统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md)；本节只列尚未定案的设计问题：
 
-1. ~~**生命周期与回收（0.3）**~~（已在 `main` 落地，未发布）：重要度 / 强化 / 显式逻辑时钟衰减 / TTL / 软归档（游戏线 `lifecycle` + 插件）；
-   不跑后台线程，`pinned` 跳过自动归档，使用反馈按文档所在命名空间记账。见 §3.11。
-2. ~~**通用事件记忆（0.4）**~~（已在 `main` 落地，未发布）：Episode、参与者角色、直接因果、更正 / 撤回、显式巩固（游戏线）；见 §3.12。
-3. ~~**关系图（0.5）**~~（已在 `main` 落地，未发布）：概念节点 + 有类型 / 权重关系 + 知识概念引用 + 有界多跳联想（带路径解释），按命名空间可见性与生命周期过滤（两条线）；见 §3.13。
-4. **全量检查点与分支（0.6）**：保存 / 恢复全部业务层，可从旧检查点开时间线分支（游戏线）。
-5. **版本化命令协议（0.7）**：独立 opt-in 包的 JSON 信封，`protocol_version` + 稳定错误 code（游戏线 bridge）。
-6. **配额 / 批事务 / poisoned（0.8）**：每命名空间配额、批量写原子回滚、回滚失败后拒绝继续写（游戏线 + 插件）。
-7. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
-8. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 189 项测试 / demo；macOS 未验证。
+1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
+2. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 189 项测试 / demo；macOS 未验证。

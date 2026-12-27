@@ -1,0 +1,204 @@
+# AGFM Core 运行与数据
+
+> 面向使用者 / 部署者。配置、数据目录、持久化保证、体检、兼容与质量门禁。
+> 功能语义见 [使用手册](USAGE.md)，命令见 [CLI 参考](CLI.md)，设计取舍见 [DESIGN](DESIGN.md)。
+> 文档总索引见 [docs/README](README.md)。
+
+**版本范围**：0.2.1 已发布（schema 2）。以下包含 `main` 上未发布的 0.3–0.5 预览字段与 schema 5；
+它们不在 crates.io 0.2.1 内。
+
+## 1. 配置
+
+```rust
+let config = Config::new("my_workspace")
+    .with_context_max_tokens(8_000)
+    .with_context_eviction_ratio(0.5)
+    .with_staging_roll_hours(1)
+    .with_rag_top_k(5)
+    .with_review_high_risk_only(true)
+    .with_snapshot_on_context_clear(true)
+    .with_retention_days(7)
+    .with_conflict_threshold(0.6)
+    .with_hybrid_vector_weight(0.5);
+let hub = MemoryHub::with_config(config)?;
+```
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `workspace` | `agfm_core_data` | 数据目录 |
+| `context_max_tokens` | `128000` | 上下文窗口估算 token 上限，必须 > 0 |
+| `context_eviction_ratio` | `0.5` | 超限时一次淘汰最旧内容的比例，`(0, 1]` |
+| `staging_roll_hours` | `1` | 流水滚动小时数，`1..=24` |
+| `rag_top_k` | `5` | 检索默认返回条数，必须 > 0 |
+| `review_high_risk_only` | `true` | `true`：只审查高风险；`false`：中风险也审查 |
+| `snapshot_on_context_clear` | `true` | 清空上下文前自动快照 |
+| `retention_days` | `7` | 流水文件保留天数；`full_cleanup` 按文件修改时间清理过期文件（跳过当前活动文件） |
+| `conflict_threshold` | `0.6` | 同分类相似文本冲突阈值（Jaccard），`0` 关闭相似度拦截（完全同文仍去重） |
+| `hybrid_vector_weight` | `0.5` | hybrid RRF 中向量通道权重，`[0, 1]` |
+
+`MemoryHub::with_config` 会先 `validate()`；非法配置返回 `MemoryError::Config`，不会创建半个 hub 或残留锁。
+
+---
+
+## 2. 数据目录与持久化
+
+下面的布局以 `main`（schema 5）为准。已发布的 **0.2.1** 没有 `episodes/`、`graph/` 与知识生命周期字段。
+
+```text
+my_workspace/
+├── meta.json                    # {"format":"agfm-core","schema_version":5,...}
+├── .agfm.lock                   # 独占锁文件（内容无意义，不要删）
+├── context_state.json           # 结构化上下文状态
+├── access/                      # 保护域（0.2.0 起）：clear_all 不清
+│   ├── namespaces.json          # 命名空间注册表（含 default）
+│   ├── capabilities.json        # 令牌元数据 + secret 的 SHA-256（不含明文）
+│   └── audit.log                # 命名空间创建 / 签发 / 撤销 / 拒绝访问（JSONL）
+├── staging/
+│   └── staging_20261217T1900.jsonl
+├── archival/
+│   ├── action_logs.jsonl        # 每行 START_MARKER 或 ARCHIVE_ENTRY
+│   └── ...
+├── snapshots/
+│   └── before_config_change_20261217_193000.json
+├── knowledge/
+│   └── k_921036f3a1b2_3f6a1c2d.json  # 0.3 起含 lifecycle 字段
+├── episodes/                    # 0.4（未发布）通用事件记忆
+│   └── ep_0123456789abcdef_<hash>.json
+├── graph/                       # 0.5（未发布）概念关系图（整图一个原子写 JSON）
+│   └── graph.json
+└── workflow/
+    ├── behaviors/<stem>_<hash>.json
+    ├── reviews/decision_<16hex>.json
+    └── transitions.log
+```
+
+### 持久化保证
+
+- 所有整文件 JSON 状态（meta / context / 知识 / Episode / 概念图 / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
+- 命名空间、能力令牌与审计同样是磁盘上的 JSON / JSONL；secret 只保存 SHA-256 摘要，`list_capabilities` / 审计 / 日志都不回显明文；
+  能力核验失败、越权访问一律 `PermissionDenied`，受限会话不改写磁盘；
+- 生命周期软归档只改 `status / revision / updated_at / changes`，正文与向量原样保留；`sweep_lifecycle` 对每个候选单独原子写盘，
+  中途失败时已经归档的保持归档、重试只处理剩余候选；预览（`apply=false`）不写盘；
+- Episode 逐条原子写盘；撤回 / 更正只追加审计字段（`status / status_reason / status_changed_at / superseded_by / revision`），原文不覆盖；
+  更正必要时先写替代事件再标记旧事件，相同参数重试幂等（复用内容相同的替代事件），不重复追加；损坏 / 错绑的 Episode 文件进入受保护路径、永不覆盖；
+- 概念图整图一个 JSON：每次写先克隆状态、写盘成功后才替换内存；格式 / 版本 / 键与内嵌 ID / 派生 relation_id / 端点校验失败时 `open` 返回 `Corrupt`（fail-closed），
+  `doctor` 只读报告同样的问题；`clear_all` 清空图并重建空目录；
+- 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge` 删除失败时保持内存与磁盘一致；`clear_context` 清空失败时会回滚本次自动快照；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
+- 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
+- 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
+- `full_cleanup()` 先归档；本次归档有 `failed` 条目（包括无法解析的坏行）时跳过过期文件清理；当前正在写的文件永不清理；
+- `clear_all()` 是跨全部 Store 的 rename 事务：先把 staging、archival、snapshots、knowledge、episodes、graph、workflow 数据与 `context_state.json` 原子移入 workspace 下的 `.agfm-clear-tx/` 备份并写 `preparing` 清单，全部移走后才写 `committed`；移动或提交前失败会全部移回原处，内存状态不变。成功提交后重置各 Store、创建空目录并清理备份；进程中途退出时，下次打开会自动回滚未提交事务或完成已提交事务的清理。`meta.json`、锁与空目录结构保留，hub 可继续使用。
+
+### 不保证
+
+- 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
+- 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提：上层 Store 的构造器仅 crate 内部可见，外部统一通过 `MemoryHub` 使用，且其写 API 要求 `&mut self`（`&self` 方法只读）；
+- 访问控制覆盖**知识层、Episode 事件层与概念关系图**的命名空间与能力令牌：令牌是宿主签发的句柄而不是用户身份认证，不能防宿主自己拿
+  `MemoryHub` 越权；staging / 上下文 / 快照 / 决策 / 行为仍是宿主私有。没有数据加密 / 脱敏；数据目录里可能是完整用户对话；
+- `doctor` 只检查元数据、类型与可解析性，不做跨层一致性校验，例如不会验证归档 dedup 是否覆盖 staging 全部记录。
+
+### 数据体检
+
+```bash
+agfm -w project_001_memory doctor
+```
+
+`diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
+knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、episodes（`episode_id` ↔ 文件名绑定、重复 ID、越界 `importance` / 非法 `namespace`）、access（命名空间 / 能力 / 审计）、graph（概念键 / 名称 / namespace、规范 relation_id、权重、端点存在与同命名空间）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
+`DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
+`access/namespaces.json` 或 `access/capabilities.json` 语义非法 / 损坏时 `MemoryHub::open` fail-closed 返回 `Corrupt`。
+诊断不构造 `MemoryHub`、不创建目录或文件，也不会写文件内容，因此在 `meta.json` 或 `context_state.json` 已损坏时
+仍能给出报告；目录枚举失败也会成为 issue。发现损坏时 CLI 退出码为 2。
+独立 `diagnose_workspace` 会对已存在的 `.agfm.lock` 尝试取得共享锁并在扫描期间持有：若已有活跃写者，
+它返回 `healthy=false, busy=true, checked_files=0` 与一条 `layer="workspace"` 的“请稍后重试”提示，而不是把
+正在写入的尾行误报为损坏；写者关闭后再运行即可扫描。已经持有独占锁的 `MemoryHub::doctor()` 直接扫描自己的
+workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数据损坏。
+
+---
+
+## 3. 与 `ai-game-for-memory` 并行及数据兼容
+
+`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.5（未发布）起 core 的 schema 为 5**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
+
+- **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.1"`，代码里的 `use ai_game_for_memory::...` 改为
+  `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
+- **命令行**：二进制仍叫 `agfm`，环境变量仍是 `AGFM_WORKSPACE`，子命令与 JSON 输出不变。
+- **默认数据目录**：从 `ai_game_for_memory_data/` 改为 `agfm_core_data/`。旧目录不会被自动移动；用
+  `-w ai_game_for_memory_data` 指向它，或先备份再把目录改名。
+- **workspace 标识**：新 workspace 的 `meta.json` 写 `"format": "agfm-core"`。打开已有 workspace 时，
+  当前版本同时接受旧标识 `"ai-game-for-memory"`，且不会擅自改写它，所以原来的 `agfm` 0.1.x 仍可读取；
+  `doctor` 也把两种标识都视为健康。旧二进制不能打开由 `agfm-core` 新建的 workspace。
+- **schema v1 → v2（0.2.0）**：知识 JSON 新增 `namespace`（旧文件缺省读为 `default`）；workspace 新增 `access/` 保护域状态。
+  打开 v1 workspace 时自动把 `meta.json` 的 `schema_version` 写为 2 并补建 `access/`（含 `default`）；`format` 标识保持原值。
+  0.1.0 二进制会拒绝 schema v2——不能把 v2 workspace 回退给旧版本写。升级前备份整个 workspace，升级和回退都应先关闭所有 `MemoryHub` 实例。
+- **schema v2 → v3（0.3，未发布）**：知识 JSON 新增生命周期字段 `importance / pinned / status / reinforcement_count / last_reinforced_at / ttl`（旧文件全部有缺省值，
+  读取即 `active / 3 / 未固定 / 无锚点 / 无 TTL`）。打开 v2 workspace 自动把 `meta.json` 的 `schema_version` 写为 3；0.2.x 二进制会拒绝 schema v3
+  （避免旧二进制读入后丢掉生命周期字段）。仍然只建议升级前备份，并由新版本打开完成 meta 升级。
+- **schema v3 → v4（0.4，未发布）**：workspace 新增 `episodes/` 目录（通用事件记忆）；知识文档的字段形状不变。
+  打开 v3 workspace 自动把 `meta.json` 的 `schema_version` 写为 4；0.4 之前的二进制（0.2.x / 0.3.x）会拒绝 schema v4，避免旧版本忽略事件目录或新字段。
+- **schema v4 → v5（0.5，未发布）**：workspace 新增 `graph/` 目录（概念关系图），知识文档新增默认空的 `concepts` 字段（旧知识读作无概念引用，无需手工迁移）。
+  打开 v4 workspace 自动把 `meta.json` 的 `schema_version` 写为 5；0.5 之前的二进制会拒绝 schema v5，避免忽略图或写回时丢掉知识的概念引用。
+- **其它磁盘内容**：staging、archival、snapshots、workflow 与 `context_state.json` 的格式未变。
+
+原包 `ai-game-for-memory` 继续独立开发；其 0.1.0–0.1.2 发布记录作为 `agfm-core` 的共同历史来源保留。
+
+---
+
+## 4. 与 Python 原型的数据兼容性
+
+这是一次重构而不是原地升级，磁盘格式有变化：
+
+- **可读**：旧的 `context_state.json`（`context_window` 纯文本）会被转换读取；快照里的旧纯文本 `context` 可恢复；`staging/*.jsonl`、`archival/*.jsonl`、`workflow/behaviors/*.json` 的字段形状基本一致，通常可直接读取；
+- **不自动迁移**：原型的知识在 `rag_index/documents/`，Rust 版读 `knowledge/`；旧决策记录的字段结构不同（没有新的 `audit` / `irreversible` 语义）；原型 `workflow/reviews` 可能被 `doctor()` 标为不可解析；
+- 如果需要迁移旧知识：读取旧 JSON 的 `doc_id / text / category`，用 `RememberRequest::new(text, category).doc_id(id).verified(true).provenance(Provenance::Authored)`（或先按模型自述写入再确认）重新 `remember` 即可；旧向量是 128 维 CRC32 哈希向量但分词实现不同，不建议直接复用。
+
+---
+
+## 5. 测试与质量门禁
+
+主要面向 **Windows**（`x86_64-pc-windows-msvc`），CI 跑 `windows-latest`、工具链固定 **Rust 1.85.1**。
+当前版本的本地门禁在 Windows + Rust 1.100.1（stable）上执行（本版没有使用高于 1.85 的语法 / API）：
+
+```bash
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings   # CI 中运行
+cargo test
+cargo run --example demo
+```
+
+当前 `main` 共 **189** 项测试：47 个单元测试 + 141 个集成测试 + 1 个文档测试。
+各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
+每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
+[`.github/workflows/tests.yml`](../.github/workflows/tests.yml)。
+
+---
+
+## 6. 已知限制与后续方向
+
+**有意不做 / 已接受的边界**
+
+1. 检索是词面 BM25 + 词袋哈希向量；同义改写、跨语言语义召回做不到（可传外部 embedding 自己补语义通道）；
+2. 冲突检测是 token 集合 Jaccard，可能漏报、误报；阈值可配，0 关闭；被拦截的条目不会自动排队，需要调用方采纳 `needs_confirmation` 的返回；
+3. 可信度字段是宿主声明，库无法验证“用户真的确认过”；把它暴露给模型时，规则是：模型调用默认 `model` / 未确认，只有独立的人类确认入口才调用 `confirm_knowledge`；
+4. 决策审查是流程而不是安全边界；风险标签与可逆性声明由调用方负责；
+5. 没有多写者 / 分布式 / 加密 / 事务 WAL / 大规模（百万级文档）性能验证；
+6. token 是启发式估算，不是任何模型的真实 tokenizer；
+7. 命名空间 / 能力令牌覆盖**知识层、Episode 事件层与概念关系图**（0.2.0 知识层，0.4 扩展到 Episode，0.5 扩展到图）：令牌是宿主签发的句柄，不是用户身份认证；宿主持有 `MemoryHub` 即全权；
+   没有速率限制、配额、加密；审计是旁路尽力记录，不是防篡改日志；命名空间不可删除、`doc_id` / `episode_id` / `concept_id` 全 workspace 唯一。
+8. 生命周期是**逻辑回收**，不是后台 GC：不自动按墙钟运行、不自动删除；`ttl` / 衰减都依赖宿主传入的 `now` 与 `last_reinforced_at` 锚点
+   （没有锚点就不衰减、TTL 不生效）；TTL 不按重要度自动缩放；归档文档仍参与同命名空间 + 同分类的冲突闸门。
+9. Episode 目前没有知识那样的 `pinned / archived / ttl` 生命周期清扫（`importance` 只参与排序与巩固阈值）；撤回 / 更正是事实性退场、不是软归档。
+   不自动巩固、不自动摘要、不抽取实体或因果；**撤回 / 更正不会自动改写已经巩固的知识**（知识仍带指向旧事件的证据，由宿主复核 / 归档）；
+   没有跨 Episode 的传递闭包 / 图查询；事件检索是词面的，不是语义的。
+10. 概念关系图是宿主显式维护的中小规模图（整图一个 JSON、内存索引）：不自动抽实体 / LLM 发现关系，不做图数据库的通用查询 / 最短路径 / 传递闭包；
+    文本种子是词面匹配；`top_k` 只限制知识不限制到达的概念数量；删除概念不清理知识里的引用；关系无生命周期 / 版本历史；
+    受限 `associate` 不报告 hidden 计数（只返回可见内容）。
+
+**后续方向**统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md#6-路线图与落地状态)（OS 职责顺序与来源）与
+[DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。0.2.0–0.2.1 已发布；
+0.3–0.5 已落地于 `main` 但未发布；0.6 之后仍为路线图。
+
+相关文档：[使用手册](USAGE.md) · [CLI 参考](CLI.md) · [设计说明](DESIGN.md) · [共同底座](SHARED_CORE.md) ·
+[更新记录](../CHANGELOG.md) · [文档索引](README.md)。
+
+---

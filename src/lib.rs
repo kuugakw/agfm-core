@@ -13,7 +13,7 @@
 //!   显式巩固为知识（见 [`episode`] / [`consolidation`]）；
 //! - 0.5 起加入**概念关系图**：[`Concept`] / [`Relation`] / [`AssociationOptions`] 的有界多跳联想，
 //!   知识文档用 `concepts` 引用概念（见 [`graph`]）；
-//! - 完整文档见仓库 README、`docs/DESIGN.md` 与 `docs/OS_DIRECTION.md`。
+//! - 文档总索引见 `docs/README.md`；使用手册 `docs/USAGE.md`，CLI `docs/CLI.md`，设计说明 `docs/DESIGN.md`。
 //!
 //! ```
 //! use agfm_core::{AccessRight, GrantRequest, MemoryHub, RememberRequest, SearchOptions};

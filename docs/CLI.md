@@ -1,0 +1,158 @@
+# AGFM Core CLI 参考
+
+> 面向使用者。本文是 `agfm` 命令行在 `main` 上的完整参考；功能语义与边界见 [使用手册](USAGE.md)，
+> 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)。文档总索引见 [docs/README](README.md)。
+
+**状态约定**：未标注的命令和参数属于已发布的 **0.2.1**；标有 **0.3 / 0.4 / 0.5 预览**的内容只在 `main` 上，
+未随 crates.io 0.2.1 或 GitHub Release `agfm-core-v0.2.1` 发布。
+
+## 安装
+
+```bash
+# 从 crates.io 安装 v0.2.1（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.2.1 --locked
+```
+
+默认 workspace 是当前目录下的 `agfm_core_data/`。`-w / --workspace` 可放在子命令前后，也可用环境变量
+`AGFM_WORKSPACE` 指定。从 `ai-game-for-memory` 接入已有 workspace 时，原默认目录是 `ai_game_for_memory_data/`；
+继续用旧目录只需显式传 `-w ai_game_for_memory_data`，或把目录改名为 `agfm_core_data`。
+
+## 快速流程（0.2.1）
+
+```bash
+agfm -w project_001_memory stage action "打开设置页" --source app_loop
+agfm -w project_001_memory archive
+agfm -w project_001_memory remember "项目默认端口是 8080" --category project_facts --source dialogue
+agfm -w project_001_memory recall "默认端口" --top-k 3
+agfm -w project_001_memory decide "删除全部项目数据" --risk high \
+  --thesis "释放空间" --antithesis "可能丢失未备份的用户内容" --irreversible false --recoverable-via "从快照回滚"
+agfm -w project_001_memory snapshot create checkpoint --state '{"theme":"dark"}' --include-context
+agfm -w project_001_memory snapshot list
+agfm -w project_001_memory stats
+agfm -w project_001_memory doctor
+
+# 保护域（0.2.0）：命名空间 + 能力令牌 + 审计
+agfm -w project_001_memory namespace create project_alpha
+agfm -w project_001_memory remember "alpha 的默认端口是 7000" --category project_facts --namespace project_alpha
+agfm -w project_001_memory capability grant --label agent:researcher --right read --namespace project_alpha
+# ↑ 打印的 token 明文只出现这一次；下面用环境变量或 --token 传回
+export AGFM_TOKEN='cap_...'
+agfm -w project_001_memory recall "默认端口"          # 只返回可读命名空间的命中，并提示隐藏数量
+unset AGFM_TOKEN
+agfm -w project_001_memory capability list            # 不含 secret
+agfm -w project_001_memory capability revoke cap_...  # 撤销后令牌立即失效
+agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝访问
+```
+
+## 全局约定
+
+- 所有子命令都支持 `--json`：stdout 是机器可读 JSON；默认输出中文摘要。
+- `--json` 下的运行期错误和 `clear-all` 拒执行也在 stdout 输出 JSON（分别为 `{"ok":false,"error":...}` 和
+  `{"refused":true,...}`）；clap 的参数解析错误仍由 clap 写到 stderr。
+- 退出码：`0` 成功；`1` 运行期 / 技术错误（含 `PermissionDenied`：令牌无效 / 已撤销 / 已过期 / 越权）；
+  `2` 数据不健康或需用户补标志（`doctor` 不健康、`archive` / `cleanup` 有 `failed`、`clear-all` 缺 `--yes`）；
+  clap 的参数 / 用法错误同样退出 `2`，但输出不是 JSON；`3` 需要补充信息（`remember` 的 `needs_confirmation`、
+  `decide` 的 `needs_more_info`）；`4` 决策被拒绝。脚本应同时检查 `status / outcome / healthy` 等 JSON 字段。
+- `--state`、`--metadata` 接受 JSON 字符串或 `@文件路径`。
+
+## 命令参考（0.2.1）
+
+| 命令 | 作用 |
+|---|---|
+| `stage <action\|screenshot\|decision\|error\|reasoning\|state\|unknown> <content>` | 追加一条临时流水（`--source/--risk/--verify/--metadata`） |
+| `log [--limit N]` | 查看最近的流水 |
+| `archive [--category C]` | 归档（幂等）；不带分类时按粗分类自动路由 |
+| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm` |
+| `recall <query> [--top-k N] [--category C] [--mode hybrid\|bm25\|vector]` | 检索知识 |
+| `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`update` 显式更新元数据 |
+| `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |
+| `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
+| `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态 |
+| `context add\|info\|show\|clear` | 有上界的上下文窗口；`clear` 默认先快照 |
+| `cleanup` | 归档 + 清理过期流水 + 统计 |
+| `stats` / `doctor` | 总览统计 / 只读体检（有损坏或 workspace 忙时退出码 2） |
+| `clear-all --yes` | 清空全部业务数据（不加 `--yes` 拒绝执行） |
+| `namespace create <name>` / `namespace list` | 创建 / 列出命名空间；`default` 总是存在，列表带各命名空间的文档数（含归档） |
+| `capability grant --label L --right read\|write\|confirm... --namespace NS... [--expires-at RFC3339]` | 签发能力令牌（明文只显示这一次；`list` 不回显 secret） |
+| `capability list` / `capability revoke <token_id>` / `capability audit [--limit N]` | 查看公开元数据 / 撤销 / 查看访问审计 |
+
+`knowledge update <doc_id>` 支持 `--category / --source / --provenance / --verified true|false / --confidence /
+--clear-confidence / --tag / --clear-tags`；未传字段保持原值，`--tag` 传入时完整替换标签。
+`evidence` 与外部 `vector` 的更新使用 Rust API 的 `KnowledgeUpdate::evidence / vector / clear_vector`。
+
+## `main` 预览扩展（未发布）
+
+以下命令、参数与权限扩展来自 `main` 上的 0.3 / 0.4 / 0.5 开发内容，不在已发布的 0.2.1 内。
+
+### 0.3 生命周期与回收
+
+```bash
+# 逻辑时钟 now 由宿主给；默认只预览，--apply 才软归档（不删除）
+agfm -w project_001_memory remember "临时结论" --category project_facts --doc-id tmp_1 \
+  --importance 2 --ttl 100 --last-reinforced-at 0
+agfm -w project_001_memory lifecycle 25 --stale-after 10               # 预览：列出将归档的条目
+agfm -w project_001_memory lifecycle 25 --stale-after 10 --apply       # 应用：status=archived，文件与全文保留
+agfm -w project_001_memory recall "临时结论" --include-archived        # 默认检索跳过 archived
+agfm -w project_001_memory knowledge reinforce tmp_1 --now 25          # 重要度 +1、锚点刷新、已归档则复活
+```
+
+- `remember` 新增 `--importance 1..5`、`--pinned`、`--ttl N`、`--last-reinforced-at N`。
+- `recall` 新增 `--include-archived`。
+- `knowledge` 新增 `reinforce <doc_id> --now N`；`update` 新增 `--importance / --pinned / --archive / --activate /
+  --ttl / --clear-ttl`。
+- 新命令：`lifecycle <now> --stale-after N [--archive-at-or-below 0..5] [--keep-expired] [--apply]`。
+  默认**只预览**；`--apply` 才软归档（保留全文，不删除）；`--keep-expired` 不按 TTL 归档。
+
+### 0.4 通用事件记忆 Episode
+
+```bash
+# 时间 / 命名空间 / 参与者角色 / 直接因果 / 撤回与更正
+agfm -w project_001_memory episode record "用户把部署窗口改到周三" --occurred-at 10 \
+  --episode-id evt_1 --kind decision --importance 4 --role "user:actor" --tag deploy
+agfm -w project_001_memory episode search "部署窗口" --participant user --role user:actor
+agfm -w project_001_memory episode correct evt_1 --new-id evt_2 --reason "日期记错" --at 12 \
+  "用户把部署窗口改到周四" --occurred-at 11 --kind decision --importance 4 --role "user:actor"
+agfm -w project_001_memory episode search "部署窗口" --include-withdrawn   # 旧事件保留，默认检索隐藏
+agfm -w project_001_memory episode consolidate --category project_facts --min-importance 4  # 显式巩固为知识
+```
+
+| 命令 | 作用 |
+|---|---|
+| `episode record\|get\|list\|search\|retract\|correct\|remove` | 通用事件记忆：`record <summary> --occurred-at N` 记录；`search <query>`（空 query 为浏览；`--include-withdrawn` 可查旧事件）；`retract <id> --reason R --at N`；`correct <id> --reason R --at N <新 summary> --occurred-at N` |
+| `episode consolidate --category C [--min-importance N] [--namespace NS] [--kind K]... [--from N] [--to N] [--max-items N]` | 显式把重要 Active Episode 的摘要巩固为知识；走冲突闸门，不自动确认、不调用 LLM；**宿主命令**，不接受 `--token` |
+
+### 0.5 概念关系图
+
+```bash
+# 概念 / 关系 / 知识引用 / 有界多跳联想
+agfm -w project_001_memory graph concept upsert deploy "Deploy Service" --alias deploy
+agfm -w project_001_memory graph concept upsert server "Server"
+agfm -w project_001_memory graph relation add deploy server --kind runs_on --weight 0.8
+agfm -w project_001_memory remember "Deploy service runs on server" --category ops --doc-id deploy_doc --concept deploy
+agfm -w project_001_memory graph associate "deploy" --max-hops 2 --top-k 5  # 概念路径 + 关联知识
+```
+
+| 命令 | 作用 |
+|---|---|
+| `graph concept upsert\|get\|list\|remove` | 概念节点：`upsert <id> <name> [--namespace NS] [--alias A]... [--description D]`；`remove` 会级联删关系（知识引用变为不可达） |
+| `graph relation add\|get\|list\|remove` | 关系：`add <from> <to> --kind K [--weight W] [--note N]`；同一 `(from, kind, to)` 再次提交是更新；`remove <relation_id>` 按精确 ID |
+| `graph associate <query> [--top-k N] [--max-hops N] [--hop-decay F] [--min-score F] [--seed ID]... [--relation-kind K]... [--namespace NS] [--include-archived]` | 有界多跳联想：种子 + 带分数的概念路径 + 引用了已到达概念的最终知识（默认只 Active） |
+
+- `remember` 新增 `--concept ID`（可重复）；`knowledge update` 新增 `--concept / --clear-concepts`。
+- `graph concept … / graph relation … / graph associate` 同样受 `--token` / `AGFM_TOKEN` 约束（见下）。
+
+## 令牌与命名空间
+
+全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让命令以令牌身份运行。
+
+- **0.2.1 已发布**：`remember / recall / knowledge list|get|confirm|update|remove` 可在令牌权利与命名空间范围内运行；
+  `remember / recall / knowledge list` 另支持 `--namespace <NS>` 过滤（宿主全权时按命名空间筛选；带令牌时还需该命名空间在授权范围内）。
+- **`main` 预览新增**：`knowledge reinforce` 与 Episode / 概念图命令也接受令牌；
+  `episode get|list|search|record|retract|correct|remove` 按事件命名空间校验；`graph concept … / graph relation … / graph associate`
+  按概念 / 关系自身命名空间校验。
+- 宿主批量命令 `episode consolidate` 与 `lifecycle` 带令牌会被拒绝；其它非知识命令带令牌也会被拒绝
+  （`PermissionDenied`，退出码 1）——staging / 快照 / 上下文等仍是宿主私有。
+- 带令牌的 `recall --json` 输出 `{"hits":[...],"hidden":N}`；不带令牌仍是原来的命中数组。`hidden` 是在未授权命名空间里
+  按同一检索模式本应命中的条数，只给数量、不泄露正文。
+- 带令牌的 `episode search --json` 同样输出 `{"hits":[...],"hidden":N}`；事件字段与知识一样按 `namespace` 隔离。
+- 带令牌的 `graph associate --json` 只包含可读命名空间的概念路径与知识，不提供 hidden 计数（也不包含未授权内容）。

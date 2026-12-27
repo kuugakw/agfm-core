@@ -22,7 +22,7 @@
 3. CLI 仍用 `agfm`，环境变量仍为 `AGFM_WORKSPACE`。使用默认目录时，记得把旧目录改名或传 `-w`。
 4. 旧二进制可以打开带旧标识的 workspace；它不能打开由 `agfm-core` 新建、标识为新格式的 workspace。
 
-完整说明见 [README「与 ai-game-for-memory 并行及数据兼容」](../README.md#与-ai-game-for-memory-并行及数据兼容)。
+完整说明见 [运行与数据「与 ai-game-for-memory 并行及数据兼容」](OPERATIONS.md#3-与-ai-game-for-memory-并行及数据兼容)。
 
 ## 验证
 
