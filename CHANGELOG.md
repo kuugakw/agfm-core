@@ -4,6 +4,43 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 配额策略可选持久化（默认关闭，协议 v3 线格式不变）
+
+来源：上次加入运行时 `set_quota_policy` 后，策略只存在于当前句柄，宿主每次重开都要重新应用。
+本次提供显式 opt-in 的 workspace 持久化；默认行为保持原样，仍只提交、不发版。
+
+### 新增
+
+- `Config.persist_quota_policy: bool`（默认 `false`；builder `with_quota_policy_persistence(bool)`）。
+  未启用时行为完全不变：打开忽略已有策略文件，`set_quota_policy` 不创建 / 改写文件，重开以 `Config.quotas` 为准。
+- 启用后：
+  - `MemoryHub::with_config` 在取得 workspace 锁后、加载 Store 前读取可选的 `<workspace>/quota_policy.json`。
+    文件存在且合法时优先于传入的 `Config.quotas`；不存在则用 `Config.quotas`。JSON 语法 / 结构损坏返回 `Corrupt`，
+    语法合法但限额非法（如 `Some(0)`）返回 `Config`，都拒绝打开。
+  - `set_quota_policy` 先校验策略、计算当前记录字节，然后**先原子写 `quota_policy.json`、成功后才更新内存**中的
+    策略 / Store 限额 / 共享账本 / `config.quotas`；写盘失败时内存旧策略不变，非法策略不会写文件。
+  - `quota_policy.json` 是根目录独立文件，不写进 `meta.json`、不进入检查点、不随 `clear_all` 删除；
+    `workspace_usage().by_area["metadata"]` 包含它。`clear_all` / 检查点恢复后仍按该策略约束写入。
+- 实现：`quota.rs` 新增 `QUOTA_POLICY_FILE`、`load_persisted_policy`、`persist_policy`（复用 `write_json_atomic`）；
+  `hub.rs` 在打开和 `set_quota_policy` 接入；`usage.rs` 把该文件归入 `metadata`。
+
+### 兼容性 / 迁移
+
+- 核心仍为 `0.2.1`、磁盘 schema 仍为 `6`、协议仍为 v3 / `0.3.0`，没有新增 wire 字段或命令。
+  `EngineMemory::open_with_config` 可透传新的 `Config.persist_quota_policy`，使 v3 的 `set_quota_policy` 持久化；
+  JSON 请求本身没有持久化开关，默认关闭，已有 v3 客户端语义不变。
+- `Config` 增加公开字段 `persist_quota_policy`（Rust struct literal 下游需补字段）；默认 false，旧构造方式用 builder 不受影响。
+  未启用时旧 workspace 不产生新文件；启用后文件优先于 `Config.quotas`，要撤销持久化可 `set_quota_policy(QuotaPolicy::default())`
+  或删除该文件。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**238** 项（core 230 项：54 单元 + 166 集成 + 10 文档；协议 crate 8 项：
+  6 集成 + 2 文档）。新增 `tests/quota_persistence.rs` 2 项：启用后写入 / 重开优先加载 / 默认关闭忽略并不碰文件；
+  损坏文件与零限额文件被拒绝，合法 set 原子写盘后非法 set 不改内存也不改文件，`metadata` 区域包含该文件。
+
 ## 未发布 · workspace 实际占用观测（非全局配额）
 
 来源：全局 workspace 磁盘配额仍是开放问题，而此前只有知识 + Episode 的 `quota_usage`，没有覆盖整个 workspace 的

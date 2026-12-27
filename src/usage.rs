@@ -33,7 +33,7 @@ const AREAS: [&str; 13] = [
 /// - `by_area` 总是包含固定的 13 个区域键（即使为 0）：`knowledge` / `episodes` / `graph` / `staging` /
 ///   `archival` / `snapshots` / `checkpoints` / `workflow` / `access` / `context` / `metadata` /
 ///   `transactions` / `other`。`transactions` 是 `.agfm-batch-tx` / `.agfm-restore-tx` / `.agfm-clear-tx`
-///   的残留；`metadata` 是根 `meta.json` 与 `.agfm.lock`；`other` 是任何未归入上述区域的常规文件。
+///   的残留；`metadata` 是根 `meta.json`、`.agfm.lock` 与可选 `quota_policy.json`；`other` 是任何未归入上述区域的常规文件。
 /// - 符号链接既不跟随也不计入；非常规文件（目录、设备等）不计入；扫描失败返回 `Io`。
 /// - 这是观测，不是配额；运行时写入不会因占用变大而被该 API 拒绝。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,7 +97,7 @@ fn area_of(workspace: &Path, path: &Path) -> &'static str {
     let name = first.as_os_str().to_string_lossy();
     if components.next().is_none() {
         return match name.as_ref() {
-            "meta.json" | ".agfm.lock" => "metadata",
+            "meta.json" | ".agfm.lock" | "quota_policy.json" => "metadata",
             "context_state.json" => "context",
             _ => "other",
         };

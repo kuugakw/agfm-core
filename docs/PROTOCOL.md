@@ -186,8 +186,10 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
   `max_episodes_per_namespace` / `max_record_bytes` / `max_total_record_bytes` / `max_batch_operations`；缺省或 `null`
   表示不限制，`0` 是非法配置（`config` 错误）。`set_quota_policy` **整体替换**当前策略，不是局部补丁；先校验新策略，
   校验失败时当前策略不变；成功后立即作用于后续写与批长度检查，不重写已有记录、不会回写/删除历史数据。
-  该策略只保存在当前 `EngineMemory` 句柄内（不写 `meta.json`），重新打开后以 `open_with_config` 的 `Config.quotas` 为准；
-  需要跨重开保持就在打开时用 Rust 配置。
+  默认该策略只保存在当前 `EngineMemory` 句柄内（不写 `meta.json`），重新打开后以 `open_with_config` 的
+  `Config.quotas` 为准。若宿主用 Rust API 打开时启用 `Config.persist_quota_policy = true`，则 `set_quota_policy`
+  先原子写入 `<workspace>/quota_policy.json`，下次同样启用时加载该文件并优先于 `Config.quotas`；
+  JSON 请求本身没有持久化开关，默认关闭，未启用时忽略该文件。
   `usage` 是当前快照：`knowledge_docs_by_namespace` / `episodes_by_namespace` 给各命名空间的已加载记录数，
   `knowledge_bytes` / `episode_bytes` 给两个 Store 的规范持久化 JSON（pretty + 换行）字节数，`total_record_bytes` 为二者合计
   （也是 `max_total_record_bytes` 的账本口径）。它不统计其他 Store、检查点副本、事务备份或整个 workspace 的磁盘占用。
@@ -242,5 +244,6 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 概念图管理 / 联想、生命周期清扫、显式知识元数据更新 / 删除、Episode 撤回 / 更正 / 显式巩固、决策审查、行为三态、
 普通快照 CRUD、能力令牌签发 / 撤销 / 审计、命名空间查询、doctor 等不在这 21 个命令内。这些能力继续使用
 `agfm-core` 的 Rust API 或 `agfm` CLI；`QuotaPolicy` 可通过 v3 的 `get_quota` / `set_quota_policy` 读取 / 运行时替换
-（仅当前句柄、不持久化；重开以 `Config.quotas` 为准；超限返回 `quota_exceeded`）。需要新的线协议能力时按上面的版本规则扩展，
+（默认仅当前句柄、不持久化；`EngineMemory::open_with_config` 可启用 `Config.persist_quota_policy` 写入
+`quota_policy.json`；默认重开以 `Config.quotas` 为准；超限返回 `quota_exceeded`）。需要新的线协议能力时按上面的版本规则扩展，
 而不是向现有命令塞未声明字段。

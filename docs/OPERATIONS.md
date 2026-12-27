@@ -43,7 +43,8 @@ Ok(())
 | `retention_days` | `7` | 流水文件保留天数；`full_cleanup` 按文件修改时间清理过期文件（跳过当前活动文件） |
 | `conflict_threshold` | `0.6` | 同分类相似文本冲突阈值（Jaccard），`0` 关闭相似度拦截（完全同文仍去重） |
 | `hybrid_vector_weight` | `0.5` | hybrid RRF 中向量通道权重，`[0, 1]` |
-| `quotas` | `QuotaPolicy::default()` | 0.8 写侧配额：知识 / Episode 每命名空间计数、单条与合计持久化字节、批量操作数；各项 `None` = 不限制，`Some(0)` 非法；也可用 `set_quota_policy` 在当前句柄运行时替换（不持久化）。语义见 [使用手册第 14 节](USAGE.md) |
+| `quotas` | `QuotaPolicy::default()` | 0.8 写侧配额：知识 / Episode 每命名空间计数、单条与合计持久化字节、批量操作数；各项 `None` = 不限制，`Some(0)` 非法；也可用 `set_quota_policy` 在当前句柄运行时替换。语义见 [使用手册第 14 节](USAGE.md) |
+| `persist_quota_policy` | `false` | 启用后 `set_quota_policy` 原子写 `<workspace>/quota_policy.json`，下次同选项打开优先加载它（覆盖 `quotas`）；文件损坏为 `Corrupt`、限额非法为 `Config`。未启用时忽略该文件且不创建 / 改写它。builder `with_quota_policy_persistence(bool)` |
 
 `MemoryHub::with_config` 会先 `validate()`；非法配置返回 `MemoryError::Config`，不会创建半个 hub 或残留锁。
 
@@ -113,8 +114,11 @@ my_workspace/
   `clear_all` 后按重建的内存状态重算）与 `write_batch` 操作数。超限返回 `MemoryError::QuotaExceeded`，不写盘、不改内存；
   已有超限状态仍可打开、读取、检索与删除（更新仅在结果不超限时接受）。配额只覆盖知识和 Episode，
   合计字节不是全局磁盘配额 / 速率限制；默认 `QuotaPolicy` 全为 `None`（不限制）。
-  运行时 `set_quota_policy` 先校验后整体替换，非法策略不改变现状；不会重写 / 删除已有记录，也不持久化到磁盘
-  （重开以 `Config.quotas` 为准）。`quota_policy` / `quota_usage` 可读取当前策略与知识 + Episode 用量；
+  运行时 `set_quota_policy` 先校验后整体替换，非法策略不改变现状；不会重写 / 删除已有记录。默认不持久化到磁盘
+  （重开以 `Config.quotas` 为准）；打开时设 `Config.persist_quota_policy = true` 后，`set_quota_policy` 先原子写
+  `<workspace>/quota_policy.json` 成功再改内存，下次同选项打开若文件存在则优先于 `Config.quotas`；损坏文件拒绝打开
+  （`Corrupt` / 非法限额 `Config`），未启用时忽略文件。该根文件归 `workspace_usage().by_area["metadata"]`。
+  `quota_policy` / `quota_usage` 可读取当前策略与知识 + Episode 用量；
   协议 v3 的 `get_quota` / `set_quota_policy` 暴露相同语义。
   `workspace_usage()` 另行递归统计整个 workspace 常规文件的逻辑字节（含检查点副本与事务残留，按 13 个固定区域），
   是只读观测 / 非全局配额，也未加入协议 v3。
@@ -208,7 +212,7 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **236** 项测试：core 228 项（54 个单元测试 + 164 个集成测试 + 10 个文档编译测试）
+当前 workspace 共 **238** 项测试：core 230 项（54 个单元测试 + 166 个集成测试 + 10 个文档编译测试）
 加独立协议 crate 8 项（6 个集成测试 + 2 个文档编译测试）。文档测试以 `no_run` 只编译不执行，
 嵌入的是真实 README / 协议 / 使用手册 / 运行数据 Markdown，避免示例与 API 漂移。
 各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，

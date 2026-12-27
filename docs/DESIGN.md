@@ -589,7 +589,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   读取 / 列表 / 确认、创建命名空间、Episode 记录与检索、上下文追加 / 清空、检查点创建 / 列表 / 恢复 / 分支 / 删除。
   v2 新增 `write_batch`，调用同一个核心事务（`BatchWriteParams` 的 `writes` 只包含 `remember` / `record_episode`）。
   v3 新增 `get_quota`（返回 `QuotaPolicy` + `QuotaUsage`）与 `set_quota_policy`（整体替换当前句柄策略并返回新策略与用量）；
-  运行时策略只存在内存、不写 `meta.json`，重开以 `Config.quotas` 为准；非法策略先校验失败且不改变现状。
+  默认运行时策略只存在内存、不写 `meta.json`，重开以 `Config.quotas` 为准；宿主用 `open_with_config` 启用
+  `Config.persist_quota_policy` 时 `set_quota_policy` 会原子写 `quota_policy.json`，下次启用时优先加载（JSON 请求本身无此开关）；
+  非法策略先校验失败且不改变现状。
   概念图、生命周期、决策、行为、普通快照、Episode 更正 / 撤回 / 巩固、能力令牌、doctor 等留给原生 Rust API；
   后续扩协议按版本规则做新版本。它不是 C ABI / cdylib / 进程隔离，也不是安全沙箱：句柄有宿主全权、没有令牌作用域，
   不应把它直接暴露给本应只持有某个命名空间令牌的不可信调用方。
@@ -621,13 +623,22 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `QuotaUsage { knowledge_docs_by_namespace, episodes_by_namespace, knowledge_bytes, episode_bytes, total_record_bytes }`
   （计数来自两个 Store 的内存视图，字节用与写侧相同的规范持久化 JSON 口径）。`set_quota_policy(QuotaPolicy)` 先
   `ensure_usable` 与 `validate`，再计算当前合计字节、整体替换两个 Store 的限额与共享 `RecordBudget`、最后才更新
-  `config.quotas`；校验失败不改变任何限额或账本。该调用不写记录、不迁移旧数据、不写 `meta.json`；策略属于当前句柄，
-  重新 `open` 以配置为准。超限旧状态可继续读取 / 删除，后续写入立即按新限额检查。
+  `config.quotas`；校验失败不改变任何限额或账本。该调用不写记录、不迁移旧数据、不写 `meta.json`；
+  默认策略只属于当前句柄且不写盘，重新 `open` 以 `Config.quotas` 为准。超限旧状态可继续读取 / 删除，
+  后续写入立即按新限额检查。
+- **可选配额策略持久化**：`Config.persist_quota_policy`（默认 `false`，builder
+  `with_quota_policy_persistence(bool)`）开启后，`with_config` 在取得 workspace 锁后、加载 Store 前读取
+  `<workspace>/quota_policy.json`（若存在）：JSON 语法损坏返回 `Corrupt`，策略校验失败返回 `Config`，合法则覆盖
+  `Config.quotas`；文件不存在则用 `Config.quotas`。`set_quota_policy` 在启用时**先原子写文件、成功后才更新内存**
+  限额 / 账本 / 配置，写失败时内存保持旧策略；非法策略在写文件前就被拒绝。未启用时完全忽略并从不创建 / 改写该文件。
+  该文件不是 `meta.json` 字段、不进入检查点、不随 `clear_all` 删除，`workspace_usage` 将其归入 `metadata`。
+  协议 v3 的线格式 / 命令不变；宿主用原生 `EngineMemory::open_with_config` 传该配置即可让 v3 的
+  `set_quota_policy` 持久化，JSON 请求本身没有持久化开关。
 - **workspace 实际占用观测**：`usage::measure` 由 `MemoryHub::workspace_usage()` 调用，递归遍历 workspace 的常规文件，
   汇总 `WorkspaceUsage { total_bytes, by_area }`。`by_area` 固定 13 个键（`knowledge` / `episodes` / `graph` /
   `staging` / `archival` / `snapshots` / `checkpoints` / `workflow` / `access` / `context` / `metadata` /
   `transactions` / `other`）；`transactions` 归 `.agfm-batch-tx` / `.agfm-restore-tx` / `.agfm-clear-tx` 残留，
-  `metadata` 归根 `meta.json` / `.agfm.lock`，`other` 兜底未归类文件。只遍历 `file_type().is_dir()` 的目录，
+  `metadata` 归根 `meta.json` / `.agfm.lock` / 可选 `quota_policy.json`，`other` 兜底未归类文件。只遍历 `file_type().is_dir()` 的目录，
   符号链接等非普通条目不跟随 / 不计入；字节用 `metadata().len()` 之和（逻辑长度，不是分配块）。这是只读观测，
   不参与写侧准入、不修改任何 store，不改变协议 v3 的 `get_quota`（仍只返回知识 + Episode 的 `QuotaUsage`）。
 - **批量写**：`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`；`BatchWrite::{Remember, RecordEpisode}`，
@@ -647,8 +658,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **与 0.7 协议的关系**：0.8 的新增能力通过协议 v2 / v3 暴露：v2 的 `write_batch` 命令调用同一个核心批事务、
   `QuotaExceeded` 映射为独立 `quota_exceeded`；v3 再增加 `get_quota` / `set_quota_policy`。
   当前 `PROTOCOL_VERSION = 3`、协议包 0.3.0；v1 / v2 请求被拒绝（`unsupported_protocol_version`）。
-  `EngineMemory::open_with_config` 仍把传入的 `Config.quotas` 原样交给核心；v3 的运行时替换只作用于当前句柄、
-  不写磁盘，重新打开仍以 `Config.quotas` 为准。
+  `EngineMemory::open_with_config` 仍把传入的 `Config.quotas` 原样交给核心；v3 的运行时替换默认只作用于当前句柄、
+  不写磁盘，重新打开以 `Config.quotas` 为准。若该原生配置启用 `Config.persist_quota_policy`，则运行时策略按上述
+  `quota_policy.json` 规则持久化；没有新增或改变 v3 的 JSON 字段。
 - **测试**：新增 9 项——`quota` 单元 1、`batch` 单元 2（preparing / committed 中断恢复）、`tests/quota_batch.rs` 6 项
   （命名空间计数与隔离、超限旧数据可读可删、单条字节上限与更新拒绝、批成功与失败回滚、批长度 / 配额回滚与继续使用、
   doctor 批事务报告）；`hub::poison_tests` 同时扩展到 `close` / `clear_all` / `write_batch`。
@@ -722,11 +734,14 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 36. 聚合字节账本的 `used` 必须等于当前知识 + Episode 已加载记录的规范持久化字节总和：upsert 写入成功后才提交差值，
     删除释放；`clear_all` 归零，检查点恢复、批量回滚 / Store 重载与内部 `load` 后重新计算。该上限不是全局磁盘配额。
 37. 运行时 `set_quota_policy` 必须先校验（非法策略不改变当前策略 / Store 限额 / 账本 / 配置），成功后才整体替换限额并
-    按当前记录重建共享账本；不重写 / 删除记录、不写盘；策略不持久化，重开以 `Config.quotas` 为准。`quota_usage`
+    按当前记录重建共享账本；不重写 / 删除记录、不写 `meta.json`；默认不持久化，重开以 `Config.quotas` 为准。`quota_usage`
     的计数与字节、聚合账本和写侧检查必须是同一口径。
 38. `workspace_usage().total_bytes` 必须等于 `by_area` 所有值之和，也等于对 workspace 常规文件的一次独立递归扫描；
     `by_area` 固定含 13 个区域键。检查点副本、事务残留、日志与 `other` 未归类文件都计入；
     符号链接 / 非常规文件不计入；这只是观测，不是全局磁盘配额，也不得因超限拒绝写入。
+39. 启用 `Config.persist_quota_policy` 时，策略文件只由 `set_quota_policy` 在通过校验并完成字节计算后原子写入，
+    写成功才更新内存；打开时合法文件优先于 `Config.quotas`，损坏文件拒绝打开。未启用时该文件被忽略且不得被创建 / 改写；
+    文件归 `workspace_usage().by_area["metadata"]`，不属于检查点 / `clear_all` 业务状态。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -755,7 +770,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 单元测试贴着实现（54）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（164）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（166）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -807,6 +822,9 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - workspace 实际占用观测（0.8 补齐，未发布；新增 2 项）：`tests/workspace_usage.rs` 2 项——各业务区域的
   `by_area` 与实际目录 / 文件大小一致、`total_bytes` 等于独立递归扫描与各区之和；`.agfm-*` 事务残留归
   `transactions`、未知目录文件归 `other`，新增字节正确累积。
+- 配额策略可选持久化（0.8 补齐，未发布；新增 2 项）：`tests/quota_persistence.rs` 2 项——启用后
+  `set_quota_policy` 写 `quota_policy.json`、重开时持久化策略优先于新 `Config.quotas`、默认关闭时忽略 / 不改文件；
+  损坏文件 / 零限额文件被拒绝，合法 set 原子写盘后非法 set 不改内存也不改文件，`metadata` 区域包含该文件。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
 - 文档测试：`src/lib.rs` 的 crate 级最小例子保留可运行 doctest；另在 `#[cfg(doctest)]` 项上用
   `#[doc = include_str!(...)]` 嵌入真实的 README、`docs/OPERATIONS.md`、`docs/USAGE.md`（core 共 10 个文档测试），
@@ -820,4 +838,4 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 2. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 236 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 238 项测试 / demo；macOS 未验证。

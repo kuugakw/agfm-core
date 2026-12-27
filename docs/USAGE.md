@@ -652,13 +652,20 @@ Ok(())
     `total_record_bytes` 为二者合计（与 `max_total_record_bytes` 的账本口径相同）。没有配置任何配额时也能读取。
   - `MemoryHub::set_quota_policy(QuotaPolicy) -> Result<()>` 替换当前策略：先校验新策略，失败（例如 `Some(0)`）时旧策略保持不变；
     成功后立即影响后续写入与批长度检查，但**不重写、不删除已有数据，也不写 `meta.json`**。已有超限状态仍可读 / 删除。
-    运行时策略仅作用于当前句柄；重新 `open` 后以传入的 `Config.quotas` 为准，需要跨重开保持就在配置里给出。
     共享聚合账本会按当前知识 + Episode 重新计算，`set_quota_policy` 返回后 `quota_usage` 与写入检查使用同一口径。
+    **默认不持久化**：运行时策略只作用于当前句柄（也不写 `meta.json`），重新 `open` 后以传入的 `Config.quotas` 为准。
+    需要跨重开保持时，可在打开时配置 `Config::with_quota_policy_persistence(true)`：
+    - 启用后，`set_quota_policy` 先把策略原子写入 `<workspace>/quota_policy.json`，写盘成功后才改内存中的策略 / 账本；
+      写盘失败时内存保持旧策略，非法策略（如 `Some(0)`）不会写文件。
+    - 下次以启用的配置打开：若策略文件存在，则加载并校验后**优先于** `Config.quotas`（即使两者不同）；
+      文件不存在时使用 `Config.quotas`；文件 JSON 损坏返回 `Corrupt`，语法合法但限额非法返回 `Config` 且拒绝打开。
+    - 未启用时完全忽略已有的 `quota_policy.json`，`set_quota_policy` 也不会创建或改写它；策略文件按 workspace 元数据
+      归入 `workspace_usage().by_area["metadata"]`，不进入 `meta.json`，也不随 `clear_all` 删除。
 - **workspace 实际占用观测（非配额）**：`MemoryHub::workspace_usage() -> Result<WorkspaceUsage>` 递归扫描整个 workspace
   的常规文件，返回 `total_bytes` 与 `by_area`。`by_area` 固定含 13 个键：`knowledge` / `episodes` / `graph` /
   `staging` / `archival` / `snapshots` / `checkpoints` / `workflow` / `access` / `context` / `metadata` /
   `transactions` / `other`；`transactions` 是 `.agfm-batch-tx` / `.agfm-restore-tx` / `.agfm-clear-tx` 残留，
-  `metadata` 是根 `meta.json` 与 `.agfm.lock`，`other` 是其余未归类文件。它包含检查点副本、事务目录与日志，
+  `metadata` 是根 `meta.json`、`.agfm.lock` 与可选 `quota_policy.json`，`other` 是其余未归类文件。它包含检查点副本、事务目录与日志，
   是文件**逻辑长度**之和而非磁盘分配块占用；符号链接不跟随也不计入。该 API 只读、不是全局磁盘配额，
   不会拒绝写入；当前仅在原生 Rust API 提供，协议 v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`。
 - **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：

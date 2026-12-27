@@ -116,7 +116,7 @@
 0.7 把“写入 → 检索 → 检查点”的命令封成独立 `agfm-core-protocol` 的类型化 / JSON ABI（不是 C ABI、不是安全沙箱），
 后续协议 v2 在 v1 的 18 个命令上增加 `write_batch` 并提升为 19 个命令 / `protocol_version=2`；v3 再增加
 `get_quota` / `set_quota_policy`，共 21 个命令 / `protocol_version=3`；
-0.8 给知识 / Episode 加显式写侧计数、单条与合计字节配额，并提供运行时策略替换与用量观测，
+0.8 给知识 / Episode 加显式写侧计数、单条与合计字节配额，并提供运行时策略替换、用量观测、可选策略持久化与 workspace 占用观测，
 给这两个 Store 加 `write_batch` 原子批事务（含 `.agfm-batch-tx` 崩溃恢复），
 并把 poisoned 的拒绝范围补齐到 `close`。配额不是全局磁盘 / 租户配额，批事务不是全 workspace WAL；各者的不保证与边界见对应文档。
 

@@ -4,12 +4,17 @@
 //! 配额在写入前检查；超限返回 [`MemoryError::QuotaExceeded`]，不修改磁盘或内存。
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{MemoryError, Result};
+
+/// 启用 `Config::persist_quota_policy` 后，运行时配额策略在工作区根目录的持久化文件名。
+pub(crate) const QUOTA_POLICY_FILE: &str = "quota_policy.json";
 
 /// 写侧资源配额；所有字段 `None` 表示不限制。
 ///
@@ -116,6 +121,25 @@ pub(crate) fn persisted_json_len<T: Serialize>(value: &T) -> Result<u64> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
     Ok(bytes.len() as u64)
+}
+
+/// 读取可选的持久化配额策略；不存在返回 `None`，文件损坏返回 `Corrupt`，非法限额返回 `Config`。
+pub(crate) fn load_persisted_policy(workspace: &Path) -> Result<Option<QuotaPolicy>> {
+    let path = workspace.join(QUOTA_POLICY_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    let policy: QuotaPolicy = serde_json::from_slice(&bytes)
+        .map_err(|err| MemoryError::Corrupt(format!("解析 {} 失败: {err}", path.display())))?;
+    policy.validate()?;
+    Ok(Some(policy))
+}
+
+/// 原子写入配额策略文件；仅由 `MemoryHub::set_quota_policy` 在配置启用持久化时调用。
+pub(crate) fn persist_policy(workspace: &Path, policy: &QuotaPolicy) -> Result<()> {
+    crate::util::write_json_atomic(&workspace.join(QUOTA_POLICY_FILE), policy)
 }
 
 /// 知识 Store 与 Episode Store 共享的聚合字节账本。

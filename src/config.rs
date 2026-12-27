@@ -32,6 +32,8 @@ pub struct Config {
     pub hybrid_vector_weight: f64,
     /// 0.8 的显式写侧配额；默认全部不限制。
     pub quotas: QuotaPolicy,
+    /// 是否把 `set_quota_policy` 的策略持久化到 `<workspace>/quota_policy.json` 并在打开时加载；默认 `false`。
+    pub persist_quota_policy: bool,
 }
 
 impl Default for Config {
@@ -48,6 +50,7 @@ impl Default for Config {
             conflict_threshold: 0.6,
             hybrid_vector_weight: 0.5,
             quotas: QuotaPolicy::default(),
+            persist_quota_policy: false,
         }
     }
 }
@@ -164,6 +167,13 @@ impl Config {
         self.quotas = quotas;
         self
     }
+
+    /// 启用 / 关闭配额策略的 workspace 持久化（默认关闭；启用后 `set_quota_policy` 写
+    /// `<workspace>/quota_policy.json`，下次以相同选项打开时优先加载该文件）。
+    pub fn with_quota_policy_persistence(mut self, enabled: bool) -> Self {
+        self.persist_quota_policy = enabled;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -214,7 +224,8 @@ mod tests {
             .with_retention_days(2)
             .with_conflict_threshold(0.0)
             .with_hybrid_vector_weight(0.3)
-            .with_quota_policy(QuotaPolicy::new().with_max_batch_operations(8));
+            .with_quota_policy(QuotaPolicy::new().with_max_batch_operations(8))
+            .with_quota_policy_persistence(true);
         assert!(config.validate().is_ok());
         assert_eq!(config.workspace, PathBuf::from("data"));
         assert_eq!(config.context_max_tokens, 100);
@@ -222,5 +233,6 @@ mod tests {
         assert!(!config.review_high_risk_only);
         assert_eq!(config.conflict_threshold, 0.0);
         assert_eq!(config.quotas.max_batch_operations, Some(8));
+        assert!(config.persist_quota_policy);
     }
 }

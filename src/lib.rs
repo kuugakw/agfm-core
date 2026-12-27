@@ -17,7 +17,8 @@
 //!   （见 [`checkpoint`]；不包含 `access/` 保护域、`meta.json` 与锁）；
 //! - 0.8 起加入**写侧资源配额与有限批量写事务**：[`QuotaPolicy`]、[`QuotaUsage`]、[`BatchWrite`]、
 //!   [`BatchReport`] 与 [`MemoryHub::write_batch`]；[`WorkspaceUsage`] /
-//!   [`MemoryHub::workspace_usage`] 观测全部 workspace 常规文件占用（非配额）；poisoned 的拒绝范围覆盖 `close`；
+//!   [`MemoryHub::workspace_usage`] 观测全部 workspace 常规文件占用（非配额）；[`MemoryHub::set_quota_policy`]
+//!   可运行时替换策略，`Config.persist_quota_policy` 可选持久化到 `quota_policy.json`；poisoned 的拒绝范围覆盖 `close`；
 //! - 文档总索引见 `docs/README.md`；使用手册 `docs/USAGE.md`，CLI `docs/CLI.md`，设计说明 `docs/DESIGN.md`。
 //!
 //! ```

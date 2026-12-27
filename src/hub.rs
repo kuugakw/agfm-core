@@ -408,11 +408,17 @@ impl MemoryHub {
     }
 
     /// 使用完整配置打开（或创建）一个 workspace。
-    pub fn with_config(config: Config) -> Result<Self> {
+    pub fn with_config(mut config: Config) -> Result<Self> {
         config.validate()?;
         let workspace = config.workspace.clone();
         fs::create_dir_all(&workspace)?;
         let lock = WorkspaceLock::acquire(&workspace)?;
+        if config.persist_quota_policy {
+            if let Some(persisted) = crate::quota::load_persisted_policy(&workspace)? {
+                // 显式启用持久化时，已存在的策略文件优先于 Config.quotas。
+                config.quotas = persisted;
+            }
+        }
 
         let meta_path = workspace.join("meta.json");
         let mut meta_to_upgrade: Option<Value> = None;
@@ -990,10 +996,13 @@ impl MemoryHub {
         crate::usage::measure(&self.workspace)
     }
 
-    /// 在运行中替换写侧配额策略；不改变磁盘上的已有数据。
+    /// 在运行中替换写侧配额策略；不重写已有记录。
     ///
     /// 新上限低于当前使用量是合法的：已有数据仍可读取 / 删除，后续写入只在结果不超限时接受。
     /// `Some(0)` 等非法策略返回 `Config` 错误且当前策略保持不变。聚合字节账本按当前记录重算。
+    /// 若打开时启用了 [`Config::persist_quota_policy`]，本方法先把策略原子写入
+    /// `<workspace>/quota_policy.json`；写盘失败则内存中的旧策略 / 限额 / 账本都不变。
+    /// 默认关闭时策略只存在于当前句柄，重新打开以 `Config.quotas`（或已启用的持久化文件）为准。
     pub fn set_quota_policy(&mut self, quotas: QuotaPolicy) -> Result<()> {
         self.ensure_usable()?;
         quotas.validate()?;
@@ -1002,6 +1011,10 @@ impl MemoryHub {
         let total_record_bytes = knowledge_bytes
             .checked_add(episode_bytes)
             .ok_or_else(|| MemoryError::QuotaExceeded("知识 / Episode 合计字节数溢出".into()))?;
+        if self.config.persist_quota_policy {
+            // 先落盘；失败则内存中的旧策略 / 限额 / 账本全部保持不变。
+            crate::quota::persist_policy(&self.workspace, &quotas)?;
+        }
         self.knowledge.set_quota_limits(
             quotas.max_knowledge_docs_per_namespace,
             quotas.max_record_bytes,
