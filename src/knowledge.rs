@@ -1023,6 +1023,8 @@ pub struct KnowledgeStore {
     protected_paths: HashSet<String>,
     /// 有界 LRU 检索结果缓存；任何文档 / 索引变更都会清空，所有键含完整检索语义。
     search_cache: RefCell<SearchCache>,
+    /// 当前 Store 实例内的变更代次；供上层跨 Store 的关联结果缓存失效，不持久化。
+    generation: u64,
 }
 
 impl KnowledgeStore {
@@ -1067,6 +1069,7 @@ impl KnowledgeStore {
             canonical_docs: HashMap::new(),
             protected_paths: HashSet::new(),
             search_cache: RefCell::new(SearchCache::new(search_cache_entries)),
+            generation: 0,
         };
         store.load()?;
         Ok(store)
@@ -1958,6 +1961,12 @@ impl KnowledgeStore {
 
     fn invalidate_search_cache(&mut self) {
         self.search_cache.get_mut().entries.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// 当前实例的变更代次；重载 / 清空 / 批回滚重建实例会从新实例的 0 开始。
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     fn remove_canonical_key(&mut self, key: &CanonicalKey, doc_id: &str) {

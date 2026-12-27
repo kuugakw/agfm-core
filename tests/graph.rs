@@ -472,6 +472,46 @@ fn associate_weighted_multi_hop_paths_seed_matching_and_bounds() {
             Err(MemoryError::InvalidInput(_))
         ));
     }
+
+    // 结果缓存按图 / 知识变更代次失效：图新增直达关系后，旧的两跳结果不能复用。
+    let cache_options = AssociationOptions::default();
+    let warm = hub.associate("Deployment", &cache_options).unwrap();
+    assert!(warm
+        .concepts
+        .iter()
+        .all(|hit| hit.concept.concept_id != "d"));
+    assert_eq!(hub.associate("Deployment", &cache_options).unwrap(), warm);
+    hub.relate(RelationRequest::new("a", "d", "shortcut").weight(0.9))
+        .unwrap();
+    let after_graph_change = hub.associate("Deployment", &cache_options).unwrap();
+    assert!(after_graph_change
+        .concepts
+        .iter()
+        .any(|hit| hit.concept.concept_id == "d"));
+    assert_ne!(after_graph_change, warm);
+
+    // 知识引用 / 删除也改变联查结果；负结果和已有命中都不能在变更后复用。
+    let linked = hub
+        .remember(RememberRequest::new("Deployment cache runbook", "ops").concepts(["a"]))
+        .unwrap()
+        .doc
+        .unwrap();
+    let with_knowledge = hub.associate("Deployment", &cache_options).unwrap();
+    assert!(with_knowledge
+        .knowledge
+        .iter()
+        .any(|item| item.doc.doc_id == linked.doc_id));
+    assert_eq!(
+        hub.associate("Deployment", &cache_options).unwrap(),
+        with_knowledge
+    );
+    assert!(hub.remove_knowledge(&linked.doc_id).unwrap());
+    let after_knowledge_change = hub.associate("Deployment", &cache_options).unwrap();
+    assert!(after_knowledge_change
+        .knowledge
+        .iter()
+        .all(|item| item.doc.doc_id != linked.doc_id));
+    assert_ne!(after_knowledge_change, with_knowledge);
 }
 
 #[test]

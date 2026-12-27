@@ -4,6 +4,27 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 图关联结果加入代次驱动的有界 LRU
+
+来源：`associate` 每次都要先做概念图遍历，再扫描全部知识文档匹配 `concepts`；重复的同一查询之前完全重算。
+本次复用 `Config.search_cache_entries`（默认 32，`0` 关闭），在 `MemoryHub` 为图关联联查结果增加独立的 LRU。
+
+### 新增
+
+- `MemoryHub` 新增内部 `AssociationCache`：同样命中移到队尾、超容量淘汰最旧。键含原始 query、完整
+  `AssociationOptions`（新增 `PartialEq` derive；f64 按原值比较）、可读命名空间集合，以及
+  **graph_generation / knowledge_generation**。缓存完整 `AssociationResult`（concepts + knowledge）；
+  不同 options / 可读范围不会串用。
+- `GraphStore` 每次成功的 upsert_concept / remove_concept / relate / unrelate / reset_after_clear 增加 generation；
+  `KnowledgeStore` 每次成功 upsert_doc / remove / clear_index 在清检索缓存时增加 generation。因此图或知识任一变化，
+  同一 key 自动失配；无需手工遍历所有 Hub 写入口。`MemoryHub` 在检查点恢复替换 Store、write_batch 回滚重载 Store 后
+  额外清空关联缓存（新 Store generation 从 0 开始）。
+- generation 是实例内内存计数，不持久化、不影响 schema / 结果 / 排序；选项仍先 `validate()`，失败不入缓存、错误
+  不伪装为命中。缓存仅进程内，不跨层共用条目数（知识 / Episode / 图关联各自最多容量条）。
+- 扩展现有 graph association 用例（仍 253）：默认 options 连续两次相同结果；relate 直达捷径后旧两跳缓存不复用，
+  新结果包含 d；remember 带 `concepts=["a"]` 后出现关联知识；remove 后同一 query 不再返回该文档。
+- 文档同步说明缓存键 / 失效与配置适用范围；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
+
 ## 未发布 · 冲突结果附带数值 / URL / 开关差异
 
 来源：相似 / 显式覆盖冲突返回 `similarity` 与 `conflict_reason`，但调用方只能自行比较正文；插件已有的

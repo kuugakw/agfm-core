@@ -16,7 +16,8 @@
 //! 打开 workspace 时会获取操作系统级独占文件锁；同一个 workspace 只允许一个
 //! `MemoryHub` 实例（同进程 / 跨进程都会得到 [`MemoryError::Locked`]）。
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -312,6 +313,60 @@ pub struct HubStats {
     pub active_capabilities: usize,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct AssociationCacheKey {
+    query: String,
+    options: AssociationOptions,
+    readable: Option<Vec<String>>,
+    graph_generation: u64,
+    knowledge_generation: u64,
+}
+
+struct AssociationCache {
+    capacity: usize,
+    entries: VecDeque<(AssociationCacheKey, AssociationResult)>,
+}
+
+impl AssociationCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            entries: VecDeque::new(),
+        }
+    }
+
+    fn get(&mut self, key: &AssociationCacheKey) -> Option<AssociationResult> {
+        let position = self
+            .entries
+            .iter()
+            .position(|(cached_key, _)| cached_key == key)?;
+        let (cached_key, result) = self
+            .entries
+            .remove(position)
+            .expect("position came from the same queue");
+        let cloned = result.clone();
+        self.entries.push_back((cached_key, result));
+        Some(cloned)
+    }
+
+    fn put(&mut self, key: AssociationCacheKey, result: AssociationResult) {
+        if self.capacity == 0 {
+            return;
+        }
+        if let Some(position) = self
+            .entries
+            .iter()
+            .position(|(cached_key, _)| *cached_key == key)
+        {
+            self.entries.remove(position);
+        }
+        while self.entries.len() >= self.capacity {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((key, result));
+    }
+}
+
 /// 分层记忆引擎的统一入口。
 pub struct MemoryHub {
     config: Config,
@@ -331,6 +386,8 @@ pub struct MemoryHub {
     /// 恢复 / 清空事务回滚失败后，磁盘状态只能由下一次 open 修复。
     /// 在此之前拒绝所有会改变状态的调用，避免已确认的新写入被延迟回滚删除。
     poisoned: Option<String>,
+    /// 图关联结果的三层联查缓存；键含图与知识的变更代次，任一边写入都会自动失配。
+    association_cache: RefCell<AssociationCache>,
 }
 
 struct LoadedStores {
@@ -482,6 +539,7 @@ impl MemoryHub {
             util::write_json_atomic(&meta_path, &meta)?;
         }
 
+        let association_cache_entries = config.search_cache_entries;
         Ok(Self {
             config,
             workspace,
@@ -498,6 +556,7 @@ impl MemoryHub {
             context: loaded.context,
             access,
             poisoned: None,
+            association_cache: RefCell::new(AssociationCache::new(association_cache_entries)),
         })
     }
 
@@ -868,6 +927,7 @@ impl MemoryHub {
         self.knowledge = loaded.knowledge;
         self.episodes = loaded.episodes;
         self.graph = loaded.graph;
+        self.association_cache.get_mut().entries.clear();
         self.decisions = loaded.decisions;
         self.behaviors = loaded.behaviors;
         self.context = loaded.context;
@@ -1126,6 +1186,17 @@ impl MemoryHub {
         options: &AssociationOptions,
         readable: Option<&BTreeSet<String>>,
     ) -> Result<AssociationResult> {
+        options.validate()?;
+        let cache_key = AssociationCacheKey {
+            query: query.to_string(),
+            options: options.clone(),
+            readable: readable.map(|allowed| allowed.iter().cloned().collect()),
+            graph_generation: self.graph.generation(),
+            knowledge_generation: self.knowledge.generation(),
+        };
+        if let Some(result) = self.association_cache.borrow_mut().get(&cache_key) {
+            return Ok(result);
+        }
         let graph = self.graph.associate_scoped(query, options, readable)?;
         let mut knowledge = Vec::new();
         for doc in self.knowledge.list(None) {
@@ -1169,12 +1240,16 @@ impl MemoryHub {
                 .then_with(|| left.doc.doc_id.cmp(&right.doc.doc_id))
         });
         knowledge.truncate(options.top_k);
-        Ok(AssociationResult {
+        let result = AssociationResult {
             query: graph.query,
             seed_concepts: graph.seed_concepts,
             concepts: graph.concepts,
             knowledge,
-        })
+        };
+        self.association_cache
+            .borrow_mut()
+            .put(cache_key, result.clone());
+        Ok(result)
     }
 
     // ------------------------------------------------------------------
@@ -1540,6 +1615,7 @@ impl MemoryHub {
         self.knowledge = knowledge;
         self.episodes = episodes;
         self.graph = GraphStore::new(&self.workspace)?;
+        self.association_cache.get_mut().entries.clear();
         Ok(())
     }
 

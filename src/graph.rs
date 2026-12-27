@@ -169,7 +169,7 @@ impl RelationRequest {
 }
 
 /// 多跳联想参数。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AssociationOptions {
     /// 最大跳数，默认 2，允许 `1..=8`。
     pub max_hops: usize,
@@ -381,6 +381,7 @@ pub struct GraphStore {
     path: PathBuf,
     concepts: BTreeMap<String, Concept>,
     relations: BTreeMap<String, Relation>,
+    generation: u64,
 }
 
 impl GraphStore {
@@ -393,6 +394,7 @@ impl GraphStore {
             path,
             concepts: BTreeMap::new(),
             relations: BTreeMap::new(),
+            generation: 0,
         };
         match fs::read(&store.path) {
             Ok(bytes) => {
@@ -476,6 +478,7 @@ impl GraphStore {
         concepts.insert(concept_id, concept.clone());
         self.write_state(&concepts, &self.relations)?;
         self.concepts = concepts;
+        self.generation = self.generation.wrapping_add(1);
         Ok(concept)
     }
 
@@ -496,6 +499,7 @@ impl GraphStore {
         self.write_state(&concepts, &relations)?;
         self.concepts = concepts;
         self.relations = relations;
+        self.generation = self.generation.wrapping_add(1);
         Ok(true)
     }
 
@@ -555,6 +559,7 @@ impl GraphStore {
         relations.insert(relation_id, relation.clone());
         self.write_state(&self.concepts, &relations)?;
         self.relations = relations;
+        self.generation = self.generation.wrapping_add(1);
         Ok(relation)
     }
 
@@ -568,6 +573,7 @@ impl GraphStore {
         relations.remove(relation_id);
         self.write_state(&self.concepts, &relations)?;
         self.relations = relations;
+        self.generation = self.generation.wrapping_add(1);
         Ok(true)
     }
 
@@ -593,6 +599,11 @@ impl GraphStore {
     /// 关系总数。
     pub fn relation_count(&self) -> usize {
         self.relations.len()
+    }
+
+    /// 内存图的变更代次；供上层关联结果缓存避免在写入 / 删除后复用旧结果。
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// 各命名空间的概念数量。
@@ -767,6 +778,7 @@ impl GraphStore {
     pub(crate) fn reset_after_clear(&mut self) {
         self.concepts.clear();
         self.relations.clear();
+        self.generation = self.generation.wrapping_add(1);
         let _ = fs::create_dir_all(&self.dir);
     }
 }

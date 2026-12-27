@@ -542,6 +542,10 @@ Ok(())
 - **最终知识**：按 `options.namespace`（若设置）、生命周期（默认只 Active；`include_archived(true)` 可含归档）、
   （会话层）令牌可读命名空间过滤；文档分数 = 它引用的已到达同命名空间概念的最高分，`matched_concepts` 按分数降序 / ID 升序；
   知识按分数降序、`doc_id` 升序，再截断到 `top_k`。`AssociatedKnowledge { doc, score, matched_concepts }`，`AssociationResult { query, seed_concepts, concepts, knowledge }`。
+- **联想缓存**：同一进程内重复的 query / `AssociationOptions` / 可读命名空间集合可命中 `search_cache_entries`
+  的图关联独立 LRU（默认 32 条，0 关闭）；缓存随图 upsert / relate / remove / unrelate 或知识 upsert / remove /
+  清空自动失配（图与知识各带内存 generation token）。仅进程内，不持久化，不改变结果 / 参数校验，也不与知识 /
+  Episode 检索共用队列。
 - **保护域**：`MemorySession::upsert_concept / get_concept / list_concepts / remove_concept / relate / unrelate / get_relation / list_relations / associate`。
   概念 / 关系按自身 `namespace` 检查 `read` / `write`；`list_*` 只列可读命名空间；`get_*` 越权 `PermissionDenied`；
   `relate` 需起点命名空间的 `write` 且拒绝跨命名空间端点。受限 `associate` 只在可读命名空间内播种 / 遍历并只返回可读命名空间的最终知识；

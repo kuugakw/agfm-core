@@ -543,6 +543,11 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   交集空 → 不关联（这是“按命名空间可见性过滤最终知识”，也防止跨命名空间概念引用借用匹配）。`matched_concepts` 按分数降序、ID 升序，
   doc score = 其中最高分；知识结果按 score 降序、doc_id 升序，`truncate(top_k)`。
   `AssociatedKnowledge { doc, score, matched_concepts }`，`AssociationResult { query, seed_concepts, concepts, knowledge }`。
+- **Hub 关联结果 LRU**：`MemoryHub::associate_scoped` 在 `options.validate()` 后用同一 `search_cache_entries` 上限
+  缓存完整 `AssociationResult`，键含 query、`AssociationOptions`（现 derive `PartialEq`）、readable 集合与
+  graph / knowledge 的实例内 generation。图成功的 upsert / remove / relate / unrelate / reset 与知识成功的
+  upsert / remove / clear 都会 bump generation，所以不依赖逐写入口清缓存；检查点恢复 / 批回滚替换 Store 后 Hub
+  显式清空缓存，避免新 Store 的 generation 从 0 重号。缓存不持久化、不改变遍历 / 权限 / 返回结果。
 - **保护域**：`MemorySession::{upsert_concept, get_concept, list_concepts, remove_concept, relate, unrelate, get_relation,
   list_relations, associate}`。`upsert_concept` 检查目标 namespace `write` + `require_namespace`；`get_concept` / `remove_concept` 先按存的
   concept.namespace 检查 `read` / `write`；`list_concepts` 静默过滤 readable。`relate` 先查 from 并检查其 namespace `write`、确认 to 存在后交给
@@ -843,7 +848,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 冲突 / 更新闸门 | 相似度 + 数值 / URL / 开关变化检测、conflicts 审计 | 同分类 Jaccard + 显式 doc_id 覆盖确认；0.8（未发布）在冲突结果附带数值 / URL / 开关差异提示（词面启发式，不改闸门）；被拦下的写入不写审计队列（返回给调用方） |
 | 决策审查 | 长度比例 → 结构化 reversible / recoverable_via | 直接采用结构闸门；未加“用户明确授权”等绕过口子 |
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
-| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8（未发布）增加有界的知识 / Episode 检索结果 LRU（`search_cache_entries`，按对应层写入失效）；仍无 chunk 评分 / 渐进披露 |
+| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8（未发布）增加有界的知识 / Episode 检索与图关联结果 LRU（`search_cache_entries`，按对应数据变化失效）；仍无 chunk 评分 / 渐进披露 |
 | 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3（未发布）以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
 | 知识关系图 | 概念 + 类型化关系 + 多跳 | 0.5（未发布）以通用形式吸收：概念节点 + 有类型 / 权重边 + 知识 `concepts` 引用 + 有界多跳联想（带路径解释）；不预置游戏关系的 8 种领域枚举，kind 由宿主定义；见 §3.13 |
 | 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
@@ -955,8 +960,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    并补了可重复的 2000 文档检索冒烟基准（`examples/retrieval_bench.rs`，见运行说明），另做过一次 10000 文档 /
    50 查询的查询延迟冒烟（建库观测约 200–360s，随主机负载变化；BM25 平均约 22–37ms）；但外部向量仍全量候选、
    每个候选仍逐篇打分；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与最稀有前缀 `postings`
-   去掉重复规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；重复的知识与
-   Episode 检索已有容量有界的 LRU，分块 / 图等其它层缓存 / 十万级与稳定吞吐压测仍未做；
+   去掉重复规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；重复的知识 / Episode
+   检索与图关联已有容量有界的 LRU，分块 / 决策等其它层缓存 / 十万级与稳定吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 253 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
