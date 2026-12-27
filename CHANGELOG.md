@@ -4,6 +4,28 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 长文档固定窗口 passage 检索（Rust API）
+
+来源：长文档被作为一个整篇 BM25 文档索引，只返回围绕命中词的 160 字符 `snippet`；查询到的文档再长，调用方也看不出来
+哪个窗口才是真正相关。本次先提供显式 passage 检索，不改变默认 `search` / 索引格式。
+
+### 新增
+
+- 新公开 `PassageHit { doc_id, namespace, category, bm25_score, score, passage, byte_start, byte_end }`；
+  `MemoryHub::search_passages(query, &options, passage_chars, overlap_chars)` 与
+  `MemorySession::search_passages(...)`（只在令牌可读命名空间内返回，不提供 hidden 计数）。
+- 固定 Unicode 字符窗口：按 `passage_chars` 切分，相邻窗口重叠 `overlap_chars` 个字符；校验
+  `passage_chars > 0`、`overlap_chars < passage_chars`。`passage` 是原文片段，`byte_start..byte_end` 为原文 UTF-8
+  字节半开区间，可直接 `doc.text[byte_start..byte_end]` 取回同一片段。
+- 每个窗口独立计算 BM25：窗口内词频、窗口平均长度（匹配过滤后的全部窗口）、文档语料级 IDF，最终 `score` 乘文档
+  trust 权重；沿用 category / namespace / required_tags / include_archived 过滤。`top_k` 限制窗口条数（同一文档可多窗口），
+  按 score 降序、doc_id、byte_start 升序。
+- 仅支持 `SearchMode::Bm25` 且 `query_vector = None`；其它模式返回 `InvalidInput`。passage 只索引正文 `text`，不把 tags /
+  category 当窗口内容；不做结果缓存、不持久化、不改变默认检索评分 / 排序 / snippet，也未接入协议 / CLI。
+- 扩展现有长文档与 access control 用例（仍 253）：窗口命中词、窗口长度上限、字节区间与原文一致、命中不在首窗口、
+  无关查询为空、非法窗口 / 重叠 / Hybrid 模式拒绝，以及受限 session 不返回不可读命名空间 passage、显式越权 namespace 拒绝。
+- USAGE / DESIGN / CHANGELOG 同步；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
+
 ## 未发布 · Episode 检索支持 required_tags 标签过滤
 
 来源：知识检索上一提交已有 `required_tags`，Episode 虽把 `tags` 纳入词面索引，`EpisodeSearchOptions` 仍不能要求

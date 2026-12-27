@@ -52,8 +52,8 @@ use crate::graph::{
     GraphStore, Relation, RelationRequest,
 };
 use crate::knowledge::{
-    KnowledgeDoc, KnowledgeStore, KnowledgeUpdate, RememberRequest, RememberResult, RememberStatus,
-    SearchHit, SearchOptions,
+    KnowledgeDoc, KnowledgeStore, KnowledgeUpdate, PassageHit, RememberRequest, RememberResult,
+    RememberStatus, SearchHit, SearchOptions,
 };
 use crate::lifecycle::{LifecyclePolicy, LifecycleReport};
 use crate::lock::WorkspaceLock;
@@ -956,6 +956,19 @@ impl MemoryHub {
     /// 检索知识。
     pub fn search(&self, query: &str, options: &SearchOptions) -> Result<Vec<SearchHit>> {
         self.knowledge.search(query, options)
+    }
+
+    /// 长文档固定字符窗口的词面 passage 检索；参数与返回项见
+    /// [`KnowledgeStore::search_passages`]。仅支持 BM25、不使用向量，也不进检索结果 LRU。
+    pub fn search_passages(
+        &self,
+        query: &str,
+        options: &SearchOptions,
+        passage_chars: usize,
+        overlap_chars: usize,
+    ) -> Result<Vec<PassageHit>> {
+        self.knowledge
+            .search_passages(query, options, passage_chars, overlap_chars)
     }
 
     /// 便捷检索（与原型 `rag_search(query, top_k, category, mode)` 对应）。

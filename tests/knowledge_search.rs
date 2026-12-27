@@ -562,6 +562,42 @@ fn long_document_snippet_centers_on_match() {
     assert!(snippet.starts_with('…') && snippet.ends_with('…'));
     // 完整正文仍在 text 字段里
     assert_eq!(hits[0].text.chars().count(), 244);
+
+    // 长文档 passage：固定字符窗口独立 BM25 打分，返回的正是原文的字节区间，而不是整篇大文本。
+    let passage_options = SearchOptions::default().mode(SearchMode::Bm25);
+    let passages = hub
+        .search_passages("关键线索", &passage_options, 100, 20)
+        .unwrap();
+    assert!(!passages.is_empty());
+    let passage = &passages[0];
+    assert_eq!(passage.doc_id, doc.doc_id);
+    assert_eq!(passage.namespace, doc.namespace);
+    assert_eq!(passage.category, doc.category);
+    assert!(passage.passage.contains("关键线索"));
+    assert!(passage.passage.chars().count() <= 100);
+    assert_eq!(
+        passage.passage,
+        doc.text[passage.byte_start..passage.byte_end]
+    );
+    assert!(passage.byte_start > 0);
+    assert!(passage.byte_end < doc.text.len());
+    assert!((passage.score - passage.bm25_score * doc.trust_weight()).abs() < 1e-12);
+    assert!(hub
+        .search_passages("不存在的词", &passage_options, 100, 20)
+        .unwrap()
+        .is_empty());
+    assert!(matches!(
+        hub.search_passages("关键线索", &passage_options, 0, 0),
+        Err(MemoryError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        hub.search_passages("关键线索", &passage_options, 100, 100),
+        Err(MemoryError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        hub.search_passages("关键线索", &SearchOptions::default(), 100, 20),
+        Err(MemoryError::InvalidInput(_))
+    ));
 }
 
 #[test]

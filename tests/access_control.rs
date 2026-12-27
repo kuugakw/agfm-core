@@ -6,7 +6,7 @@ use std::fs;
 
 use agfm_core::{
     AccessAuditKind, AccessRight, BatchWrite, EpisodeRequest, GrantRequest, MemoryError,
-    RememberRequest, RememberStatus, SearchOptions, SearchOutcome, DEFAULT_NAMESPACE,
+    RememberRequest, RememberStatus, SearchMode, SearchOptions, SearchOutcome, DEFAULT_NAMESPACE,
     SCHEMA_VERSION,
 };
 use serde_json::{json, Value};
@@ -234,6 +234,16 @@ fn capabilities_are_scoped_by_namespace_and_right() {
             outcome.hidden, 1,
             "beta 里本应命中的那条应只计入 hidden 数量"
         );
+        let passages = session
+            .search_passages(
+                "默认端口",
+                &SearchOptions::default().mode(SearchMode::Bm25),
+                50,
+                10,
+            )
+            .unwrap();
+        assert!(!passages.is_empty());
+        assert!(passages.iter().all(|hit| hit.namespace == "alpha"));
     }
     // host 全权检索能看到两个命名空间，且 hidden 恒为 0。
     let all = hub
@@ -284,6 +294,17 @@ fn capabilities_are_scoped_by_namespace_and_right() {
     // 令牌未授权的命名空间即使传 namespace 过滤也拒绝。
     assert!(matches!(
         session.search("端口", &SearchOptions::default().namespace("beta")),
+        Err(MemoryError::PermissionDenied(_))
+    ));
+    assert!(matches!(
+        session.search_passages(
+            "端口",
+            &SearchOptions::default()
+                .mode(SearchMode::Bm25)
+                .namespace("beta"),
+            50,
+            10,
+        ),
         Err(MemoryError::PermissionDenied(_))
     ));
     drop(session);

@@ -892,6 +892,30 @@ impl SearchOptions {
     }
 }
 
+/// 长文档中的一个词面命中窗口。
+///
+/// 这是 [`KnowledgeStore::search_passages`] 的返回项：`byte_start..byte_end` 是原文的 UTF-8 字节半开区间，
+/// `passage` 即该区间原文；`score` 与 `bm25_score` 的关系和普通 [`SearchHit`] 一致（最终分乘 trust 权重）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PassageHit {
+    /// 文档 ID。
+    pub doc_id: String,
+    /// 所属命名空间。
+    pub namespace: String,
+    /// 分类。
+    pub category: String,
+    /// BM25 原始得分（窗口内词频，文档语料级 IDF）。
+    pub bm25_score: f64,
+    /// 最终得分（已乘文档 trust 权重）。
+    pub score: f64,
+    /// 命中窗口原文。
+    pub passage: String,
+    /// 窗口在完整正文中的起始 UTF-8 字节偏移。
+    pub byte_start: usize,
+    /// 窗口在完整正文中的结束 UTF-8 字节偏移（不含）。
+    pub byte_end: usize,
+}
+
 /// 一条检索命中。
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchHit {
@@ -2139,17 +2163,7 @@ impl KnowledgeStore {
             validate_vector(vector, "query_vector")?;
             self.validate_vector_dimension(vector)?;
         }
-        let mut required_tags = options.required_tags.clone();
-        if required_tags.iter().any(|tag| tag.trim().is_empty()) {
-            return Err(MemoryError::InvalidInput(
-                "required_tags 不能包含空白标签".into(),
-            ));
-        }
-        for tag in &mut required_tags {
-            *tag = tag.trim().to_string();
-        }
-        required_tags.sort();
-        required_tags.dedup();
+        let required_tags = normalize_required_tags(&options.required_tags)?;
         if query.trim().is_empty() {
             return Ok(empty(0));
         }
@@ -2182,6 +2196,130 @@ impl KnowledgeStore {
         Ok(outcome)
     }
 
+    /// 长文档固定字符窗口的词面 passage 检索（仅 BM25，不读取或比较向量）。
+    ///
+    /// 文本按 `passage_chars` 个 Unicode 字符切窗，相邻窗口重叠 `overlap_chars` 个字符；
+    /// 每个窗口独立按 BM25 打分，IDF 仍使用文档语料统计，长度归一化使用匹配过滤后文档的窗口平均长度。
+    /// `options.top_k` 限制的是**窗口**条数（不是文档数）；同一文档可返回多个窗口。结果按 score 降序、
+    /// doc_id、byte_start 升序。窗口只覆盖正文 `text`，不索引 tags / category，不截断或改写原文。
+    /// 本方法不做结果缓存；要求 `options.mode == SearchMode::Bm25` 且 `query_vector` 为 `None`。
+    pub fn search_passages(
+        &self,
+        query: &str,
+        options: &SearchOptions,
+        passage_chars: usize,
+        overlap_chars: usize,
+    ) -> Result<Vec<PassageHit>> {
+        self.search_passages_scoped(query, options, None, passage_chars, overlap_chars)
+    }
+
+    /// 可带可读命名空间集合的 passage 检索；不可读命名空间的文档静默排除（不返回 hidden 计数）。
+    pub(crate) fn search_passages_scoped(
+        &self,
+        query: &str,
+        options: &SearchOptions,
+        readable: Option<&BTreeSet<String>>,
+        passage_chars: usize,
+        overlap_chars: usize,
+    ) -> Result<Vec<PassageHit>> {
+        if passage_chars == 0 {
+            return Err(MemoryError::InvalidInput("passage_chars 必须大于 0".into()));
+        }
+        if overlap_chars >= passage_chars {
+            return Err(MemoryError::InvalidInput(
+                "overlap_chars 必须小于 passage_chars".into(),
+            ));
+        }
+        if options.mode != SearchMode::Bm25 || options.query_vector.is_some() {
+            return Err(MemoryError::InvalidInput(
+                "search_passages 只支持 mode=Bm25 且不带 query_vector".into(),
+            ));
+        }
+        let top_k = options.top_k.unwrap_or(self.top_k);
+        if top_k == 0 {
+            return Err(MemoryError::InvalidInput("top_k 必须大于 0".into()));
+        }
+        if let Some(namespace) = &options.namespace {
+            validate_namespace_name(namespace)?;
+        }
+        let required_tags = normalize_required_tags(&options.required_tags)?;
+        let query_tokens = text::tokenize(query);
+        if query_tokens.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matches_filters = |doc: &KnowledgeDoc| {
+            matches_search_filters(doc, options, &required_tags)
+                && readable.is_none_or(|allowed| allowed.contains(&doc.namespace))
+        };
+
+        // 先计算过滤后全部窗口的平均长度；不在候选窗口内再额外扫描文档索引。
+        let mut total_passages = 0usize;
+        let mut total_len = 0usize;
+        for doc in self.docs.values().filter(|doc| matches_filters(doc)) {
+            for (start, end) in passage_ranges(&doc.text, passage_chars, overlap_chars) {
+                total_passages += 1;
+                total_len += text::tokenize(&doc.text[start..end]).len();
+            }
+        }
+        if total_passages == 0 {
+            return Ok(Vec::new());
+        }
+        let average_len = total_len as f64 / total_passages as f64;
+        if average_len <= 0.0 {
+            return Ok(Vec::new());
+        }
+        let total_docs = self.docs.len() as f64;
+        let mut hits = Vec::new();
+        for doc in self.docs.values().filter(|doc| matches_filters(doc)) {
+            for (start, end) in passage_ranges(&doc.text, passage_chars, overlap_chars) {
+                let passage = &doc.text[start..end];
+                let tokens = text::tokenize(passage);
+                if tokens.is_empty() {
+                    continue;
+                }
+                let tf = text::token_frequencies(&tokens);
+                let length_factor = tokens.len() as f64 / average_len;
+                let mut bm25 = 0.0f64;
+                for token in &query_tokens {
+                    let Some(&frequency) = tf.get(token) else {
+                        continue;
+                    };
+                    let df = self
+                        .document_frequency
+                        .get(token.as_str())
+                        .copied()
+                        .unwrap_or(0) as f64;
+                    let idf = (total_docs / (df + 1.0)).max(1.0).ln() + 1.0;
+                    let tf_factor = (frequency as f64 * (BM25_K1 + 1.0))
+                        / (frequency as f64 + BM25_K1 * (1.0 - BM25_B + BM25_B * length_factor));
+                    bm25 += idf * tf_factor;
+                }
+                if bm25 <= 0.0 {
+                    continue;
+                }
+                hits.push(PassageHit {
+                    doc_id: doc.doc_id.clone(),
+                    namespace: doc.namespace.clone(),
+                    category: doc.category.clone(),
+                    bm25_score: bm25,
+                    score: bm25 * doc.trust_weight(),
+                    passage: passage.to_string(),
+                    byte_start: start,
+                    byte_end: end,
+                });
+            }
+        }
+        hits.sort_by(|left, right| {
+            right
+                .score
+                .total_cmp(&left.score)
+                .then_with(|| left.doc_id.cmp(&right.doc_id))
+                .then_with(|| left.byte_start.cmp(&right.byte_start))
+        });
+        hits.truncate(top_k);
+        Ok(hits)
+    }
+
     fn search_scoped_uncached(
         &self,
         options: &SearchOptions,
@@ -2197,20 +2335,8 @@ impl KnowledgeStore {
         if options.mode == SearchMode::Bm25 && self.docs.is_empty() {
             return Ok(empty(0));
         }
-        let matches_filters = |doc: &KnowledgeDoc| {
-            options
-                .category
-                .as_deref()
-                .is_none_or(|wanted| doc.category == wanted)
-                && options
-                    .namespace
-                    .as_deref()
-                    .is_none_or(|wanted| doc.namespace == wanted)
-                && required_tags
-                    .iter()
-                    .all(|wanted| doc.tags.iter().any(|tag| tag == wanted))
-                && (options.include_archived || doc.status == LifecycleStatus::Active)
-        };
+        let matches_filters =
+            |doc: &KnowledgeDoc| matches_search_filters(doc, options, required_tags);
         // BM25 与哈希向量只给“至少共享一个查询 token”的文档正分；从 postings 取候选并集，
         // 不再扫描全部文档。外部 query_vector 可与任意文档的向量比较，仍保留全量候选。
         let candidates: Vec<&String> =
@@ -2551,6 +2677,61 @@ fn validate_vector(vector: &[f32], field: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+fn normalize_required_tags(tags: &[String]) -> Result<Vec<String>> {
+    if tags.iter().any(|tag| tag.trim().is_empty()) {
+        return Err(MemoryError::InvalidInput(
+            "required_tags 不能包含空白标签".into(),
+        ));
+    }
+    let mut normalized: Vec<String> = tags.iter().map(|tag| tag.trim().to_string()).collect();
+    normalized.sort();
+    normalized.dedup();
+    Ok(normalized)
+}
+
+fn matches_search_filters(
+    doc: &KnowledgeDoc,
+    options: &SearchOptions,
+    required_tags: &[String],
+) -> bool {
+    options
+        .category
+        .as_deref()
+        .is_none_or(|wanted| doc.category == wanted)
+        && options
+            .namespace
+            .as_deref()
+            .is_none_or(|wanted| doc.namespace == wanted)
+        && required_tags
+            .iter()
+            .all(|wanted| doc.tags.iter().any(|tag| tag == wanted))
+        && (options.include_archived || doc.status == LifecycleStatus::Active)
+}
+
+/// 按 Unicode 字符切分固定长度窗口并返回 UTF-8 字节区间；相邻窗口按 `overlap_chars` 重叠。
+fn passage_ranges(text: &str, passage_chars: usize, overlap_chars: usize) -> Vec<(usize, usize)> {
+    let boundaries: Vec<usize> = text
+        .char_indices()
+        .map(|(offset, _)| offset)
+        .chain(std::iter::once(text.len()))
+        .collect();
+    let char_count = boundaries.len().saturating_sub(1);
+    if char_count == 0 || passage_chars == 0 || overlap_chars >= passage_chars {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    loop {
+        let end = start.saturating_add(passage_chars).min(char_count);
+        ranges.push((boundaries[start], boundaries[end]));
+        if end == char_count {
+            break;
+        }
+        start = end - overlap_chars;
+    }
+    ranges
 }
 
 fn clean_tags(tags: Vec<String>) -> Vec<String> {

@@ -43,7 +43,8 @@ use crate::graph::{
 };
 use crate::hub::MemoryHub;
 use crate::knowledge::{
-    KnowledgeDoc, KnowledgeUpdate, RememberRequest, RememberResult, SearchOptions, SearchOutcome,
+    KnowledgeDoc, KnowledgeUpdate, PassageHit, RememberRequest, RememberResult, SearchOptions,
+    SearchOutcome,
 };
 use crate::util;
 
@@ -902,6 +903,28 @@ impl<'a> MemorySession<'a> {
         self.hub
             .knowledge
             .search_scoped(query, options, Some(&readable))
+    }
+
+    /// 长文档固定字符窗口的词面 passage 检索；只在令牌可读命名空间内返回窗口，不返回 hidden 计数。
+    /// 仅支持 BM25、不使用向量，也不进检索结果 LRU。
+    pub fn search_passages(
+        &mut self,
+        query: &str,
+        options: &SearchOptions,
+        passage_chars: usize,
+        overlap_chars: usize,
+    ) -> Result<Vec<PassageHit>> {
+        if let Some(namespace) = &options.namespace {
+            self.check(AccessRight::Read, namespace, None)?;
+        }
+        let readable = self.capability.namespaces.clone();
+        self.hub.knowledge.search_passages_scoped(
+            query,
+            options,
+            Some(&readable),
+            passage_chars,
+            overlap_chars,
+        )
     }
 
     /// 按 ID 取一条知识；目标不在令牌可读范围时返回 `PermissionDenied`。

@@ -175,6 +175,13 @@
 - **防碰撞误命中**：哈希向量通道只给“与查询至少共享一个 token”的文档打非零分；没有共同词的查询在所有模式都返回空；
 - **可信度加权**：各通道原始得分排名后，最终 `score` 再乘 trust 权重；命中返回 `score / bm25_score / vector_score / bm25_rank / vector_rank / trust_weight / verified / provenance / category / snippet / text`；
 - **摘要片段**：`snippet` 是围绕最佳命中 token 的约 160 字符窗口（超长加 `…`），全文仍在 `text`；
+- **长文档 passage 检索（Rust API）**：`hub.search_passages(query, &options, 400, 80)` 或
+  `session.search_passages(...)` 把正文按 `passage_chars` 个 Unicode 字符切成固定窗口，相邻窗口重叠
+  `overlap_chars` 个字符，每个窗口独立按 BM25 打分，返回 `PassageHit { doc_id, namespace, category, bm25_score,
+  score, passage, byte_start, byte_end }`。`top_k` 限制窗口条数（同一文档可返回多个窗口），`passage` 可用
+  `doc.text[byte_start..byte_end]` 与原文核对。它只支持 `mode = SearchMode::Bm25` 且不带 `query_vector`，
+  沿用 category / namespace / required_tags / include_archived 过滤，仅索引正文 `text`，**不进检索结果 LRU**；
+  受限 session 只返回令牌可读命名空间，且不提供 hidden 计数。默认 `search` 的整篇评分 / snippet 不变；目前尚未接入协议 / CLI。
 - **外部 embedding**：`RememberRequest::vector(vec![...])` 存的向量只与 `SearchOptions::query_vector(...)` 的查询在向量通道比较；没有 `query_vector` 时这些文档不参与向量通道。一个知识库只接受一种外部向量维度：写入维度不一致的第二个向量会返回 `InvalidInput`；查询向量也必须是同维度的非空有限数字列表（不比较部分维度）。同一空间内仍请使用同一模型；
 - 结果只保留分数 > 0 的文档，按 `score` 降序（同分按 `doc_id`）；空 / 纯标点查询返回空；`top_k` 默认取 `rag_top_k`，显式传 0 返回 `InvalidInput`；
   `hybrid_vector_weight = 0` 表示 hybrid 不启用向量通道，不会泄漏零分向量命中；
