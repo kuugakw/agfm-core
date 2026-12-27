@@ -8,7 +8,7 @@
 
 > 给**本地 / 离线 AI 应用与 Agent** 用的通用分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
 >
-> 上下文有上界，记忆无上界；状态用快照精确恢复，知识用本地检索按需取出；模型自述默认未确认，
+> 上下文有明确上界，记忆默认可超过单次上下文窗口（写入侧也支持可选配额与高水位准入）；状态用快照精确恢复，知识用本地检索按需取出；模型自述默认未确认，
 > 冲突改写必须先确认；高风险决策按结构闸门审查，而不是按文笔长度。
 
 **仓库**：<https://github.com/kuugakw/agfm-core> · **crate**：`agfm-core` · **库导入名**：`agfm_core` · **命令行**：`agfm`
@@ -20,9 +20,10 @@
 | **最新发布** | **0.8.0**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.8.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.0) · tag `agfm-core-v0.8.0` · 磁盘 schema **6**。资源配额与批量事务、固定窗口 passage 与持久索引、外部向量倒排、命名属性冲突诊断、协议 v6 与 C ABI 预览源码均随本版收口。 |
 | 上一发布 | **0.7.0**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.7.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.7.0) · tag `agfm-core-v0.7.0` · 磁盘 schema **6**。引入独立可选宿主协议 v1。 |
 | 历史发布 | **0.2.1**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.2.1) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1) · 发布提交 `d2b3ee0` · 磁盘 schema **2**。包含保护域（0.2.0）与共同底座加固（0.2.1）。 |
+| 早期发布 | **0.1.0** | [crates.io](https://crates.io/crates/agfm-core/0.1.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.1.0) · 通用内核初版。 |
 
-从 crates.io 或 `agfm-core-v0.8.0` 标签安装得到的是 **0.8.0**；0.3.0–0.7.0 是历史发布。0.8.0 已包含全部此前标为 `main` 预览的能力。
-核心磁盘 schema 仍为 6：0.7.0 的 schema 6 workspace 无需迁移，0.2.x–0.6.x 二进制不能读写 schema 6；升级前请备份。迁移细节见 [运行与数据](docs/OPERATIONS.md)。
+从 crates.io 或 `agfm-core-v0.8.0` 标签安装得到的是 **0.8.0**；已发布版本是 0.1.0、0.2.1、0.3.0–0.8.0。**0.2.0 未单独发布**，它的保护域能力随 0.2.1 首次进入发布包。0.8.0 已包含全部此前标为 `main` 预览的能力。
+核心磁盘 schema 仍为 6：0.7.0 的 schema 6 workspace 无需迁移；0.6.0 起已声明 schema 6，0.2.x–0.5.x 二进制不能读写 schema 6。升级前请备份。迁移细节见 [运行与数据](docs/OPERATIONS.md)。
 
 ## 这是什么
 
@@ -57,15 +58,15 @@ MemoryHub（Rust 库 / agfm CLI）
 0.8.0 源码随附独立的 opt-in 宿主协议 crate `agfm-core-protocol` 0.8.0（`publish = false`，单向依赖本 crate，核心不反向依赖）：
 类型化 `EngineCommand` / `EngineReply` 与带 `protocol_version` 的 JSON envelope，稳定错误 `code`。见 [协议参考](docs/PROTOCOL.md)。
 协议当前为 **v6**：在 0.7.0 发布的 v1 基础上，v2 增加 `write_batch` 与 `quota_exceeded`；v3 增加 `get_quota` / `set_quota_policy`；
-v4 增加 `get_workspace_usage`；v5 为 `write_batch` 增加知识 / Episode 删除；v6 为 `write_batch` 增加概念图操作
-（仍 22 个命令；旧版本请求被明确拒绝）。
-Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内的知识、Episode 与概念图单条命令及 `write_batch`，
-不暴露 `MemoryHub`，写 / 删批次逐项预检（含概念图）；宿主管理命令一律 `permission_denied`。
+v4 增加 `get_workspace_usage`；v5 为 `write_batch` 增加知识 / Episode 删除；v6 为 `write_batch` 增加概念图操作，
+并为检索增加 `required_tags` 与可选 passage 字段 / 响应（最终 22 个命令；旧版本请求被明确拒绝）。
+Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内的知识与 Episode 单条命令及 `write_batch`（v6 起
+该批次可含概念图操作），不暴露 `MemoryHub`，写 / 删批次逐项预检（含概念图）；宿主管理命令一律 `permission_denied`。
 需要非 Rust 宿主直接接入时，另有可选的 C ABI 预览 crate `agfm-core-ffi`（`protocol/ffi`，`publish = false`）：
 提供全权 / 受限打开、JSON 执行与释放函数及 C 头文件，仍基于同一 JSON 协议、不是安全沙箱；见
-[FFI 说明](protocol/ffi/README.md)。
+[FFI 说明](https://github.com/kuugakw/agfm-core/blob/main/protocol/ffi/README.md)。
 0.8.0 增加显式写侧配额（知识 / Episode 计数、单条与合计字节、批量长度、运行时调整与可选策略持久化）、`write_batch`
-原子批量写 / 删事务、workspace 实际占用观测与高水位准入；检索增加有界 LRU、固定窗口 passage 与 CLI、可显式激活并自动维护的持久词频索引，以及外部向量非零维度倒排的精确累加。poisoned 隔离已补到 `close` 等所有变更入口；见 [0.8.0 发布说明](docs/release-notes-agfm-core-v0.8.0.md)。
+原子批量写 / 删事务、workspace 实际占用观测与高水位准入；检索增加有界 LRU、固定窗口 passage 与 CLI、可显式激活并自动维护的持久词频索引，以及外部向量非零维度倒排的精确累加。poisoned 隔离已补到 `MemoryHub` 的 `close` 等变更入口；原生旧会话的覆盖缺口见 [使用手册第 14 节](docs/USAGE.md#14-资源配额批量写与-poisoned-隔离080)；见 [0.8.0 发布说明](docs/release-notes-agfm-core-v0.8.0.md)。
 
 ## 快速开始
 
@@ -133,7 +134,7 @@ agfm -w project_001_memory doctor
 | 通用事件记忆 | Episode 的参与者角色、直接因果、撤回 / 更正、显式巩固为知识 | **0.4.0 已发布** · [第 11 节](docs/USAGE.md) |
 | 概念关系图 | 概念 / 有类型权重关系、知识概念引用、最多 8 跳的加权联想 | **0.5.0 已发布** · [第 12 节](docs/USAGE.md) |
 | 宿主命令协议 | 独立 crate 的类型化命令 + JSON envelope；22 个写入→检索→检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测命令、稳定错误 `code`、可选令牌作用域句柄 | **0.8.0 随版发布 v6（协议 crate 0.8.0，publish=false）** · [协议参考](docs/PROTOCOL.md) |
-| 配额与批事务 | 显式写侧配额；`knowledge + episodes` 与概念关系图的原子批量写 / 删、`.agfm-batch-tx` 崩溃恢复；poisoned 拒绝所有变更直到重开 | **0.8.0 已发布** · [第 14 节](docs/USAGE.md) |
+| 配额与批事务 | 显式写侧配额；`knowledge + episodes` 与概念关系图的原子批量写 / 删、`.agfm-batch-tx` 崩溃恢复；回滚成功后仅暴露批前 / 批后，poisoned 拒绝 `MemoryHub` 后续变更（旧会话缺口见手册） | **0.8.0 已发布** · [第 14 节](docs/USAGE.md) |
 
 ## 文档
 

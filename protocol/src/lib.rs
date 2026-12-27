@@ -28,7 +28,8 @@ use serde_json::Value;
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
 /// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测；
 /// v4 增加 `get_workspace_usage`，读取整个 workspace 的只读占用快照；v5 为 `write_batch` 增加删除知识 / Episode 的操作；
-/// v6 为 `write_batch` 增加概念图操作（概念 upsert / 删除、关系 relate / unrelate）。
+/// v6 为 `write_batch` 增加概念图操作（概念 upsert / 删除、关系 relate / unrelate），并为检索增加
+/// `required_tags` 与可选 passage 参数 / 响应字段。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
 pub const PROTOCOL_VERSION: u32 = 6;
 
@@ -797,7 +798,7 @@ pub struct SetQuotaPolicyParams {
 
 /// 一条类型化命令；JSON 使用内部标签 `op`（snake_case），数据放在 `params` 对象中。
 ///
-/// 无参数命令（`status`、`checkpoint_list`、`checkpoint_branches`、`get_quota`）没有 `params` 字段。
+/// 无参数命令（`status`、`get_quota`、`get_workspace_usage`、`checkpoint_list`、`checkpoint_branches`）没有 `params` 字段。
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -1326,13 +1327,13 @@ impl EngineMemory {
 
 /// 带能力令牌作用域的协议句柄（0.8 补齐）。
 ///
-/// 与 [`EngineMemory`] 不同，它不暴露底层 [`MemoryHub`]，只允许令牌权限内的知识与 Episode 操作：
+/// 与 [`EngineMemory`] 不同，它不暴露底层 [`MemoryHub`]，只允许令牌权限内的知识与 Episode 单条命令及 `write_batch`（v6 起批次可含概念图操作）：
 /// `remember` / `recall` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` /
 /// `record_episode` / `search_episodes`，以及逐项预检的 `write_batch`。每次执行都通过核心
 /// [`agfm_core::MemorySession`] 重新校验权利与命名空间，保留核心的审计与隐藏计数语义；协议结果只返回允许的
-/// 命中，不暴露 `hidden`。批次预检覆盖每项知识与 Episode 写入 / 删除，整批预检失败时不会进入核心事务或产生部分写入；
-/// v6 新增的图 batch 操作经此受限句柄提交时由核心 `MemorySession::write_batch` 返回 `permission_denied`
-/// （不绕过作用域；图可用原生受限会话的单条方法）。
+/// 命中，不暴露 `hidden`。批次预检覆盖每项知识、Episode 与概念图写入 / 删除 / 关系操作；整批预检失败时不会进入
+/// 核心事务或产生部分写入。v6 的图 batch 经此受限句柄时由核心 `MemorySession::write_batch` 逐项按概念所属命名空间
+/// 或关系起点检查写权限，权限内的图批次可提交，越权批次在写盘前整批返回 `permission_denied`。
 ///
 /// 这是**协议命令层的权限边界**，不是操作系统沙箱 / 进程隔离：令牌字符串由宿主持有，句柄仍独占 workspace 锁。
 /// 宿主管理命令（`status` / 配额 / workspace 占用 / `stage` / `archive` / 命名空间 / 上下文 / 检查点等）在此句柄下
@@ -1368,7 +1369,7 @@ impl ScopedEngineMemory {
             .map_err(EngineError::from)
     }
 
-    /// 执行一条类型化命令；只接受令牌作用域内的知识与 Episode 单条命令及知识 / Episode `write_batch`。
+    /// 执行一条类型化命令；只接受令牌作用域内的知识与 Episode 单条命令及 `write_batch`（v6 起批次可含概念图操作）。
     pub fn execute(&mut self, command: EngineCommand) -> Result<EngineReply, EngineError> {
         let reply = match command {
             EngineCommand::Remember { params } => {
@@ -1433,7 +1434,7 @@ impl ScopedEngineMemory {
             _ => {
                 return Err(EngineError::new(
                     ErrorCode::PermissionDenied,
-                    "令牌作用域协议句柄只允许权限内的知识与 Episode 单条命令及 write_batch；管理命令与其它层不接受能力令牌"
+                    "令牌作用域协议句柄只允许权限内的知识与 Episode 单条命令及 write_batch（v6 批次可含概念图）；管理命令与其它层不接受能力令牌"
                         .to_string(),
                 ));
             }

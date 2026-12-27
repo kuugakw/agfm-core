@@ -4,12 +4,13 @@
 > 功能语义见 [使用手册](USAGE.md)，CLI 见 [CLI 参考](CLI.md)。
 
 **状态**：0.7.0 发布了协议 **v1**（18 个命令；源码在 `protocol/`，协议 crate 0.1.0，`publish = false`，不单独发布到 crates.io）。
-0.8.0 随源码发布独立 opt-in crate [`agfm-core-protocol`](../protocol/Cargo.toml) **0.8.0**（`publish = false`）、线协议 **`protocol_version = 6`**；核心 Cargo 版本为 **0.8.0**。协议 crate 不随核心包进入 crates.io 发布物，但 v6 源码与测试已随 0.8.0 tag / GitHub Release 收口。
-0.7 引入协议 v1（18 个命令）；v2 增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 增加
+0.8.0 随源码发布独立 opt-in crate [`agfm-core-protocol`](https://github.com/kuugakw/agfm-core/blob/main/protocol/Cargo.toml) **0.8.0**（`publish = false`）、线协议 **`protocol_version = 6`**；核心 Cargo 版本为 **0.8.0**。协议 crate 不随核心包进入 crates.io 发布物，但 v6 源码与测试已随 0.8.0 tag / GitHub Release 收口。
+0.7.0 引入协议 v1（18 个命令）；v2 增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 增加
 `get_quota` 与 `set_quota_policy`（21 个）；v4 增加 `get_workspace_usage`（共 22 个命令）；v5 为
-`write_batch` 增加知识 / Episode 删除操作；当前 v6 为 `write_batch` 增加概念图写入 / 删除操作。
+`write_batch` 增加知识 / Episode 删除操作；v6 为 `write_batch` 增加概念图写入 / 删除操作，并为检索增加
+`required_tags` 与可选 passage 参数 / 响应字段。
 v1 / v2 / v3 / v4 / v5 请求与响应被明确拒绝。
-0.8 的写侧配额（含知识 + Episode 合计字节）可通过 `open_with_config` 的 `Config.quotas` 设置，也可在 v6 中读取 /
+0.8.0 的写侧配额（含知识 + Episode 合计字节）可通过 `open_with_config` 的 `Config.quotas` 设置，也可在 v6 中读取 /
 替换；超限返回 `quota_exceeded`。poisoned 加固不改变命令集合。
 
 ## 定位与边界
@@ -30,7 +31,7 @@ MemoryHub（agfm-core）→ 原有 JSON / JSONL workspace
   根目录 `cargo test` / `cargo clippy` 会一起验证。
 - 没有第二套存储、没有复制业务校验；检查点恢复、冲突闸门、命名空间保护、poisoned 等行为全部来自核心。
 - **`EngineMemory` 本身不是 C ABI / cdylib / 异步消息泵**。宿主语言桥把 JSON 交给 [`EngineMemory::execute_json`]
-  即可；需要直接链接时另有可选的 [`agfm-core-ffi`](../protocol/ffi/README.md) C ABI 预览（薄包装同一 JSON 协议），
+  即可；需要直接链接时另有可选的 [`agfm-core-ffi`](https://github.com/kuugakw/agfm-core/blob/main/protocol/ffi/README.md) C ABI 预览（薄包装同一 JSON 协议），
   协议不提供线程安全保证，句柄方法要求 `&mut self`，互斥 / 线程调度由宿主负责。
 - **`EngineMemory` 不是安全沙箱**。它持有宿主全权 `MemoryHub`，`hub()` 可只读访问全部数据；不要把整个句柄暴露给
   只应拿到某张令牌 / 某个命名空间的不可信模型。仅持能力令牌时改用下文 [`ScopedEngineMemory`](#受限令牌句柄-scopedenginememoryrust-api)：
@@ -124,7 +125,7 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 ## 线协议信封
 
 **请求**：JSON 对象，必须含整数 `protocol_version`、字符串 `op`（snake_case）。有数据的命令把参数放在 `params` 对象中；
-无参数命令（`status`、`checkpoint_list`、`checkpoint_branches`）没有 `params` 字段。可选字段可以省略。
+无参数命令（`status`、`get_quota`、`get_workspace_usage`、`checkpoint_list`、`checkpoint_branches`）没有 `params` 字段。可选字段可以省略。
 
 ```json
 {
@@ -160,13 +161,16 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 
 - `protocol_version` 缺失或不是无符号整数 → `invalid_command`；与当前版本不相等 → `unsupported_protocol_version`。
   版本检查在反序列化业务命令 / 执行前完成；错误响应也总回报当前 `PROTOCOL_VERSION`。
-- 坏 JSON、非对象请求、未知 `op`、缺少 / 类型不正确的参数 → `invalid_command`。
+- 坏 JSON、非对象请求、未知 `op`、缺少 / 类型不正确的参数 → `invalid_command`。请求对象与各参数结构目前会忽略未知字段
+  （未启用 `deny_unknown_fields`）；字段拼写错误可能被静默忽略并退回默认值，宿主应核对字段名，不能把“请求成功”当作未知字段已被校验。
 - 合法命令的业务失败（例如空正文、`top_k=0`、找不到检查点）保留核心错误语义，字段级冲突结果
   （`RememberResult.status = "needs_confirmation"`）或 `checkpoint_delete.deleted = false` 是成功的业务结果，不是错误。
   `RememberResult` 在 `existing_doc_id` / `similar_text` 冲突时还可带可选的 `structured_conflicts`
   （`kind = number|url|switch|attribute` 与 `before / after`）；空列表省略，是附加差异提示，不改变确认闸门或线版本。
-- 成功信封只有 `result`（非 null），失败信封只有 `error`；`parse_envelope` 严格校验这个形状，伪造的 `ok:true`
-  或缺 `result` 返回 `invalid_response`，错误信封的 `code` 无法解析同样返回 `invalid_response`。
+- 编码器在成功信封只写 `result`（非 null），失败信封只写 `error`。`parse_envelope` 检查整数 `protocol_version`、布尔 `ok`、
+  成功时 `result` 非 null 且 `error` 不得为非 null、失败时 `result` 不得为非 null 且 `error` 可解析；伪造的 `ok:true`、
+  缺 `result` 或错误 `code` 无法解析返回 `invalid_response`。它**不**拒绝相反载荷的显式 `null`、额外顶层字段，也不校验
+  `result.kind`；若需完整响应类型校验，调用方应在 `parse_envelope` 之后按已声明的结果类型检查业务字段。
 
 ## 命令一览
 
@@ -281,19 +285,20 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 | `json` | 核心 JSON 错误 |
 | `config` | 核心配置不合法 |
 | `invalid_input` | 核心语义校验失败（空正文、非法权重、删除受保护检查点等） |
-| `quota_exceeded` | 0.8 的核心写侧配额超限（v2 新增；知识 / Episode 每命名空间计数、单条 / 合计持久化状态字节或批量长度）；整批写时仍整批回滚 |
+| `quota_exceeded` | 0.8.0 的核心写侧配额超限（v2 新增；知识 / Episode 每命名空间计数、单条 / 合计持久化状态字节或批量长度）；整批写时仍整批回滚 |
 | `locked` | workspace 已被另一个 `EngineMemory` / `MemoryHub` 实例独占锁定 |
 | `not_found` | 找不到目标对象、检查点或分支目标 |
-| `permission_denied` | 核心权限不足（全量 `EngineMemory` 通常不会返回；令牌 API 使用原生接口） |
+| `permission_denied` | 核心权限不足；全权 `EngineMemory` 通常不返回，`ScopedEngineMemory` 与核心令牌会话会返回（含越权 / 未授权命名空间、过期或撤销令牌与管理命令） |
 | `corrupt` | 磁盘数据损坏，或检查点完整性校验失败 |
 | `unsupported_format` | workspace 的磁盘格式版本高于当前支持 |
 
-错误信封本身总是可解析的合法 JSON；`execute_json` 不 panic、不退出进程。成功信封的 `result` 也可能表示“没有写入”
+格式或语义错误会返回可解析的错误信封，`execute_json` 不依赖 panic 控制失败流程。该入口没有 `catch_unwind`，
+不把“任意内部 bug 或 panic 都不发生”作为保证（FFI 边界另行捕获 panic 兜底）。成功信封的 `result` 也可能表示“没有写入”
 （`remembered.result.status = "needs_confirmation"` / `"unchanged"`），宿主必须检查业务状态，不能只看 `ok`。
 
 ## 可选 C ABI 预览 `agfm-core-ffi`
 
-[`protocol/ffi`](../protocol/ffi/README.md) 是独立、`publish = false` 的 `agfm-core-ffi` 0.1.0 crate，
+[`protocol/ffi`](https://github.com/kuugakw/agfm-core/tree/main/protocol/ffi) 是独立、`publish = false` 的 `agfm-core-ffi` 0.1.0 crate，
 把同一套 JSON 请求 / 响应薄封为 C ABI（`rlib` / `cdylib` / `staticlib`）。它不新增命令、线字段或存储，
 协议版本仍是 v6；C ABI 版本与协议版本分开。
 
@@ -303,14 +308,15 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 - `agfm_engine_open(path, out_error)` / `agfm_scoped_engine_open(path, token, out_error)`：打开全权或
   令牌作用域句柄；失败返回 NULL 并用 `out_error` 给出分配的 UTF-8 错误（可传 NULL）。
 - `agfm_engine_execute_json(engine, request, out_len)`：提交一个 JSON 请求，返回分配的 NUL 结尾 JSON；
-  成功与协议失败都返回字符串，`out_len` 为不含 NUL 的字节数。FFI 误用（空句柄 / 请求、非法 UTF-8）返回
-  简单 `{"ok":false,"error":"..."}`，不是协议信封。
+  成功与协议失败都返回字符串，`out_len` 为不含 NUL 的字节数。FFI 误用（空句柄、`request == NULL` 或非法 UTF-8）返回
+  简单 `{"ok":false,"error":"..."}`，不是协议信封。非 NULL 的空字符串会进入协议解析，返回带 `protocol_version` 的
+  `invalid_command` 错误信封。
 - `agfm_engine_free(engine)` / `agfm_string_free(text)`：释放；NULL 无操作。
 
 错误字符串、响应字符串均由调用方释放一次；同一句柄不可并发使用。它不是新沙箱、不是独立进程隔离，也没有
 ABI 版本协商 / 异步泵；升级 ABI 需重新对接。头文件与 C 示例在
-[`protocol/ffi/include/agfm_core_ffi.h`](../protocol/ffi/include/agfm_core_ffi.h) 与
-[`protocol/ffi/README.md`](../protocol/ffi/README.md)。
+[`protocol/ffi/include/agfm_core_ffi.h`](https://github.com/kuugakw/agfm-core/blob/main/protocol/ffi/include/agfm_core_ffi.h) 与
+[`protocol/ffi/README.md`](https://github.com/kuugakw/agfm-core/blob/main/protocol/ffi/README.md)。
 
 ## 版本与兼容约定
 
@@ -318,8 +324,9 @@ ABI 版本协商 / 异步泵；升级 ABI 需重新对接。头文件与 C 示�
   不会悄悄按新语义执行。v2 相对 v1 新增 `write_batch` 与 `quota_exceeded`（18 → 19 个命令）；
   v3 相对 v2 新增 `get_quota` 与 `set_quota_policy`（19 → 21 个命令）；v4 相对 v3 新增 `get_workspace_usage`
   （21 → 22 个命令）；v5 相对 v4 为 `write_batch` 增加 `remove_knowledge` / `remove_episode` 操作与对应 outcome；
-  v6 相对 v5 为 `write_batch` 增加 `upsert_concept` / `relate` / `remove_concept` / `unrelate` 操作与对应 outcome
-  （命令数仍 22）。v1 / v2 / v3 / v4 / v5 请求 / 响应现在因版本不匹配被拒绝，
+  v6 相对 v5 为 `write_batch` 增加 `upsert_concept` / `relate` / `remove_concept` / `unrelate` 操作与对应 outcome，
+  并为 `recall` / `search_episodes` 增加 `required_tags`、为 `recall` 增加可选 passage 参数与响应字段（命令数仍 22）。
+  v1 / v2 / v3 / v4 / v5 请求 / 响应现在因版本不匹配被拒绝，
   不提供多版本协商。响应的 `protocol_version` 和 `op` / `kind` / `params` / 结果字段名一起构成契约。
 - 协议 crate 的包版本（当前 `0.8.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
 - 向现有命令集合新增命令、字段或枚举值都是线协议变更，需提升 `PROTOCOL_VERSION` 并同步更新本文件与测试；

@@ -1,6 +1,6 @@
 # AGFM Core CLI 参考
 
-> 面向使用者。本文是 `agfm` 命令行在 **0.8.0** 的完整参考；功能语义与边界见 [使用手册](USAGE.md)，
+> 面向使用者。本文是 `agfm` 命令行在 **0.8.0** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
 > 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
 > [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
 
@@ -59,7 +59,10 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
   `decide` 的 `needs_more_info`）；`4` 决策被拒绝。脚本应同时检查 `status / outcome / healthy` 等 JSON 字段。
 - `--state`、`--metadata` 接受 JSON 字符串或 `@文件路径`。
 
-## 命令参考（0.2.1）
+## 核心命令参考（跨版本总表）
+
+本节不是 0.2.1 快照：它列出自 0.2.1 起长期保留的核心命令，也包含后来版本给这些命令加入的选项（逐项标注在下方各版本小节）。
+仅按本节标题会误以为所有选项在 0.2.1 就存在；引入版本与完整新增命令以下面的分版本小节为准。
 
 | 命令 | 作用 |
 |---|---|
@@ -73,8 +76,8 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `knowledge build-passage-index [--passage-chars 400] [--passage-overlap 80]` | 0.8.0：显式预构建并持久化全部知识的 passage 窗口词频索引（`knowledge/.agfm-passage-index/`），最后写 `manifest.json` 激活自动维护；之后获准的新增 / 改正文自动刷新单篇，删除清理对应文件。`--json` 输出 `{passage_chars, overlap_chars, documents, built, reused}`，`built + reused == documents`。宿主命令不接受 `--token`，本身受 poisoned / workspace 高水位准入约束；随后的 `passage` / `recall --passages` 按需只读复用已校验索引，检索本身不写盘 |
 | `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |
 | `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
-| `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态 |
-| `context add\|info\|show\|clear` | 有上界的上下文窗口；`clear` 默认先快照 |
+| `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态；`register <behavior_id> --pattern P [--description D] [--status in_progress\|done\|retired]`，`--pattern` 必填、说明默认空、状态默认 `in_progress` |
+| `context add\|info\|show\|clear` | 有上界的上下文窗口；`clear` 默认先快照，`clear --no-snapshot` 关闭自动快照 |
 | `cleanup` | 归档 + 清理过期流水 + 统计 |
 | `stats` / `doctor [--stale-transactions-after SECONDS]` | 总览统计 / 只读体检（有损坏或 workspace 忙时退出码 2）；doctor 默认对残留 ≥3600 秒的中断事务标 `stale`，该选项只改告警阈值 |
 | `clear-all --yes` | 清空全部业务数据（不加 `--yes` 拒绝执行） |
@@ -106,7 +109,7 @@ agfm -w project_001_memory knowledge reinforce tmp_1 --now 25          # 重要�
 - `recall` 新增 `--include-archived`。
 - `knowledge` 新增 `reinforce <doc_id> --now N`；`update` 新增 `--importance / --pinned / --archive / --activate /
   --ttl / --clear-ttl`。
-- 新命令：`lifecycle <now> --stale-after N [--archive-at-or-below 0..5] [--keep-expired] [--apply]`。
+- 新命令：`lifecycle <now> --stale-after N [--archive-at-or-below 0..5，默认 1] [--keep-expired] [--apply]`。
   默认**只预览**；`--apply` 才软归档（保留全文，不删除）；`--keep-expired` 不按 TTL 归档。
 
 ### 0.4 通用事件记忆 Episode
@@ -124,8 +127,8 @@ agfm -w project_001_memory episode consolidate --category project_facts --min-im
 
 | 命令 | 作用 |
 |---|---|
-| `episode record\|get\|list\|search\|retract\|correct\|remove` | 通用事件记忆：`record <summary> --occurred-at N` 记录；`search <query>`（空 query 为浏览；`--include-withdrawn` 可查旧事件；重复 `--tag TAG` 要求全部标签为 AND 命中）；`retract <id> --reason R --at N`；`correct <id> --reason R --at N <新 summary> --occurred-at N` |
-| `episode consolidate --category C [--min-importance N] [--namespace NS] [--kind K]... [--from N] [--to N] [--max-items N]` | 显式把重要 Active Episode 的摘要巩固为知识；走冲突闸门，不自动确认、不调用 LLM；**宿主命令**，不接受 `--token` |
+| `episode record\|get\|list\|search\|retract\|correct\|remove` | 通用事件记忆：`record <summary> --occurred-at N` 记录；`search <query>`（空 query 为浏览，可选 `--top-k N` 默认 10、`--namespace NS`、`--kind K`、可重复 `--participant P` / `--role P:R` / `--tag T`、`--location L`、`--from N`、`--to N`、`--min-importance N`、`--include-withdrawn`；过滤 AND，重复标签为 AND）；`retract <id> --reason R --at N`；`correct <id> [--new-id ID] --reason R --at N <新 summary> --occurred-at N` |
+| `episode consolidate --category C [--min-importance N，默认 4] [--namespace NS] [--kind K]... [--from N] [--to N] [--max-items N，默认 20]` | 显式把重要 Active Episode 的摘要巩固为知识；走冲突闸门，不自动确认、不调用 LLM；**宿主命令**，不接受 `--token` |
 
 ### 0.5 概念关系图
 
@@ -142,7 +145,7 @@ agfm -w project_001_memory graph associate "deploy" --max-hops 2 --top-k 5  # �
 |---|---|
 | `graph concept upsert\|get\|list\|remove` | 概念节点：`upsert <id> <name> [--namespace NS] [--alias A]... [--description D]`；`remove` 会级联删关系（知识引用变为不可达） |
 | `graph relation add\|get\|list\|remove` | 关系：`add <from> <to> --kind K [--weight W] [--note N]`；同一 `(from, kind, to)` 再次提交是更新；`remove <relation_id>` 按精确 ID |
-| `graph associate <query> [--top-k N] [--max-hops N] [--hop-decay F] [--min-score F] [--seed ID]... [--relation-kind K]... [--namespace NS] [--include-archived]` | 有界多跳联想：种子 + 带分数的概念路径 + 引用了已到达概念的最终知识（默认只 Active） |
+| `graph associate <query> [--top-k N，默认 10] [--max-hops N，默认 2] [--hop-decay F，默认 0.5] [--min-score F，默认 0.05] [--seed ID]... [--relation-kind K]... [--namespace NS] [--include-archived]` | 有界多跳联想：种子 + 带分数的概念路径 + 引用了已到达概念的最终知识（默认只 Active） |
 
 - `remember` 新增 `--concept ID`（可重复）；`knowledge update` 新增 `--concept / --clear-concepts`。
 - `graph concept … / graph relation … / graph associate` 同样受 `--token` / `AGFM_TOKEN` 约束（见下）。
@@ -197,14 +200,28 @@ agfm -w project_001_memory checkpoint delete <checkpoint_id>
 schema），再重新体检。它要求 workspace 已初始化，未初始化时返回运行期错误且不创建目录；仍活跃的写者会按普通
 打开失败处理。它不做定时 / 阈值清理，也不忽略 `doctor` 报告的其它损坏。
 
-`recover --json` 输出 `RecoverReport`：
+`recover --json` 输出 `RecoverReport`。下面是字段形状示意（数值是示例；成功打开并体检的 workspace 至少计入 `meta.json`，
+`workspace_usage` 不会是 `null`，`by_area` 始终有 13 个键）：
 
 ```json
 {
   "recovered_transactions": [
     { "layer": "transactions", "path": ".agfm-batch-tx/...", "line": null, "message": "...", "age_seconds": 42, "stale": false }
   ],
-  "report": { "healthy": true, "busy": false, "checked_files": 0, "issues": [], "workspace_usage": null }
+  "report": {
+    "healthy": true,
+    "busy": false,
+    "checked_files": 1,
+    "issues": [],
+    "workspace_usage": {
+      "total_bytes": 512,
+      "by_area": {
+        "knowledge": 0, "episodes": 0, "graph": 0, "staging": 0,
+        "archival": 0, "snapshots": 0, "checkpoints": 0, "workflow": 0,
+        "access": 0, "context": 0, "metadata": 512, "transactions": 0, "other": 0
+      }
+    }
+  }
 }
 ```
 

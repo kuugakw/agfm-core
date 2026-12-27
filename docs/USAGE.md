@@ -6,7 +6,7 @@
 ## 版本范围
 
 - **0.2.1（历史发布）**：crates.io 与 GitHub Release `agfm-core-v0.2.1`（磁盘 schema 2）。见第 1–9 节。
-- **0.3.0–0.7.0（历史发布）**：生命周期、Episode、概念关系图、全量记忆检查点与时间线分支（schema 6）。见第 10–13 节；0.7.0 同时提供独立协议 crate `agfm-core-protocol` v1 的源码（`protocol_version = 1`，`publish = false`）。
+- **0.3.0–0.7.0（历史发布）**：生命周期、Episode、概念关系图、全量记忆检查点与时间线分支。各版 schema 分别为 3、4、5、6、6（只有 0.6.0 起是 schema 6）。见第 10–13 节；0.7.0 同时提供独立协议 crate `agfm-core-protocol` v1 的源码（`protocol_version = 1`，`publish = false`）。
 - **0.8.0（当前发布）**：写侧资源配额、知识 / Episode / 概念关系图的原子批量写 / 删事务、poisoned 加固、固定窗口 passage 与持久索引、精确外部向量倒排与命名属性诊断；见第 14 节及检索 / 冲突章节。协议 crate 0.8.0 随源码提供 v6（`publish = false`）。
   不改变磁盘 schema（仍为 6），核心 Cargo 版本为 **0.8.0**。
 
@@ -80,13 +80,14 @@
 
 ### 4. 知识库与来源治理
 
-每条知识是一张 JSON 卡片：
+每条知识是一张 JSON 卡片。下例只示意常用字段，不是完整落盘结构：`namespace` 实际总会写出，默认值如 `pinned=false`、空可选字段等可能被省略。
 
 ```json
 {
   "doc_id": "k_921036f3a1b2",
   "text": "项目默认端口是 8080",
   "category": "project_facts",
+  "namespace": "default",
   "source": "dialogue",
   "provenance": "model",
   "verified": false,
@@ -94,7 +95,6 @@
   "tags": ["network"],
   "evidence": [{ "kind": "dialogue", "reference": "turn-42" }],
   "importance": 3,
-  "pinned": false,
   "status": "active",
   "revision": 1,
   "created_at": "2026-12-17T19:30:00.000+08:00",
@@ -105,7 +105,7 @@
 **来源与确认**
 
 - `RememberRequest::new(...)` 的默认值：`provenance = model`、`verified = false`、`source = unknown`；
-- 模型 / Agent 自己写入 ≠ 事实。宿主确认后调用 `confirm_knowledge(doc_id)`：`verified=true`、`provenance=user`、`source=user-confirmed`、`revision+1`，并记一条 `changes`；
+- 模型 / Agent 自己写入 ≠ 事实。首次确认调用 `confirm_knowledge(doc_id)`：把未确认条目设为 `verified=true`、`provenance=user`、`source=user-confirmed`、`revision+1`，并记一条 `changes`；已经是 `verified=true + provenance=user` 时是幂等返回，不改 `revision / source / changes`；
 - 宿主明确知道是用户 / 文档事实时，也可以在请求上 `.verified(true).provenance(Provenance::User)`，或使用 `Provenance::Authored` 表示可追溯的导入；
 - 检索时最终分数会乘可解释的 **trust 权重**：已确认 `1.00`；未确认 `user 0.95`、`authored 0.85`、`model 0.70`。这只影响排序，不删结果；命中里带 `verified / provenance / trust_weight`，方便调用方自行过滤。
 
@@ -114,7 +114,7 @@
 正文没变但元数据要改时，用独立入口 `hub.update_knowledge_metadata(doc_id, KnowledgeUpdate::new()...)`：
 
 - 可更新 `category / source / provenance / verified / confidence / tags / evidence / vector`；未设置的字段保持原值；
-- `clear_confidence()`、`tags([])`、`evidence(vec![])`、`clear_vector()` 用于显式清空可选值；
+- `clear_confidence()`、`tags(Vec::<String>::new())`、`evidence(vec![])`、`clear_vector()` 用于显式清空可选值；空 `[]` 对泛型 `tags` 缺少元素类型推断，复制示例时要用带元素类型的空 Vec；
 - 没有实际变化时原样返回且不增加 `revision`；有变化时原子写回、`revision + 1`、追加一条
   `changes.reason = "metadata_updated"`，并重建分类 / 标签 / 向量索引；
 - 校验全部在写盘前完成：空分类、越界置信度、空 / 非有限 / 错维外部向量、无此 `doc_id` 都返回错误且不改内存；
@@ -137,9 +137,11 @@
 `switch`（显式 `key=value` / `key:value` 布尔赋值，统一成 `key=true` / `key=false`）或 `attribute`
 （非布尔命名属性，如 `默认端口 = 8080` / `timeout:1500`，统一成小写 `key=value`；值保留内部的
 `.` / `-` / `_` / `%` / `/`，去掉外围标点）。每类 before / after 排序去重，只在值集合不同时出现；它只是已有
-`existing_doc_id` / `similar_text` 冲突的附加差异提示，不改变闸门 / 确认语义，也不检测没有显式赋值的普通布尔词
-或单位变化。布尔赋值只归 `switch`，不会重复出现在 `attribute`；纯数字左值（如 `12:30`）、URL 里的冒号 /
-斜杠和没有分隔符的普通数字不会当作属性；带空格 / 引号的多词值不解析。CLI human 输出会以“属性”列出这些差异。
+`existing_doc_id` / `similar_text` 冲突的附加差异提示，不改变闸门 / 确认语义。它不把单位语义换算成标准单位，
+但显式 `key=value` 的带单位字符串仍按文本比较（如 `timeout=1500ms → timeout=1500s` 会作为 `attribute` 差异提示）；
+带引号 / 空格的多词值目前可能只取首个 token，提示可能不完整，不能当作语义等价或完整结构解析的证据。没有显式 key
+赋值的普通布尔词不归 `switch` / `attribute`。布尔赋值只归 `switch`，不会重复出现在 `attribute`；纯数字左值（如 `12:30`）、
+URL 里的冒号 / 斜杠和没有分隔符的普通数字不会当作属性。CLI human 输出会以“属性”列出这些差异。
 `conflict_threshold = 0` 只关闭“相似但不相同”的拦截，同分类规范化完全相同仍然去重。
 `Unchanged` 只按正文判断：它不会应用本次请求里的 `verified / provenance / source / tags / evidence` 等元数据修改。
 `confirm = true` 的覆盖会按请求写回其它元数据，但已有 `evidence` 保留并与请求证据去重合并；
@@ -172,7 +174,8 @@
   `recall ... --tag network --tag retry`，协议 `RecallParams.required_tags` 同义。过滤在评分前生效，三种模式一致。
 - **BM25**：IDF 使用整个语料（分类过滤只限制候选，不改变 IDF）；文档长度 = 所有索引 token 数（含标签 / 分类）；
 - **哈希向量**：128 维，token 的 CRC32 取模落到某一维，词频累加后 L2 归一化；本质是词袋哈希向量，**不是语义 embedding**。同一段文本在任何进程 / 平台都得到同一向量；
-- **防碰撞误命中**：哈希向量通道只给“与查询至少共享一个 token”的文档打非零分；没有共同词的查询在所有模式都返回空；
+- **防碰撞误命中**：本地哈希向量通道只给“与查询至少共享一个 token”的文档打非零分；未传外部 `query_vector` 时，没有共同词的哈希检索为空。
+  传入 `query_vector` 后，Vector / Hybrid 可按外部向量的正相似度命中，即使正文与查询没有共同 token；空或纯标点查询仍会在分词为空时提前返回空；
 - **可信度加权**：各通道原始得分排名后，最终 `score` 再乘 trust 权重；命中返回 `score / bm25_score / vector_score / bm25_rank / vector_rank / trust_weight / verified / provenance / category / snippet / text`；
 - **摘要片段**：`snippet` 是围绕最佳命中 token 的约 160 字符窗口（超长加 `…`），全文仍在 `text`；
 - **长文档 passage 检索（Rust API）**：`hub.search_passages(query, &options, 400, 80)` 或
@@ -180,7 +183,9 @@
   `overlap_chars` 个字符，每个窗口独立按 BM25 打分，返回 `PassageHit { doc_id, namespace, category, bm25_score,
   score, passage, byte_start, byte_end }`。`top_k` 限制窗口条数（同一文档可返回多个窗口），`passage` 可用
   `doc.text[byte_start..byte_end]` 与原文核对。它只支持 `mode = SearchMode::Bm25` 且不带 `query_vector`，
-  沿用 category / namespace / required_tags / include_archived 过滤，仅索引正文 `text`；重复查询命中与整篇检索分开的
+  沿用 category / namespace / required_tags / include_archived 过滤。窗口的词频与长度只取自正文 `text`，但 BM25 的 IDF / df
+  复用全量知识索引的语料统计（包含 tags / category，且不随 category / namespace 等候选过滤重算）；其他文档的标签或分类
+  也可能改变 passage 的 IDF / 排序，命中正文本身仍限于窗口文本。平均窗口长度按本次过滤后的文档计算。重复查询命中与整篇检索分开的
   `search_cache_entries` passage LRU（默认 32，0 关闭，知识写入 / 删除 / 清空失效）。结果 LRU 未命中时，同参数的
   不同查询会复用按 doc_id 懒构建的进程内窗口词频索引（按当前过滤文档构建、`passage_chars` / `overlap_chars` 变化
   会重建，同一变更失效；`search_cache_entries=0` 时也不保留），避免每查一次就重新切窗分词。检索本身**只读**，
@@ -299,13 +304,21 @@ Ok(())
   令牌明文形如 `cap_<12hex>.<64hex>`，**只在签发返回值中出现一次**；`access/capabilities.json` 只保存 secret 的 SHA-256。
   可选 `.expires_at("2030-01-01T00:00:00Z")`（RFC 3339，必须晚于当前时间）与 `hub.revoke_capability(token_id)`；
   `hub.list_capabilities()` 只返回公开元数据（`active` 为是否未撤销且未过期）。令牌跨重启有效。
+  **过期检查时机**：`hub.session(&token)` 在建立原生 `MemorySession` 时检查撤销 / 过期并捕获已验证的权利快照；
+  已建立的会话不会仅因墙钟越过 `expires_at` 自动失效，过期限制不追溯收回它。`ScopedEngineMemory` 每条命令重新建立
+  核心会话，因此会按当次时间重新检查过期；需要让原生会话立即受过期限制时，调用方应自行在截止时间后丢弃它。
 - **权利**：
 
   | 权利 | 允许的操作 | 备注 |
   |---|---|---|
   | `read` | `search` / `get` / `list` | `write` 与 `confirm` 也蕴含 `read` |
   | `write` | `remember` / `update_metadata` / `reinforce` / `remove` | 含新建、确认覆盖、使用反馈（强化）、删除；使用反馈按**文档所在命名空间**检查与记账 |
-  | `confirm` | `confirm_knowledge` | 独立的升级确认权，不随 `write` 默认下发 |
+  | `confirm` | `confirm_knowledge` | 不随 `write` 默认下发的权利值；只门控专用确认入口 |
+
+  **当前实现边界**：`remember` 与 `update_metadata` 只检查 `write`，而请求本身可以设置 `verified / provenance / source`。
+  因此仅有 `write` 的会话可通过这些字段把条目写成 `verified=true` 或改 `provenance`，不经过 `confirm_knowledge`；
+  `confirm` 目前不是“任何路径都不能声明已验证”的全局字段边界。需要把软声明与用户确认分开治理的宿主，应限制谁可持有
+  `write` 并审计相关更新；该收紧已列为 [DESIGN §7](DESIGN.md) 的开放实现问题，修正前不能把权利表当作已验证字段的强隔离保证。
 
 - **受限会话**：`let mut session = hub.session(&token)?;` 得到 `MemorySession<'_>`（借用 hub）。
   `session.search(q, &opts)` 返回 `SearchOutcome { hits, hidden }`：`hits` 只含令牌可读命名空间；
@@ -325,7 +338,8 @@ Ok(())
   宿主必须像保管文件描述符一样保管明文。宿主直接拿 `MemoryHub` 就是全权；`MemorySession` 才是受限入口。
 保护域在 0.2.0 只覆盖**知识层**；0.4.0 把它扩到 Episode（§11），0.5.0 扩到概念图（§12）。
 staging / 上下文 / 快照 / 决策 / 行为仍是宿主私有的工作记忆。
-  没有加密、速率限制、每命名空间配额；不支持多写者并发。
+  保护域本身不提供加密、速率限制或配额；0.8.0 另有 opt-in 的 `QuotaPolicy`，可按命名空间限制知识 / Episode 条数及单条 / 合计字节。
+  不支持多写者并发。
 
 反哺来源（插件线的对话隔离 / 单向授权 / hidden 提示；游戏线的“scope 不是权限边界”、fail-closed 与格式版本门槛）
 与后续 OS 路线图见 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
@@ -662,7 +676,7 @@ Ok(())
 
 ### 14. 资源配额、批量写与 poisoned 隔离（0.8.0）
 
-0.8 给写入侧加上显式上限与一个有限范围的批事务；全部是 opt-in，默认不限制，不改变磁盘 schema。
+0.8.0 给写入侧加上显式上限与一个有限范围的批事务；全部是 opt-in，默认不限制，不改变磁盘 schema。
 
 ```rust,no_run
 use agfm_core::{BatchWrite, Config, EpisodeRequest, MemoryHub, QuotaPolicy, RememberRequest};
@@ -694,8 +708,11 @@ Ok(())
 | `max_total_record_bytes` | **知识 + Episode 的合计**持久化 JSON 字节上限。两个 Store 共用同一账本，新建按新增字节、更新按新旧差值、删除释放额度；写盘成功后记账。检查点恢复 / 清空 / 批回滚重建 Store 时按新状态重新计算；默认不限制 |
 | `max_batch_operations` | 单次 `write_batch` 的操作数上限；在准备工作前检查 |
 
-- 上限为 `Some(0)` 是 `Config` 错误；`None` 表示不限制。**超限返回 `MemoryError::QuotaExceeded`**（展示为“超出配额: …”），
-  在写入前拒绝，内存与磁盘都不改变。配额是写边界：已有 workspace 即使超过新配置的上限仍可 `open`、读取、检索、导出、
+- 上限为 `Some(0)` 是 `Config` 错误；`None` 表示不限制。**超限返回 `MemoryError::QuotaExceeded`**（展示为“超出配额: …”）。
+  单条 Store 的 upsert 在写该条新记录或更新前检查，超限的这条写入不落盘；但这不是复合 API 的全局事务保证：
+  `correct_episode` 会先写替代事件、再更新旧事件的 superseded 引用；若第二条因新增状态字段后超限，调用返回
+  `QuotaExceeded` 时第一条替代事件已在内存 / 磁盘中，留下待继续更正恢复的部分状态。调用方不能仅凭该错误假定整个复合调用无变化。
+  配额是写边界：已有 workspace 即使超过新配置的上限仍可 `open`、读取、检索、导出、
   和删除；写入（含更新）只有在结果不超过对应上限时才接受，删除记录会释放额度。查询 / 检索 / 删除 / 确认等
   不产生新记录的操作不消耗计数（确认等更新仍检查更新后的记录 / 合计字节）。
 - **范围边界**：`QuotaPolicy` 配额只覆盖知识文档与 Episode 的上述五项；`max_total_record_bytes` 是这两个 Store 的合计上限，
@@ -704,8 +721,9 @@ Ok(())
   整个 workspace 的可选高水位门见下面的 `workspace_admission_bytes`（独立配置，不并入 `QuotaPolicy` 账本）。
   CLI 没有配额参数；用 Rust `Config`（或 `EngineMemory::open_with_config`）设置，或在运行时调用 `set_quota_policy`。
   当前协议 v6 把核心 `QuotaExceeded` 映射为独立错误码 `quota_exceeded`（v1 曾在 `invalid_input` 中承载配额拒绝；v1 / v2 / v3 / v4 / v5 请求现已明确拒绝），
-  v3 起提供 `get_quota` / `set_quota_policy` 命令，v4 增加 `get_workspace_usage`，v5 为 `write_batch` 增加删除操作，v6 增加概念图操作。
-- **运行时策略与用量观察**（0.8 补齐，协议 v3 起暴露）：
+  v3 起提供 `get_quota` / `set_quota_policy` 命令，v4 增加 `get_workspace_usage`，v5 为 `write_batch` 增加删除操作，v6 增加概念图操作，
+  并为检索增加 `required_tags` 与可选 passage 参数 / 响应字段。
+- **运行时策略与用量观察**（0.8.0，协议 v3 起暴露）：
   - `MemoryHub::quota_policy() -> &QuotaPolicy` 返回当前策略。
   - `MemoryHub::quota_usage() -> Result<QuotaUsage>` 返回只读快照：`knowledge_docs_by_namespace` / `episodes_by_namespace`
     给各命名空间的已加载记录数，`knowledge_bytes` / `episode_bytes` 给两个 Store 的规范持久化 JSON 字节数，
@@ -728,25 +746,30 @@ Ok(())
   `metadata` 是根 `meta.json`、`.agfm.lock` 与可选 `quota_policy.json`，`other` 是其余未归类文件。它包含检查点副本、事务目录与日志，
   是文件**逻辑长度**之和而非磁盘分配块占用；符号链接不跟随也不计入。该 API 只读、本身不会拒绝写入；
   协议 v6 的 `get_workspace_usage` 与 CLI `agfm usage [--json]` 返回同一快照（CLI 是宿主命令，
-  不接受 `--token`；v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`）。成功扫描的 `DoctorReport.workspace_usage`
+  不接受 `--token`；v3 的 `get_quota` 返回 `{policy, usage}`，其中 `usage` 仍只统计知识 + Episode，不包含 `workspace_usage`）。成功扫描的 `DoctorReport.workspace_usage`
   也带同一快照，`agfm doctor` 人类输出末尾打印总字节；`busy` / 无法扫描时为 `None`，占用统计失败进入 `issues`。
 - **workspace 高水位写入门槛（0.8.0）**：`Config.workspace_admission_bytes: Option<u64>`（默认 `None`，builder
-  `with_workspace_admission_bytes(limit)`；`Some(0)` 是 `Config` 错误）。启用后，增长性写入口在写入前重新调用
-  `workspace_usage()`；当前 `total_bytes >= limit` 时返回 `QuotaExceeded`，不写盘、不改内存。受检入口包括
+   `with_workspace_admission_bytes(limit)`；`Some(0)` 是 `Config` 错误）。启用后，受检的增长性入口在写入前重新调用
+  `workspace_usage()`；当前 `total_bytes >= limit` 时返回 `QuotaExceeded`，不写盘、不改内存。`MemoryHub` 的受检入口包括
   stage（及 stage_*）、create_snapshot、create_memory_checkpoint、remember、confirm_knowledge、
   update_knowledge_metadata、reinforce_knowledge、`sweep_lifecycle(apply=true)`、upsert_concept、relate、record_episode、
   retract_episode、correct_episode、remember_from_episode、consolidate_episodes、create_namespace、grant_capability、
   review_decision、register / activate / complete_behavior、add_to_context，以及含任何非删除操作的 `write_batch`。
   纯删除 `write_batch` 仍可用；读取 / 检索、`sweep_lifecycle(apply=false)` 预览、删除、清理归档、full_cleanup / clear_all、删除快照或检查点、撤销能力、
   retire_behavior、restore_snapshot / restore_memory_checkpoint、set_quota_policy 不设入口门槛。
-  `clear_context` 本身不设门槛，但默认自动快照属于增长写入；超限时需关闭自动快照或先释放空间。
+  **当前实现并未覆盖所有增长写入**：`MemorySession` 的单条写入 / 更新 / 更正等入口（如 `remember`、`update_metadata`、
+    `record_episode`、`retract_episode`、`correct_episode`、强化与概念图单条）直接调用 Store，不检查 workspace 高水位，
+    也不检查 poisoned；`MemorySession::write_batch` 会走 `MemoryHub::write_batch`，因此仍有门禁。`archive` / 归档整理增长
+    `archival/` 时同样未检查；`clear_context` 及默认自动快照也没有入口门禁，超限时仍可能创建快照。需要受门禁保护的宿主
+    应使用 `MemoryHub` 的受检入口、不要依赖旧会话单条写入，并自行在调用边界前检查 `workspace_usage()`；这些缺口列为
+    [DESIGN §7](DESIGN.md) 的待修实现问题，不能把当前门槛宣传成对所有写入都生效的强制边界。
   **它是准入闸门而不是绝不超过的硬上限**：检查时低于门槛的一次写入 / 批事务 / 快照副本仍可能跨线；事务备份也计入
   后续测量的实际常规文件逻辑字节。已有数据仍可打开、读取与缩容；与 `QuotaPolicy` 的账本 / 协议 `get_quota` 独立。
   CLI 用环境变量 `AGFM_WORKSPACE_ADMISSION_BYTES=<bytes>` 设置；Rust 也可用 `EngineMemory::open_with_config` 传入。
   已打开的 `MemoryHub` 可调用 `set_workspace_admission_bytes(Option<u64>)` 运行时启用 / 调整 / 关闭：`Some(0)` 是
   `Config` 错误且旧值不变，`None` 关闭；成功只改当前句柄并立即作用于后续写入，不写盘、不持久化、不重算配额账本，
   重新打开仍以 `Config` / CLI 环境变量为准。
-- **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
+- **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8.0）：
   `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest), RemoveKnowledge { doc_id }, RemoveEpisode { episode_id },
   UpsertConcept(ConceptRequest), Relate(RelationRequest), RemoveConcept { concept_id }, Unrelate { relation_id }}`，
   批内按顺序执行，结果 `BatchReport.outcomes` 与输入同序（`BatchOutcome::Remembered { result }` / `EpisodeRecorded { episode }` /
@@ -757,8 +780,9 @@ Ok(())
   同批后面的 `Relate` 可见前面新增的概念；删除概念按核心规则级联其关系；缺失概念或关系删除为 `removed:false`。
   `needs_confirmation` / `unchanged` 等业务状态是成功结果，不自动确认。
 - **原子提交 / 回滚**：批前把 `knowledge/`、`episodes/` 与 `graph/` 完整复制到 `.agfm-batch-tx/<id>/backup`，写 `preparing` 清单后
-  才改 live；任一条返回错误（包括批内后续触发的 `QuotaExceeded`）都会恢复这三个目录、重建这三个 Store，再返回原错误，
-  调用方看不到部分写入。全部成功后写 `committed` 清单并清理备份。它保证**恢复后只看到批前或批后状态**（不是单次
+  才改 live；任一条返回错误（包括批内后续触发的 `QuotaExceeded`）会尝试恢复这三个目录、重建这三个 Store。仅当回滚与
+  Store 重建都成功，才返回原错误且调用方观察不到部分写入；回滚或重建失败时 `MemoryHub` 进入 poisoned，live 可能暂时保留
+  部分变更或事务残留，必须放弃句柄并重新 `open` 继续恢复。全部成功后写 `committed` 清单并清理备份。它保证**成功恢复后只看到批前或批后状态**（不是单次
   文件系统写入）：若进程在批中退出，下次 `open` 在加载 Store 前按清单回滚 `preparing` 或清理 `committed` 备份。
   事务清单 v2 增加 `graph/`；旧 v1 的待恢复事务仍按其两个旧目标恢复，不触碰 graph。`doctor` 把 `.agfm-batch-tx`
   残留报告为 `transactions` 问题；显式 `agfm recover` 会正常打开 workspace 完成中断事务恢复后重新体检，
@@ -778,8 +802,11 @@ Ok(())
 - **批事务边界**：包含知识 / Episode / 概念关系图的写入与删除，不包含上下文、归档、访问审计、快照、决策、行为、检查点或
   其它 Store；空批是成功的空报告且不落盘；`max_batch_operations` 按输入条数在准备事务前检查（删除与图操作也计数）。
   批前备份是明文完整目录副本，大 workspace 上批量操作会有与涉及目录同量级的额外 I/O / 空间成本，不是批量 WAL / 增量日志。
-- **poisoned 加固**：0.6 起恢复 / 清空事务回滚失败会使 hub 隔离；0.8 把 `close` 也纳入 `ensure_usable` 检查。
-  poisoned 后所有改变状态的 API（stage、remember、更新 / 删除、记录、上下文、批写、检查点、clear_all、close 等）
-  返回 `Io` 错误并保留原因；读取 / 统计 / `doctor` 仍可诊断。必须 drop 当前句柄后重新 `open`（重新打开会恢复未完成事务）。
+- **poisoned 加固**：0.6 起恢复 / 清空事务回滚失败会使 hub 隔离；0.8.0 把 `close` 也纳入 `ensure_usable` 检查。
+  通过 `MemoryHub` 的改变状态 API（stage、remember、更新 / 删除、记录、上下文、批写、检查点、clear_all、close 等）
+  返回 `Io` 错误并保留原因；读取 / 统计 / `doctor` 仍可诊断。**当前缺口**：poisoned 之前已建立的原生 `MemorySession`
+  持有已验证权利快照，其单条写方法不调用 `ensure_usable`，仍可能继续修改；`session.write_batch` 经 `MemoryHub` 会被拒绝，
+  `ScopedEngineMemory` 每条命令重建会话也会被拒。宿主必须丢弃 hub 与所有旧会话，重新 `open` 才继续（重新打开会恢复未完成事务）；
+  不能把 poisoned 当作能阻断旧会话的跨对象隔离边界。
 
 ---

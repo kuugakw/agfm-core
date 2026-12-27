@@ -1,6 +1,9 @@
 # AGFM Core 0.2.0 — OS 方向第一版：保护域（命名空间、能力令牌、访问审计）
 
-发布日期：2026-12-26。本版从同作者的插件线 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与游戏线
+> **发布状态勘误**：0.2.0 是开发里程碑，**未单独发布**到 crates.io，也没有独立的 GitHub Release 或 tag。
+> 这里的保护域能力随 [0.2.1](release-notes-agfm-core-v0.2.1.md) 首次进入发布包；本文保留为里程碑技术说明，不构成 0.2.0 可下载的承诺。
+
+里程碑记录日期：2026-12-26（非独立发布日期）。本版从同作者的插件线 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与游戏线
 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory) 反哺通用内核：把插件验证过的“对话隔离 / 单向授权”和游戏线验证过的
 “宿主声明的 scope 不是权限边界”收敛为一个 OS 味道的保护模型。为什么是这些、接下来是什么，见
 [`docs/OS_DIRECTION.md`](OS_DIRECTION.md)。

@@ -1585,9 +1585,10 @@ impl MemoryHub {
     ///
     /// 批内每条写入仍走核心的命名空间、冲突闸门、因果校验与配额检查；`RemoveKnowledge` / `RemoveEpisode`
     /// 走核心的单条删除语义，不存在返回成功的 `removed:false`。全部成功后才写入事务
-    /// `committed` 清单并返回与输入顺序一致的结果；任何一条返回错误（包括 [`MemoryError::QuotaExceeded`]）
-    /// 都会把 `knowledge/` 与 `episodes/` 恢复到批前并重建这两个 Store，调用方看不到部分写入。
-    /// 批前把这两个目录完整复制到 `.agfm-batch-tx`；中断后下次 `open` 自动回滚未提交事务或清理已提交事务。
+    /// `committed` 清单并返回与输入顺序一致的结果。任何一条返回错误（包括 [`MemoryError::QuotaExceeded`]）
+    /// 都会尝试把 `knowledge/`、`episodes/` 与 `graph/` 恢复到批前并重建这三个 Store；回滚与重建成功时调用方
+    /// 看不到部分写入。若回滚或重建失败则 `MemoryHub` 进入 poisoned，live 可能保留部分变更或事务残留，必须 drop 后重开恢复。
+    /// 批前把这三个目录完整复制到 `.agfm-batch-tx`；中断后下次 `open` 自动回滚未提交事务或清理已提交事务。
     ///
     /// 这是**知识 + Episode + 概念关系图**的批事务，不是所有 Store 的通用事务：不包含上下文、访问审计、
     /// 归档、快照、决策、行为与检查点。`max_batch_operations` 在准备事务前检查；空批不落盘。

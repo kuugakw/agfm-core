@@ -35,7 +35,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 ### 目标
 
 - 面向**本地 / 离线 AI 应用与 Agent**：离线 Agent、本地桌面 AI、本地服务与嵌入式应用；
-- 核心单 crate 库 + `agfm` CLI（0.7.0 另设独立 opt-in 协议 crate）；纯文件 JSON / JSONL，零网络依赖，无数据库 / 无外部服务；
+- 核心单 crate 库 + `agfm` CLI，另有独立的 opt-in 协议 crate（0.7.0 引入，0.8.0 为 v6）；纯文件 JSON / JSONL，零网络依赖，无数据库 / 无外部服务；
 - 把原型已经验证的“分层”做扎实：崩溃安全、幂等、可恢复、可审计；
 - 吸收插件**跨场景通用**的成熟经验，而不是复制插件架构；
 - 有类型、有测试、有文档、可持续演进。
@@ -79,17 +79,17 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 ```
 
 `MemoryHub` 打开 workspace 时按固定顺序做：校验配置 → 创建目录 → 取独占文件锁 → 检查 / 写入
-`meta.json`（`schema_version`，旧 schema 自动迁移到当前 v6）→ 恢复中断的 checkpoint restore 事务与 clear 事务 →
-初始化各 Store（含 EpisodeStore / GraphStore / MemoryCheckpointStore）与保护域 `AccessStore`。
-0.3–0.6 的预览增量分别是知识生命周期字段、EpisodeStore / 巩固、GraphStore、MemoryCheckpointStore；
+`meta.json`（`schema_version`，旧 schema 自动迁移到当前 v6）→ 在加载 Store 前恢复中断的 checkpoint restore、clear 与
+batch 事务 → 初始化各 Store（含 EpisodeStore / GraphStore / MemoryCheckpointStore）与保护域 `AccessStore`。
+0.3.0–0.6.0 依次加入知识生命周期字段、EpisodeStore / 巩固、GraphStore、MemoryCheckpointStore；
 保护域 `access/` 不随检查点恢复。
 组件之间不互相引用，编排只在 `MemoryHub` 层发生
 （快照包含上下文、清上下文前打快照、归档消耗 staging 等）。
-0.7.0 的 `protocol/` 是独立 workspace 成员 `agfm-core-protocol`：安全 Rust 的 `EngineMemory` 句柄、
+0.7.0 引入、0.8.0 扩展至 v6 的 `protocol/` 是独立 workspace 成员 `agfm-core-protocol`：安全 Rust 的 `EngineMemory` 句柄、
 类型化 `EngineCommand` / `EngineReply` 与 JSON envelope，只调用 `MemoryHub` 公开 API；核心 crate 不反向依赖它，
 它也不直接拥有 Store、不新增磁盘格式。设计见 §3.15 与 [协议参考](PROTOCOL.md)。
 0.8.0 的 `quota.rs` 为知识 / Episode Store 提供写侧上限，`batch.rs` 用 `.agfm-batch-tx` 为
-`MemoryHub::write_batch` 提供两店的批前备份 / 原子提交 / 中断恢复；poisoned 保护仍只在 `MemoryHub` 层。
+`MemoryHub::write_batch` 提供知识 / Episode / 概念图三个 Store 的批前备份、提交 / 回滚与中断恢复；poisoned 保护仍只在 `MemoryHub` 层。
 
 源码模块：
 
@@ -104,7 +104,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 | `src/episode.rs`、`src/consolidation.rs`（0.4.0） | 通用事件记忆、撤回 / 更正、显式巩固为知识 |
 | `src/graph.rs`（0.5.0） | 概念 / 关系图、知识 `concepts` 引用、有界多跳联想 |
 | `src/checkpoint.rs`（0.6.0） | 全量检查点、分支注册表、完整性 manifest、恢复事务与中毒保护 |
-| `src/quota.rs`（0.8.0） | `QuotaPolicy`：每命名空间知识 / Episode 计数、单条持久化字节与批量长度上限 |
+| `src/quota.rs`（0.8.0） | `QuotaPolicy`：每命名空间知识 / Episode 计数、单条与合计持久化字节上限及批量长度上限 |
 | `src/batch.rs`（0.8.0） | `BatchWrite` / `BatchOutcome` / `BatchReport`、批前目录备份、提交与崩溃恢复事务 |
 | `src/decision.rs` | 决策请求 / 审查记录 / 结构闸门 / 审计统计 |
 | `src/behavior.rs` | 行为三态与切换日志 |
@@ -118,7 +118,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 | `src/model.rs` | 公共枚举（serde 为 snake_case，`FromStr`/`Display` 与 CLI 共用） |
 | `src/error.rs` | `MemoryError` |
 | `src/main.rs` | `agfm` CLI（clap） |
-| `protocol/src/lib.rs`（0.7.0） | 独立协议包：类型化命令 / 回复、JSON envelope、稳定错误码、句柄与编解码校验 |
+| `protocol/src/lib.rs`（0.7.0 引入；0.8.0 发布 v6） | 独立协议包：类型化命令 / 回复、JSON envelope、稳定错误码、句柄与编解码校验 |
 
 ## 3. 关键设计决策
 
@@ -151,13 +151,15 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 按日志中是否已有该 ID 来补写或清除，不重复、不静默丢失。`append_json_lines` 在写入 / flush 失败时
 截断回原长度。这是“本地优先、进程崩溃安全”的务实取舍，而不是数据库级保证。
 
-`MemoryHub::clear_all()` 是唯一跨 Store 的多文件事务，利用同盘 `rename` 的原子性实现：
-把 staging / archival / snapshots / knowledge / workflow 的业务数据与 `context_state.json`
+`MemoryHub::clear_all()` 是覆盖最广的跨 Store 多文件事务，利用同盘 `rename` 的原子性实现。它把
+`staging/`、`archival/`、`snapshots/`、`knowledge/`、`episodes/`、`graph/`、`checkpoints/`、
+`workflow/behaviors`、`workflow/reviews`、`workflow/transitions.log` 与 `context_state.json` 共 11 个目标
 依次移入 workspace 根下的 `.agfm-clear-tx/<tx>/backup`，清单先写 `preparing`，全部移走后再写
 `committed`。提交前任一 rename 或清单写入失败都会把已移走的路径逆序移回；提交后清空内存视图、
 重建空目录并删除备份。进程中途退出时，打开 workspace 会读取清单：`preparing` 全部回滚，
-`committed` 则丢弃备份完成清理。`meta.json`、锁、事务目录外的文件不动。该事务只负责 `clear_all`；
-跨分类归档仍是上述按 `dedup_id` 幂等收敛的追加模型。
+`committed` 则丢弃备份完成清理。`meta.json`、锁、保护域 `access/`、事务目录外的文件不动。`clear_all` 不是唯一的
+跨 Store 事务：`write_batch` 另有只覆盖知识 / Episode / 概念图三个 Store 的写入与删除事务（§3.16）。
+二者都不是全 workspace WAL；跨分类归档仍是上述按 `dedup_id` 幂等收敛的追加模型。
 
 ### 3.3 Staging → Archival：幂等靠 dedup_id，不靠 marker
 
@@ -362,7 +364,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - 读路径对坏行宽容（可用性），体检对坏行严格（可诊断性）；两者配合而不是互相替代；
 - `meta.json` 必须匹配 `format`（当前为 `agfm-core`，并兼容旧包的 `ai-game-for-memory`）且含合法整数
   `schema_version`；大于当前支持值直接拒绝打开（不拿旧规则写新格式），缺失或类型错误按 `Corrupt` 拒绝；
-  打开旧 workspace 时不改写其 `format`，保证旧二进制仍可回退读取；
+  打开旧 workspace 时不改写其 `format`，但会把低于当前的 `schema_version` 升级并写回 6。保留旧 `format` 只是读取兼容，
+  不保证旧二进制可回退读取已升级的 workspace；回退须恢复升级前备份；
 - `diagnose_workspace(path)` 是独立只读的体检入口：不构造 `MemoryHub`、不取独占锁、不创建目录或文件。
   它会对已存在的 `.agfm.lock` 取共享锁并持有到扫描结束，因此活跃写者不能同时追加；若独占锁已被写者持有，
   返回 `DoctorReport { healthy:false, busy:true, checked_files:0, issues:[workspace/请稍后重试] }`，
@@ -370,7 +373,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `MemoryHub::doctor()` 已持有独占锁，直接执行同一个扫描函数，不会与自己的锁冲突。
   因此 `meta.json` / `context_state.json` 损坏时 CLI 仍能得到报告并以 2 退出；目录或目录项读取失败也进入
   issues，不会被当成空目录。`busy=true` 不是数据损坏，写者关闭后重试即可。
-- 0.8 起 `DoctorReport` 增加 `workspace_usage: Option<WorkspaceUsage>`：成功扫描的最终报告带与
+- 0.8.0 起 `DoctorReport` 增加 `workspace_usage: Option<WorkspaceUsage>`：成功扫描的最终报告带与
   `workspace_usage()` 同口径的只读占用快照（在已持有共享锁 / hub 独占锁下统计）；`busy`、锁探测失败、
   workspace 不是目录或不可读时为 `None`。若统计占用本身失败，报告增加 `usage` 层 issue 且字段为 `None`，
   不会静默报健康。体检仍不构造 Hub、不写文件，额外成本只是一次文件元数据遍历。
@@ -399,10 +402,13 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **核验顺序**（失败全部 `PermissionDenied`，并记 `denied` 审计）：格式 → token_id 存在 → secret 摘要匹配 →
   未撤销 → 未过期。`validate()` 在加载 / doctor 时拒绝空权利、空命名空间、非法命名空间名、非法过期时间、
   长度不是 64 的十六进制 hash、map key 与内嵌 `token_id` 不一致——损坏的访问状态在 `open` 时 **fail-closed**。
-- **权利**：`read` = search / get / list；`write` = remember / update_metadata / remove；`confirm` = confirm。
-  `write` 与 `confirm` 都蕴含 `read`，但互不蕴含（尤其 `confirm` 不能随 `write` 默认下发，因为确认是信任升级）。
+- **权利**：`read` = search / get / list；`write` = remember / update_metadata / reinforce / remove 等写入；`confirm` = 专用 `confirm_knowledge`。
+  `write` 与 `confirm` 的权利值都蕴含 `read`，权利值本身互不蕴含，`confirm` 不随 `write` 自动授予。
+  **但字段路径尚未受 confirm 门控**：`remember` 与 `update_metadata` 只检查 `write`，请求可带 `verified / provenance / source`，
+  所以仅有 `write` 的会话也可把记录声明为已验证或改写确认来源；当前 `confirm` 不是“禁止写入已验证”的强字段边界（见 §7）。
 - **受限会话** `MemorySession<'a>`：由 `MemoryHub::session(&token)` 创建，借用 `&mut MemoryHub`，内部持
-  `VerifiedCapability`。每个公开方法先授权再调用 `KnowledgeStore`：
+  `VerifiedCapability` 权利 / 命名空间快照（不含过期时间）。每个公开方法先授权再调用 `KnowledgeStore`；
+  撤销 / 过期只在建立会话时核验，长生命周期会话不会因墙钟过期自动失效（见 §7）：
   `remember` 先 `require_namespace` 再检查目标命名空间的 `write`；
   `search` 若传 `SearchOptions::namespace` 先检查该命名空间 `read`，否则把令牌的命名空间集合交给
   `KnowledgeStore::search_scoped(query, options, Some(&readable))`；
@@ -470,7 +476,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `SearchHit` 新增 `importance / pinned / status`。`get/list/knowledge_stats/list_namespaces` 仍包含归档。归档仍参与同命名空间 + 同分类的冲突闸门。
 - **体检**：`doctor` 报告越界 `importance`（不在 1..=5）与非正 `ttl`（不会生效）；只读、不自动改写。
 - **schema v3**：`SCHEMA_VERSION=3`（生命周期字段是新持久字段）。打开 v2 时把 meta 升到 3；0.2.x 二进制拒绝 v3，避免旧二进制丢掉生命周期字段。
-- **不保证**：不是后台 GC；不按真实时间自动运行；不自动删除；本章的生命周期清扫不参与 0.8 的配额 / 批量事务。
+- **不保证**：不是后台 GC；不按真实时间自动运行；不自动删除；本章的生命周期清扫不参与 0.8.0 的配额 / 批量事务。
 
 ### 3.12 通用事件记忆 Episode 与显式巩固（0.4.0）
 
@@ -643,8 +649,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   不存在，按 manifest 校验大小与 SHA-256 并复制到 `incoming`；`install` 先把 live 业务路径 rename 到 `backup/`，
   再把 incoming rename 到 live；`LoadedStores::load` 在局部变量中构建全部新 Store（不先破坏旧内存），
   写计划好的注册表、写事务 `committed`，最后才替换 `MemoryHub` 字段并清备份。普通失败 drop 新 Store 后回滚文件与注册表；
-  旧 Store 仍可用（staging 虽然曾 close，会按需重开）。回滚也失败时 hub 进入 `poisoned`：所有变更 API 经 `ensure_usable`
-  拒绝直到 drop 后重新 open；`poisoned_reason()` 给出原因。
+  旧 Store 仍可用（staging 虽然曾 close，会按需重开）。回滚也失败时 hub 进入 `poisoned`：经 `MemoryHub` 的变更 API 由 `ensure_usable`
+  拒绝直到 drop 后重新 open；`poisoned_reason()` 给出原因。已建立的原生 `MemorySession` 单条写方法当前绕过该检查，
+  不是完整对象级隔离（见 §7）。
 - **中断恢复**：打开 workspace 在建 Store 前扫描 `.agfm-restore-tx`。`preparing` 按 manifest 的 `had_original`
   删除可能已安装的新文件并移回备份，恢复旧注册表；`committed` 只清备份并保留已安装的新状态。
   两类事务目录先用可失败的 `file_type()` 明确分类型，类型 / 权限 / 查询错误直接拒绝 open；
@@ -663,10 +670,12 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 `exclude = ["protocol"]` 隔离发布物，workspace 默认成员包含三个包（核心、协议、可选 FFI 预览）以便一起测试。没有第二套存储或业务校验。
 - **句柄**：`EngineMemory` 拥有 `MemoryHub` 与 workspace 独占锁；`open` / `open_with_config` 建立句柄，`hub()` 只读访问底层
   Hub。`execute(EngineCommand) -> Result<EngineReply, EngineError>` 是类型化入口；`execute_json` / `encode_command`
-  是 JSON 线入口，`parse_envelope` 严格解包响应。`execute` 需要 `&mut self`，没有内部锁 / 异步 / 线程安全承诺。
+  是 JSON 线入口，`parse_envelope` 校验版本、布尔 `ok` 与 `result/error` 的非 null 约束并解析错误，但不是完整响应 schema 验证器：
+  它容忍相反载荷的显式 null、额外顶层字段且不校验 `result.kind`。`execute` 需要 `&mut self`，没有内部锁 / 异步 / 线程安全承诺。
 - **令牌作用域句柄**：`ScopedEngineMemory::open(path, token)` / `open_with_config(config, token)` 是另设的受限包装，
   不暴露 `hub()`。`open` 用 `MemoryHub::session(token)` 验证令牌可创建会话；之后每条 `execute` / `execute_json`
-  重新借用核心 `MemorySession`，因此当前权利、命名空间、撤销 / 过期状态与访问审计都由核心逐条判定。
+  重新借用核心 `MemorySession`，因此当前权利、命名空间、撤销 / 过期状态与访问审计都由核心逐条判定；
+  这个逐条复核属于 `ScopedEngineMemory`，不适用于长期持有的原生 `MemorySession` 单条方法。
   它只接受 `remember` / `recall` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` / `record_episode` /
   `search_episodes` / `write_batch`；越权命名空间或文档返回 `permission_denied`，`recall` / `search_episodes` 的
   协议结果只含可读 `hits`、不携带核心的 `hidden` 计数。`status`、配额 / workspace 观测、`stage` / `archive`、
@@ -679,17 +688,19 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `permission_denied`，无部分写入。全部通过后调用同一个核心 `MemoryHub::write_batch` 事务，仍受冲突、因果、配额、
   `max_batch_operations` 与回滚 / 恢复约束，outcome 与全权批次一致。协议 v6 的图 batch 也经该句柄逐项预检后执行；
   协议包 0.8.0 对应 v6 线协议，仍 22 个命令；图操作只增加 `write_batch` 的 op / outcome 变体。
+  同一 v6 还为 `recall` / `search_episodes` 增加 `required_tags`，为 `recall` 增加可选 passage 参数与响应字段。
 - **线模型**：请求对象显式包含 `protocol_version`、`op`（snake_case）和按需的 `params` 对象；无参数命令省略 `params`。
   响应是 `EngineEnvelope { protocol_version, ok, result?, error? }`；成功 `result` 用内部 `kind` 区分，参数与结果字段均为
   snake_case。线格式与字段契约统一在 [协议参考](PROTOCOL.md) 记录；Rust 类型是 `EngineCommand`、`EngineReply`、
   `EngineError`、`ErrorCode` 及 `*Params`。
-- **版本边界**：`PROTOCOL_VERSION = 6` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.2.1`、协议包版本 `0.8.0` 各自独立。
+- **版本边界**：`PROTOCOL_VERSION = 6` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.8.0`、协议包版本 `0.8.0` 各自独立。
   在反序列化业务命令 / 执行前先检查请求版本：缺失 / 非整数是 `invalid_command`，不同版本是
   `unsupported_protocol_version`；响应（包括错误响应）总回报当前版本。任何线格式或语义变化都提升协议版本；
   不允许在同一版本下悄悄改字段含义。v2 相对 v1 新增 `write_batch` 命令与 `quota_exceeded` 错误码；
   v3 相对 v2 新增 `get_quota` 与 `set_quota_policy` 命令；v4 相对 v3 新增 `get_workspace_usage` 命令；
   v5 相对 v4 为 `write_batch` 增加 `remove_knowledge` / `remove_episode` 操作与对应 outcome；
-  v6 相对 v5 为 `write_batch` 增加 `upsert_concept` / `relate` / `remove_concept` / `unrelate` 操作与对应 outcome。
+  v6 相对 v5 为 `write_batch` 增加 `upsert_concept` / `relate` / `remove_concept` / `unrelate` 操作与对应 outcome，
+  并为 `recall` / `search_episodes` 增加 `required_tags`、为 `recall` 增加可选 passage 字段与响应。
   旧 v1 / v2 / v3 / v4 / v5 请求 / 响应被明确拒绝（不是静默兼容），当前没有多版本协商。
 - **稳定错误**：`ErrorCode` 是扁平的 snake_case 枚举；`MemoryError` 的每个变体映射到稳定 code（`io` / `json` /
   `config` / `invalid_input` / `quota_exceeded` / `locked` / `not_found` / `permission_denied` / `corrupt` / `unsupported_format`），
@@ -734,13 +745,14 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   知识 / Episode 时统计同命名空间已保存记录数（含软归档 / 已撤回 / 已被更正的旧事件）；更新已有记录不增加计数。
   `max_record_bytes` 限制单条知识或 Episode 的持久化 JSON 文件字节数（pretty JSON + 换行，与 `write_json_atomic`
   写出内容一致），新建与更新都检查；`max_total_record_bytes` 限制**知识 Store + Episode Store 的合计**持久化 JSON 字节数
-  （两个 Store 共享账本，不是其他 store 或整个磁盘的配额）；`max_batch_operations` 限制一次 `write_batch` 的输入数。超限在写入前返回
-  `MemoryError::QuotaExceeded`，不写盘、不改内存。已有超限状态仍可打开、读取、检索、导出 / 删除；配额是写边界，
+  （两个 Store 共享账本，不是其他 store 或整个磁盘的配额）；`max_batch_operations` 限制一次 `write_batch` 的输入数。超限在该次 Store upsert 前返回
+  `MemoryError::QuotaExceeded`，被拒的那条写入不改盘；这不是跨多条记录的复合 API 原子保证（`correct_episode` 的部分写入见 §7）。
+  已有超限状态仍可打开、读取、检索、导出 / 删除；配额是写边界，
   不是全局 workspace 磁盘 / 速率 / 租户配额，也不覆盖 staging、archival、snapshots、graph、workflow、上下文、checkpoint 或访问日志。
 - **执行位置**：`KnowledgeStore::upsert_doc` 与 `EpisodeStore::upsert_episode` 在 `write_json_atomic` 前检查单条
   字节上限；新记录另检查命名空间计数。所有知识 / Episode 写（包括确认更新、元数据更新、更正产生的替代事件）都
   经过这两个 upsert；Store 在加载时从 `Config.quotas` 获得限额，已有文件不因新限额被迁移或拒绝加载。
-  因此配额拒绝与正常写盘在同一处顺序执行，不存在“先写后查再删”的窗口。
+  单条记录是“先检查后写”，但 `correct_episode` 等复合调用包含多次记录 upsert，后一次超限可能留下前一次已写入的部分状态（见 §7）。
 - **聚合字节账本**：`max_total_record_bytes` 对应 `quota::RecordBudget`，两个 Store 共用一个内部原子计数；
   加载时按所有已加载记录重新序列化的规范字节求和（损坏 / 受保护文件不计入），upsert 前以“旧记录大小 → 新记录大小”
   检查、写盘成功后才提交差值；`remove` 释放对应字节。`clear_all` 成功后把共享账本归零；检查点恢复重建 `LoadedStores`
@@ -772,12 +784,15 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   返回同一快照。可选写入门槛会调用同一测量，但不改变本函数 / 协议的只读语义。
 - **workspace 高水位准入门槛**：`Config.workspace_admission_bytes`（默认 `None`，`Some(0)` 非法）由
   `MemoryHub::ensure_workspace_admission` 在可能增长的公共写方法开头重新 `workspace_usage()`；`total_bytes >= limit`
-  返回 `QuotaExceeded`，不进入 Store / 事务。覆盖 stage、create_snapshot / create_memory_checkpoint、知识更新与
+  返回 `QuotaExceeded`，不进入 Store / 事务。覆盖 `MemoryHub` 的 stage、create_snapshot / create_memory_checkpoint、知识更新与
   reinforce / `lifecycle(apply=true)`、概念图 upsert / relate、Episode record / retract / correct / 巩固、可能增长的 batch、
   namespace / capability 签发、决策审查、行为 register / activate / complete、add_to_context。纯删除型 batch 与
-  remove* / unrelate / delete* / revoke / retire / archive / cleanup / clear_all / restore_* / set_quota_policy 不走
-  门；`clear_context` 的默认自动快照走 create_snapshot。门槛是**高水位准入**：一次从线下开始的写入 / 事务复制副本 /
-  快照可能跨线，之后增长写入被拒绝；不冒充硬上限、磁盘配额保留量或速率限制，也不改变 `QuotaPolicy` 的精确账本。
+  remove* / unrelate / delete* / revoke / retire / cleanup / clear_all / restore_* / set_quota_policy 不走门；`archive` 不检查
+  且会增长 `archival/`。**覆盖缺口**：`MemorySession` 的单条写方法（remember / update_metadata / reinforce / remove /
+  record / retract / correct / episode 巩固 / 概念图单条等）直接调用 Store，不检查 workspace 高水位，也不检查 poisoned；
+  `MemorySession::write_batch` 经 `MemoryHub` 所以受检。`clear_context` 只检查 `ensure_usable`，默认自动快照直接调用
+  `snapshots.create`，没有走受检的 `create_snapshot`，所以仍可能增长。门槛是**高水位准入**：一次从线下开始的写入 / 事务复制副本 /
+  快照可能跨线；在已验证的受检入口上后续增长写入被拒绝，但不能把它当作对所有层 / 会话都生效的硬边界或速率限制，也不改变 `QuotaPolicy` 的精确账本。
   CLI 用 `AGFM_WORKSPACE_ADMISSION_BYTES` 设置。`MemoryHub::set_workspace_admission_bytes(Option<u64>)` 在当前句柄
   运行时替换（`ensure_usable`，拒绝 `Some(0)` 且保持旧值，`None` 关闭），只改 `self.config` 字段、不写盘、不重算账本，
   后续检查立即读新值；协议仍无运行时设置命令，重开以 `Config` / 环境变量为准。
@@ -795,21 +810,23 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   协议 v6 通过 `write_batch` 暴露同一套图操作，受限与全权句柄共享 core op / outcome。
 - **批事务与崩溃恢复**：`BatchTransaction::prepare` 把 `knowledge/`、`episodes/` 与 `graph/` 完整复制到
   `.agfm-batch-tx/<id>/backup`（事务清单 v2），全部备份完成后才原子写 `preparing` 清单；之后才允许改 live。任一条失败
-  （包括批内后续触发的配额超限或关系端点不存在）会恢复三个目录并重建这三个 Store，返回原错误，调用方看不到部分写入。
+   （包括批内后续触发的配额超限或关系端点不存在）会尝试恢复三个目录并重建这三个 Store。回滚与重建成功时返回原错误，
+   调用方观察不到部分写入；任一步失败则进入 poisoned，live 可能暂时保留部分 live 变更或事务残留，必须 drop 后重开继续恢复。
   全部成功后写 `committed` 清单再清备份。下次 `open` 在加载 Store 前扫描 `.agfm-batch-tx`：`preparing` 恢复旧目录，
   `committed` 保留批后结果并清理备份；没有清单的目录可视为备份尚未完成（live 未改）并删除。旧 v1 清单仍按其两个旧目标
   （knowledge / episodes）恢复 / 清理，不触碰 graph。`doctor` 把该目录残留报告为 `transactions`。回滚 / 重建 Store
   失败时 `MemoryHub` 进入 poisoned；`write_batch` 的备份是目录级完整副本，不是增量 WAL，只覆盖这三个 Store 的写入与删除。
 - **poisoned 加固**：`close()` 现在也经过 `ensure_usable`；连同 0.6 已加的所有公开变更入口，poisoned hub 的 stage、
   remember、更新 / 删除、上下文、批写、检查点、clear_all 与 close 都返回错误。只读查询 / `stats` / `doctor` 仍可诊断；
-  必须 drop 当前句柄后重新 `open`（打开时恢复未完成事务）。这是 0.8 对“回滚失败后核内拒绝继续写入”的补齐，
+  必须 drop 当前句柄后重新 `open`（打开时恢复未完成事务）。这是 0.8.0 对“回滚失败后核内拒绝继续写入”的补齐，
   不把 poisoned 扩展成跨进程锁或自动恢复服务。
-- **与 0.7 协议的关系**：0.8 的新增能力通过协议 v2 / v3 / v4 / v5 / v6 暴露：v2 的 `write_batch` 命令调用同一个核心批事务、
+- **与 0.7.0 协议的关系**：0.8.0 的新增能力通过协议 v2 / v3 / v4 / v5 / v6 暴露：v2 的 `write_batch` 命令调用同一个核心批事务、
   `QuotaExceeded` 映射为独立 `quota_exceeded`；v3 再增加 `get_quota` / `set_quota_policy`；v4 再增加
-  `get_workspace_usage`（0.8 的只读全 workspace 占用观测）；v5 为 `write_batch` 增加
+  `get_workspace_usage`（0.8.0 的只读全 workspace 占用观测）；v5 为 `write_batch` 增加
   `remove_knowledge` / `remove_episode`，对应 outcome 为 `knowledge_removed` / `episode_removed`；v6 再把
   `upsert_concept` / `relate` / `remove_concept` / `unrelate` 暴露为图 batch，对应 outcome 为
-  `concept_upserted` / `relation_related` / `concept_removed` / `relation_unrelated`。
+  `concept_upserted` / `relation_related` / `concept_removed` / `relation_unrelated`；同一 v6 还增加
+  `recall` / `search_episodes` 的 `required_tags` 与 `recall` 的可选 passage 参数 / 响应字段。
   当前 `PROTOCOL_VERSION = 6`、协议包 0.8.0；v1 / v2 / v3 / v4 / v5 请求被拒绝（`unsupported_protocol_version`）。
   `EngineMemory::open_with_config` 仍把传入的 `Config.quotas` 原样交给核心；v6 的运行时替换默认只作用于当前句柄、
   不写磁盘，重新打开以 `Config.quotas` 为准。若该原生配置启用 `Config.persist_quota_policy`，则运行时策略按上述
@@ -841,8 +858,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
    `MemoryError::InvalidInput` / `Config`，不静默降级。
 10. `default` 命名空间总是已注册；知识文档的 `namespace` 非空合法；命名空间只增不删；`clear_all` 不清 `access/`。
 11. `doc_id` 全 workspace 唯一且不跨命名空间复用；冲突闸门只在“同命名空间 + 同分类”内生效。
-12. `MemorySession` 的每次操作先核验令牌（格式 / 摘要 / 撤销 / 过期）再核验权利（命名空间 + 权利，含蕴含）；
-    越权返回 `PermissionDenied` 且不改磁盘；`hidden` 只给数量、不带正文。
+12. 建立原生 `MemorySession` 时核验令牌（格式 / 摘要 / 撤销 / 过期）并捕获权利 / 命名空间快照；之后每次操作核验该快照的权利（含蕴含），
+    越权返回 `PermissionDenied` 且不改磁盘；会话不因墙钟过期自动失效，需要重新 `session()` 才会重新核验撤销 / 过期。
+    `ScopedEngineMemory` 每条命令重建会话，所以会逐条检查当前令牌状态。`hidden` 只给数量、不带正文。
 13. secret 明文只出现在 `GrantedCapability.token` 一次；磁盘（`capabilities.json`）、`list_capabilities`、
     审计与日志都不包含 secret；`doctor` 对 `access/` 的校验与 `open` 共用 `validate()`。
 14. 磁盘 schema 版本单调升级：打开旧 schema 会写回当前 `SCHEMA_VERSION`（v6）；遇到更高版本的 workspace 拒绝打开。
@@ -869,29 +887,32 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     `branch=Some(new)` 只创建新分支，其它分支的检查点与头不动。分支头与被父链引用的检查点不可删除。
 26. 恢复默认先保存当前状态；只有全部新 Store 构建、计划注册表写盘、事务 `committed` 都成功后，才替换内存视图。
     回滚失败时 hub 必须 poisoned；重新打开时 `preparing` 恢复旧状态、`committed` 保留新状态。
-27. 协议（当前 v6）的每个 JSON 请求必须带当前整数 `protocol_version`；不兼容版本在执行业务命令前拒绝；
-    响应的 `ok/result/error` 形状互斥，错误信封总是可解析。`parse_envelope` 只把严格合法的成功 `result` 返回为 `Ok`。
+27. 协议（当前 v6）的每个 JSON 请求必须带当前整数 `protocol_version`；不兼容版本在执行业务命令前拒绝。
+    编码器的响应形状互斥；`parse_envelope` 检查版本、布尔 `ok` 与 `result/error` 的非 null 约束并解析错误，但容忍相反载荷的
+    显式 null、额外顶层字段且不校验 `result.kind`，不是完整的严格响应校验器。未知请求参数字段当前被忽略。
 28. 协议错误码是稳定的 snake_case 值；`message` 不稳定。核心业务结果（`needs_confirmation` / `deleted:false` 等）
     不伪装成错误。坏请求不得 panic，也不得产生部分写入。
 29. 依赖方向固定为 `agfm-core-protocol → agfm-core`；根包不依赖协议 crate，协议不拥有 Store、不新增磁盘格式。
     协议包版本、`PROTOCOL_VERSION`、核心包版本与磁盘 `SCHEMA_VERSION` 各自独立。
 30. `EngineMemory` 是宿主全权入口，不是安全沙箱；仅持令牌时使用 `ScopedEngineMemory`，它不暴露 `MemoryHub`，
-    只开放核心 `MemorySession` 已授权的知识、Episode 与概念图单条命令及逐项预检的 `write_batch`，管理命令一律拒绝。
+    只开放核心 `MemorySession` 已授权的知识与 Episode 单条命令及逐项预检的 `write_batch`（v6 起图操作仅经该批次），管理命令一律拒绝。
 二者本身都不声称 C ABI / 线程安全 / 完整 API 覆盖，均不是操作系统沙箱或进程隔离；可选的 `agfm-core-ffi`
 只是薄 C ABI 包装，不改变这些边界。
-31. 配额在写入前检查：新知识 / Episode 的命名空间计数、单条与知识 + Episode 合计持久化 JSON 字节、批量操作数超限均为
-    `MemoryError::QuotaExceeded` 且不改写磁盘 / 内存；默认 `QuotaPolicy` 全为 `None`，`Some(0)` 是非法配置。
+31. 单条 Store upsert 在写该条前检查：新知识 / Episode 的命名空间计数、单条与知识 + Episode 合计持久化 JSON 字节；
+    批量操作数在准备前检查；超限返回 `MemoryError::QuotaExceeded` 且该条写入不改写磁盘 / 内存。默认 `QuotaPolicy` 全为 `None`，
+    `Some(0)` 是非法配置。`correct_episode` 的两条顺序写入可能在后一条超限时留下前一条变更，不能泛化为复合调用原子。
 32. 配额不回写历史：已有超限 workspace 仍可打开、读取、检索、导出和删除；只有产生新记录或更新后的大小超限的写入会被拒绝。
     配额只覆盖知识 / Episode，不等于全局磁盘 / 速率 / 租户配额。
-33. `write_batch`（知识 / Episode / 概念关系图写入与删除）的全部成功结果只在整批提交后返回；任一失败必须恢复
-    `knowledge/`、`episodes/` 与 `graph/` 及这三个 Store，不留下部分写入或删除；成功后的结果和最终持久状态与逐次执行
+33. `write_batch`（知识 / Episode / 概念关系图写入与删除）的全部成功结果只在整批提交后返回；任一失败会尝试恢复
+    `knowledge/`、`episodes/` 与 `graph/` 及这三个 Store。回滚与重建成功时不留下部分写入或删除；任一步失败则 poisoned，
+    必须 drop 后重开恢复，不能视为已原子回滚。成功后的结果和最终持久状态与逐次执行
     通过核心校验的同一批操作一致。令牌作用域批次覆盖知识、Episode 与概念图，仍须逐项通过命名空间 `write` 预检。
 34. `.agfm-batch-tx` 的 `preparing` 事务在下次 `open` 加载 Store 前恢复批前状态，`committed` 保留批后状态并清备份；
     `doctor` 报告残留。回滚 / 重建失败必须 poisoned；poisoned 时 `close()` 也拒绝，必须 drop 后重新 open。
 35. 协议 v2 在 v1 的 18 个命令上增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 再增加 `get_quota` 与
     `set_quota_policy`（21 个）并提升 `PROTOCOL_VERSION` 到 3；v4 再增加 `get_workspace_usage`（22 个）并提升到 4；
-    v5 为 `write_batch` 增加知识 / Episode 删除操作并提升到 5；v6 再为 `write_batch` 增加概念图操作并提升到 6
-    （命令数仍 22）；v1 / v2 / v3 / v4 / v5 请求被拒绝。
+    v5 为 `write_batch` 增加知识 / Episode 删除操作并提升到 5；v6 再为 `write_batch` 增加概念图操作，并为检索增加
+    `required_tags` 与可选 passage 字段 / 响应，提升到 6（命令数仍 22）；v1 / v2 / v3 / v4 / v5 请求被拒绝。
     协议句柄用 `open_with_config` 打开时同样执行核心配置中的配额。
 36. 聚合字节账本的 `used` 必须等于当前知识 + Episode 已加载记录的规范持久化字节总和：upsert 写入成功后才提交差值，
     删除释放；`clear_all` 归零，检查点恢复、批量回滚 / Store 重载与内部 `load` 后重新计算。该上限不是全局磁盘配额。
@@ -929,17 +950,20 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 ## 6. 测试策略
 
-- 单元测试贴着实现（54）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
+当前 workspace 共 **261** 项测试：core 247 项（60 单元 + 177 集成 + 10 文档测试）、protocol 12 项
+（10 集成 + 2 文档测试）、FFI 2 项集成测试。`cargo test --workspace` 已运行 12 项文档测试，单跑 `--doc` 是在重跑同一批，不能另相加。
+
+- 单元测试贴着实现（60）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（171）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（177）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
   还包括清空失败时自动快照回滚、同批重复 dedup 只归档一次、决策 ID 的 64 位格式检查、元数据更新 API 的
   设置 / 清空 / 无变化 / 非法输入、CLI `knowledge update`、活跃写者下独立 doctor 的 busy 状态，
   以及旧 workspace 标识仍可读写且体检健康。
-- 访问控制（0.2.0 新增 `tests/access_control.rs` 13 项 + `tests/cli_access.rs` 1 项；0.8 为批量会话补 1 项）：命名空间校验 / 持久化 / 计数、
+- 访问控制（0.2.0 新增 `tests/access_control.rs` 13 项 + `tests/cli_access.rs` 1 项；0.8.0 为批量会话补 1 项）：命名空间校验 / 持久化 / 计数、
   跨命名空间冲突隔离与 `doc_id` 全局唯一、权利分离与蕴含、令牌校验 / 撤销 / 过期 / 篡改、重开保留与 secret 不落盘、
   审计、`clear_all` 保留保护配置、doctor 的 `access` 层与 fail-closed、v1 → v2 迁移、CLI 的 namespace / capability /
   `--token` / `--namespace` / `hidden` JSON；`MemorySession::write_batch` 的权限内批写 / 批删、缺失目标
@@ -1035,13 +1059,30 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    随知识新增 / 改正文 / 删除自动维护的持久固定窗口词频索引；仍无语义分块 / 向量 chunk index，决策等其它层缓存 /
    十万级与稳定吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 261 项测试 / demo；macOS 未验证。
-4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；0.8 已加可选
-   `workspace_admission_bytes` 高水位准入，达到后拒绝增长性写入且不阻止删除 / 恢复，但它允许单次写入跨线，
+4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；0.8.0 已加可选
+   `workspace_admission_bytes` 高水位准入，在受检入口达到后拒绝增长性写入且不阻止删除 / 恢复，但允许单次写入跨线，
+   且当前 `MemorySession` 单条写、自动快照、归档等路径仍有覆盖缺口（见下文第 7 项），不能作为全入口强制边界；
    仍没有绝不超线的硬上限 / 配额预留或速率限制，也没有其它层的精细字节账本。`workspace_usage` 本身仍只读。
    `.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
    也可用 `agfm recover` 显式打开恢复并重新体检；doctor 已报告残留年龄并按默认 3600 秒阈值标 `stale`
    （可传自定义阈值），但尚无定时的残留清理 / 自动告警投递策略。
-5. **协议边界**：`ScopedEngineMemory` 目前只开放知识、Episode 与概念图单条命令及 `write_batch`，尚不支持其它层或
-管理只读命令；已有可选 `agfm-core-ffi` 薄 C ABI 预览（Windows 构建 / Rust 调用与 Python ctypes 真实 DLL 烟测，
+5. **协议边界**：`ScopedEngineMemory` 目前只开放知识与 Episode 单条命令及 `write_batch`（v6 起可经批次操作概念图），
+尚不支持其它层、概念图单条协议命令或管理只读命令；已有可选 `agfm-core-ffi` 薄 C ABI 预览（Windows 构建 / Rust 调用与 Python ctypes 真实 DLL 烟测，
 未用真实 C 编译器联调），
 仍无独立进程隔离 / 操作系统级安全沙箱。
+6. **确认权的字段路径缺口（0.8.0 已发布行为，待收紧）**：`AccessRight::Write` 与 `Confirm` 在专用入口上分离，但原生
+   `MemorySession::remember` / `update_metadata` 只查 `write` 且允许请求设置 `verified / provenance / source`，仅 Write 的
+   会话可以自行声明已验证。需要行为修正时应在这些入口对无 `confirm` 的调用拒绝把字段升级为已验证 / 用户确认来源，并增加测试；
+   在收紧并发布新版本前，文档只把 `confirm` 描述为 `confirm_knowledge` 入口的权利，不宣称它是已验证字段的强边界。
+7. **受限会话的门禁 / 中毒覆盖缺口（0.8.0 已发布行为，待收紧）**：`MemorySession` 原生单条写 / 读-改方法不经
+   `ensure_usable` 与 `ensure_workspace_admission`，可在高水位超限或 hub poisoned 后仍有部分写入成功；其 `write_batch`
+   经 `MemoryHub` 仍受检。`clear_context` 的默认自动快照直接调用 `snapshots.create`，`archive` 增长 `archival/` 也未检查
+   写入门槛。需要强制边界时，先统一这些路径的门禁并补“高水位拒绝会话单条写 / poisoned 后旧会话拒绝 / clear_context 超限”
+   回归测试；当前宿主应在调用边界前自行测量占用并丢弃所有旧会话，不要依赖宣传中未覆盖的入口。
+8. **Episode 更正的配额原子性（0.8.0 已发布行为，待修正）**：`correct_episode` 顺序 upsert 替代事件与旧事件的更正状态，
+   第二条因持久化字节 / 合计账本超限时会返回 `QuotaExceeded`，但第一条可能已写入内存 / 磁盘。修正方向是写前预算两条更新后的
+   大小，或为错误路径设计可验证补偿；在修正前文档只保证单条 upsert 的写前拒绝，不把复合更正列为全有或全无。
+9. **会话过期的时效边界（0.8.0 已发布行为，待定设计）**：原生 `MemorySession` 保存的权利快照不含 `expires_at`，只在创建时
+   核验令牌；已建立的会话可跨过期时间继续使用。`ScopedEngineMemory` 每条命令重建核心会话，行为不同。若选择持续强制过期，
+   应把截止时间带入每次检查并补“建立会话后越过 deadline”的测试；若保持创建时快照语义，就需要在 API 文档和宿主调用约定中
+   明确自行重建会话的时限责任。

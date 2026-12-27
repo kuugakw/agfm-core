@@ -18,7 +18,7 @@
 
 ## 版本状态
 
-截至 2026-12-27，**0.3.0–0.8.0 已发布到 crates.io 并创建 GitHub Release**；最新发布是 **0.8.0**（磁盘 schema 6）。
+截至 2026-12-27，已发布到 crates.io 并创建 GitHub Release 的版本是 **0.1.0、0.2.1、0.3.0–0.8.0**；最新发布是 **0.8.0**（磁盘 schema 6）。**0.2.0 未单独发布**，其能力随 0.2.1 首次进入发布包。
 
 - **最新发布：[0.8.0 — 资源有界、事务一致与检索增强](release-notes-agfm-core-v0.8.0.md)**。
   [0.8.0 crates.io](https://crates.io/crates/agfm-core/0.8.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.0)。
@@ -28,8 +28,10 @@
   [0.7.0 crates.io](https://crates.io/crates/agfm-core/0.7.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.7.0)。
 - 0.8.0 源码随附 `agfm-core-protocol` **0.8.0**（`publish = false`，不单独上 crates.io）与 C ABI 预览 `agfm-core-ffi` 0.1.0（同样不单独发布）。
   协议从 0.7.0 的 v1（18 个命令）升级到 **v6**（22 个命令）；v1–v5 请求被拒绝。C ABI 仍是源码随附的预览，不是已发布的生产 ABI。
-- 0.2.1（schema 2）是历史发布。0.2.x–0.6.x 二进制不能读写 schema 6 workspace；0.7.0 可直接打开/写回 schema 6，升级前仍建议备份。
-  `main` 当前等于 **0.8.0 发布提交**；后续新能力会重新标注 `main` 预览并在 CHANGELOG 的未发布段登记。
+- 0.1.0 是最早的正式发布；0.2.1（schema 2）是历史发布，包含未单独发布的 0.2.0 保护域里程碑。0.6.0 起已声明 schema 6；0.2.x–0.5.x 二进制不能读写 schema 6 workspace。
+  0.7.0 的 schema 6 workspace 可由 0.8.0 直接打开，无需迁移；升级前仍建议备份。
+  `main` 在 **0.8.0 发布提交之后**还包含发布后文档 / 诊断文案勘误，不在已发布的 0.8.0 crate 内，也未另发新版本；
+  后续新能力会重新标注 `main` 预览并在 CHANGELOG 的未发布段登记。
 
 ## 文档地图
 
@@ -44,6 +46,7 @@
 | [OS 方向](OS_DIRECTION.md) | 插件线 / 游戏线的反哺依据、版本排序与路线图 | 维护者 | 0.3.0–0.8.0 已发布 |
 | [共同底座](SHARED_CORE.md) | 与 `ai-game-for-memory` 的共享模块、0.2.1 回灌清单与同步约定 | 维护者 | 0.2.1 对账基线 |
 | [CHANGELOG](../CHANGELOG.md) | 按版本倒序的完整变更记录 | 所有人 | 已发布至 0.8.0 |
+| [0.8.0 开发过程记录](development-history-agfm-core-v0.8.0.md) | 发布前增量工程记录原文（状态与测试数是当时快照） | 维护者 | 历史归档，不代表最终状态 |
 | `release-notes-*.md` | 每个发布版本的面向用户说明 | 升级用户 | 见下 |
 
 ## 发布说明
@@ -57,7 +60,7 @@
 - [0.4.0 — 通用事件记忆](release-notes-agfm-core-v0.4.0.md)
 - [0.3.0 — 生命周期与回收](release-notes-agfm-core-v0.3.0.md)
 - [0.2.1 — 共同底座对齐](release-notes-agfm-core-v0.2.1.md)
-- [0.2.0 — 保护域](release-notes-agfm-core-v0.2.0.md)
+- [0.2.0 — 保护域（开发里程碑，未单独发布，能力随 0.2.1）](release-notes-agfm-core-v0.2.0.md)
 - [0.1.0 — 通用内核初版](release-notes-agfm-core-v0.1.0.md)
 
 **前身 `ai-game-for-memory`（历史记录）**
@@ -77,7 +80,8 @@
   不复述细节。
 - **状态优先**：新增尚未发布的能力要在对应章节写 `main 预览 / 未发布`，并在 `CHANGELOG.md` 的未发布段落登记；
   正式发布时统一改为版本号，并补 `docs/release-notes-agfm-core-v<version>.md`。不要把预览内容写成已发布能力。
-- **历史不重写**：已发布的发布说明与旧 `CHANGELOG` 条目只追加勘误，不改写当时的数字与状态。
+- **历史不重写**：已发布的发布说明与旧 `CHANGELOG` 条目保留当时记录，只追加勘误；数字与验证结果是当时快照，不改写成今天的口径。
+  若旧条目把开发里程碑误标为可下载发布，须追加状态勘误并明确实际发布版本；开发期原始快照可另行归档，不能当作当前契约。
 - **协议版本独立**：线格式 / 语义变化同步提升 `PROTOCOL_VERSION`、更新 `docs/PROTOCOL.md` 与协议测试；
   协议 crate 的包版本不是核心 `agfm-core` 的版本，也不是磁盘 schema 版本。
 - **新增 / 调整能力时**：按上面的单一事实来源更新对应文档；若影响入口概览，再同步根 README 与文档地图。

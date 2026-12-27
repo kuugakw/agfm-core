@@ -20,8 +20,9 @@
 - 所有字符串均为 NUL 结尾 UTF-8。`out_len`（可传 `NULL`）写入**不含最终 NUL** 的字节数。
 - `agfm_engine_execute_json` 成功或协议失败都返回非空字符串，调用方必须用 `agfm_string_free` 释放；
   协议错误在 JSON 的 `ok:false` / `error` 中，不会变成 C `NULL`。
-- FFI 误用（空句柄、空请求、非法 UTF-8）返回简单 JSON
-  `{"ok":false,"error":"..."}`，不是带 `protocol_version` 的协议信封。
+- FFI 误用（空句柄、`request == NULL`、非法 UTF-8）返回简单 JSON
+  `{"ok":false,"error":"..."}`，不是带 `protocol_version` 的协议信封。非 NULL 的空字符串是协议层坏 JSON，
+  会返回带 `protocol_version` 的 `invalid_command` 错误信封。
 - `*_open` 成功返回非空句柄并把 `*out_error` 置为 `NULL`；失败返回 `NULL`，若 `out_error` 非空则写入
   新分配的 UTF-8 错误字符串（用 `agfm_string_free` 释放）。`out_error` 本身可传 `NULL`。
 - 句柄和字符串必须只释放一次；调用方不得释放仍由库持有的内存，也不得在 `agfm_engine_free` 后继续使用句柄。
@@ -32,7 +33,7 @@
 - 同一句柄不可并发调用：`execute_json` 需要独占借用，库不提供锁。不同句柄可按宿主自行同步使用。
 - Rust 侧捕获 FFI 边界 panic；正常协议 / 打开错误会转成上面描述的返回值。panic 不应发生，捕获只是兜底。
 - 全权句柄等同于宿主全权 `EngineMemory`，不是安全沙箱；只持令牌时使用受限打开函数。受限句柄只覆盖
-  核心权限内的知识、Episode 与概念图命令，宿主管理命令返回 `permission_denied`。
+  核心权限内的知识与 Episode 单条命令及 `write_batch`（v6 图操作仅经该批次），宿主管理命令返回 `permission_denied`。
 - 这仍不是操作系统级隔离：同进程内其它代码仍可能直接访问 workspace 文件或加载全权库。没有认证、线程池、
   异步泵、回调或 ABI 版本协商；升级协议 / ABI 前宿主需要重新编译并对接。
 
