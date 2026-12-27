@@ -201,6 +201,9 @@ pub struct ArchiveParams {
 }
 
 /// `remember` 的参数。默认仍是“模型自述、未确认”。
+///
+/// 经 `ScopedEngineMemory` 执行时，设置 `verified=true`、`provenance=user` 或
+/// `source=user-confirmed` 需要令牌同时具备目标命名空间的 `write + confirm`；全权宿主不受能力令牌限制。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RememberParams {
     /// 知识正文。

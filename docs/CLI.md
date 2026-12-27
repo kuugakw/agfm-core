@@ -1,16 +1,16 @@
 # AGFM Core CLI 参考
 
-> 面向使用者。本文是 `agfm` 命令行在 **0.8.0** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
+> 面向使用者。本文是 `agfm` 命令行在 **0.8.1** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
 > 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
 > [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
 
-**状态约定**：0.2.1 是历史发布；0.3.0–0.8.0 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。
+**状态约定**：0.2.1 是历史发布；0.3.0–0.8.1 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检，受限协议调用的确认字段规则见协议参考。
 
 ## 安装
 
 ```bash
-# 从 crates.io 安装 v0.8.0（仓库根目录也可用 cargo install --path .）
-cargo install agfm-core --version 0.8.0 --locked
+# 从 crates.io 安装 v0.8.1（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.8.1 --locked
 ```
 
 默认 workspace 是当前目录下的 `agfm_core_data/`。`-w / --workspace` 可放在子命令前后，也可用环境变量
@@ -18,7 +18,9 @@ cargo install agfm-core --version 0.8.0 --locked
 继续用旧目录只需显式传 `-w ai_game_for_memory_data`，或把目录改名为 `agfm_core_data`。
 
 可选的 `AGFM_WORKSPACE_ADMISSION_BYTES=<bytes>` 为本次 `agfm` 命令设置 workspace 高水位写入门槛：当前常规文件总字节
-达到 / 超过上限后，增长性命令返回 `QuotaExceeded`（`--json` 的 `error` 文本说明已到写入门槛），读取、删除 / 清理与恢复仍可用。
+达到 / 超过上限后，增长性命令返回 `QuotaExceeded`（`--json` 的 `error` 文本说明已到写入门槛），读取、删除 / 恢复与不写快照的
+`context clear --no-snapshot` 仍可用。0.8.1 起 `archive` 与包含归档步骤的 `cleanup` 超限时也会返回配额错误，不增长归档；
+`context clear` 需要默认自动快照时同样受检。
 非整数或 `0` 报配置错误；它允许单次从线下开始的写入跨线，不是绝不超线的硬配额。`doctor` 的只读诊断不受此环境变量阻止。
 
 ## 快速流程（0.2.1）
@@ -78,7 +80,7 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
 | `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态；`register <behavior_id> --pattern P [--description D] [--status in_progress\|done\|retired]`，`--pattern` 必填、说明默认空、状态默认 `in_progress` |
 | `context add\|info\|show\|clear` | 有上界的上下文窗口；`clear` 默认先快照，`clear --no-snapshot` 关闭自动快照 |
-| `cleanup` | 归档 + 清理过期流水 + 统计 |
+| `cleanup` | 归档 + 清理过期流水 + 统计；0.8.1 起归档步骤受 workspace 高水位准入，超限返回配额错误而不增长归档（删除型清理先释放空间后再运行） |
 | `stats` / `doctor [--stale-transactions-after SECONDS]` | 总览统计 / 只读体检（有损坏或 workspace 忙时退出码 2）；doctor 默认对残留 ≥3600 秒的中断事务标 `stale`，该选项只改告警阈值 |
 | `clear-all --yes` | 清空全部业务数据（不加 `--yes` 拒绝执行） |
 | `namespace create <name>` / `namespace list` | 创建 / 列出命名空间；`default` 总是存在，列表带各命名空间的文档数（含归档） |

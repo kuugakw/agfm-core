@@ -475,7 +475,7 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
 
 #### 新增
 
-- [`protocol/ffi/tests/c_abi_smoke.py`](../protocol/ffi/tests/c_abi_smoke.py)：不依赖第三方包的 Python 3 脚本，
+- [`protocol/ffi/tests/c_abi_smoke.py`](https://github.com/kuugakw/agfm-core/blob/main/protocol/ffi/tests/c_abi_smoke.py)：不依赖第三方包的 Python 3 脚本，
   定位 `target/{debug,release}` 下的 cdylib（也可显式传入路径），用 `ctypes` 调用 DLL 导出。验证：
   - `agfm_protocol_version()` 返回 `6`；
   - 全权打开，`status` 响应为非空 JSON、`ok:true`、`out_len` 等于 UTF-8 字节数且末尾为 NUL；
@@ -497,7 +497,7 @@ staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下�
 #### 新增
 
 - `crate-type = ["rlib", "cdylib", "staticlib"]`；头文件
-  [`protocol/ffi/include/agfm_core_ffi.h`](../protocol/ffi/include/agfm_core_ffi.h) 导出六个函数：
+[`protocol/ffi/include/agfm_core_ffi.h`](https://github.com/kuugakw/agfm-core/blob/main/protocol/ffi/include/agfm_core_ffi.h) 导出六个函数：
   `agfm_protocol_version`、`agfm_engine_open(path, out_error)`、
   `agfm_scoped_engine_open(path, token, out_error)`、`agfm_engine_execute_json(engine, request, out_len)`、
   `agfm_engine_free`、`agfm_string_free`。句柄对 C 是不透明指针，内部包装 `EngineMemory` /

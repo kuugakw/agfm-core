@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "agfm-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "chrono",
  "clap",
@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "agfm-core-protocol"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "agfm-core",
  "serde",

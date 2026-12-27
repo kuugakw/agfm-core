@@ -1,7 +1,43 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。最新发布版本是 **0.8.0**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.8.0`）。
+> 按时间倒序记录全部变化。最新发布版本是 **0.8.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.8.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
+
+## agfm-core 0.8.1 — 2026-12-27 · 确认权、会话门禁与配额原子性修正
+
+安全与一致性补丁；磁盘 schema 与线协议不变，协议 crate 随源码为 0.8.1（`publish = false`），FFI 预览仍 0.1.0。
+面向升级用户的说明与影响见 [0.8.1 发布说明](docs/release-notes-agfm-core-v0.8.1.md)。
+
+### 修复
+
+- **确认权字段边界**：`MemorySession::remember` / `update_metadata` / `write_batch` 的 Remember 预检现在要求，
+  写入 `verified=true`、`provenance=user` 或 `source=user-confirmed` 时除 `write` 外还须持目标命名空间的 `confirm`。
+  仅 Write 不再能借请求字段绕过专用确认；普通未确认写入、元数据更新与 `write + confirm` 的明确声明仍可用；
+  `ScopedEngineMemory` 复用同一会话检查，批次缺权在写盘前整批拒绝。
+- **过期 / 撤销实时生效**：原生 `MemorySession` 每个读取与写入操作重新检查当前能力记录，不再只在创建时检查；
+  过期或撤销后返回 `PermissionDenied` 并记拒绝审计，列表返回空。`ScopedEngineMemory` 的逐条检查保持一致。
+- **会话与后台增长的门禁**：`MemorySession` 单条增长写、确认、更新、强化、Episode 撤回 / 更正与图写入先检查 poisoned 与
+  workspace 高水位；删除仍可用，`write_batch` 继续经 `MemoryHub` 门禁。`clear_context` 默认自动快照在创建前受检，
+  超限时不清上下文也不写快照；`clear_context(Some(false))` 仍可执行。`process_archival` / `archive_to_category` / 经归档的
+  `full_cleanup` 受同一门槛，超限不会增长 archival。poisoned 前建立的旧会话也不能再绕过变更拒绝。
+- **Episode 更正的配额原子性**：`correct_episode` 在首次写盘前按两份最终记录（替代事件 + 更新后的旧事件）预检单条与合计字节上限。
+  配额拒绝不再留下只写入替代事件的半更正状态；预算恰好等于最终两份记录时仍成功，历史中断重试路径保留。
+  磁盘 I/O 中断仍按幂等重试 / 恢复契约处理，不宣称跨文件的数据库事务。
+
+### 文档
+
+- 纳入 [0.8.0 之后的文档审计修正](docs/release-notes-agfm-core-v0.8.0.md)：schema 6 不兼容范围为 0.2.x–0.5.x，
+  0.2.0 未单独发布、0.2.1 与 0.3.0–0.8.0 的实际发布关系、v6 的 `required_tags` / passage 字段、
+  `ScopedEngineMemory` 的命令范围、协议解析容差、FFI NULL 语义、CLI 默认值与开发记录归档。
+- 按本版实现更新 DESIGN 不变量、USAGE 的确认权 / 过期 / 高水位 / poisoned / 配额说明与测试计数；
+  0.8.0 的历史缺口保留在其发布说明中，不再作为当前行为。
+
+### 验证
+
+- Windows + Rust 1.100.1：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo test --workspace --locked` **267** 项通过：61 单元、182 项 core 集成、10 项协议集成、2 项 FFI 集成、12 项文档测试。
+  新增 5 项公共 API 回归测试与 1 项 poisoned 会话单元测试；demo、FFI DLL 的 Python ctypes smoke、文档链接 / 锚点检查通过。
+- CI：`windows-latest` + Rust 1.85.1。与 0.8.0 相比没有公开函数签名 / JSON 字段 / 存储格式变化；确认权与门禁行为按安全边界收紧。
 
 ## agfm-core 0.8.0 — 2026-12-27 · 资源有界、事务一致与检索增强
 

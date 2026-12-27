@@ -575,7 +575,7 @@ impl MemoryHub {
         self.poisoned.as_deref()
     }
 
-    fn ensure_usable(&self) -> Result<()> {
+    pub(crate) fn ensure_usable(&self) -> Result<()> {
         if let Some(reason) = &self.poisoned {
             return Err(MemoryError::Io(std::io::Error::other(format!(
                 "MemoryHub 因未完成的恢复事务被隔离：{reason}；请 drop 后重新 open 再继续"
@@ -585,7 +585,7 @@ impl MemoryHub {
     }
 
     /// 可选的高水位准入闸门：在可能增长磁盘的操作前重新测量 workspace。
-    fn ensure_workspace_admission(&self) -> Result<()> {
+    pub(crate) fn ensure_workspace_admission(&self) -> Result<()> {
         let Some(limit) = self.config.workspace_admission_bytes else {
             return Ok(());
         };
@@ -709,6 +709,7 @@ impl MemoryHub {
     /// 处理临时流水：`category = None` 时按粗分类自动路由，否则全部写入指定分类。
     pub fn process_archival(&mut self, category: Option<ArchiveCategory>) -> Result<ArchivalStats> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.archival.process_staging(&self.staging, category)
     }
 
@@ -719,6 +720,7 @@ impl MemoryHub {
         record: &StagingRecord,
     ) -> Result<bool> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.archival.archive_entry(category, record)
     }
 
@@ -1853,6 +1855,9 @@ impl MemoryHub {
     pub fn clear_context(&mut self, create_snapshot: Option<bool>) -> Result<usize> {
         self.ensure_usable()?;
         let should_snapshot = create_snapshot.unwrap_or(self.config.snapshot_on_context_clear);
+        if should_snapshot {
+            self.ensure_workspace_admission()?;
+        }
         let created = if should_snapshot {
             let state = json!({
                 "context_tokens": self.context.current_tokens(),

@@ -15,8 +15,8 @@
 //! | 权利 | 允许 | 说明 |
 //! |---|---|---|
 //! | `read` | `search` / `get` / `list` | `write` / `confirm` 也蕴含 `read` |
-//! | `write` | `remember` / `update_metadata` / `reinforce` / `remove` / `record_episode` / `retract_episode` / `correct_episode` / `remove_episode` / `upsert_concept` / `relate` / `remove_concept` / `unrelate` | 含新建、覆盖、强化、撤回 / 更正、删除 |
-//! | `confirm` | `confirm_knowledge` | 独立的升级确认权，不应随写入权默认下发 |
+//! | `write` | `remember` / `update_metadata` / `reinforce` / `remove` / `record_episode` / `retract_episode` / `correct_episode` / `remove_episode` / `upsert_concept` / `relate` / `remove_concept` / `unrelate` | 含新建、覆盖、强化、撤回 / 更正、删除；不能写入 `verified=true`、`provenance=user` 或 `source=user-confirmed` |
+//! | `confirm` | `confirm_knowledge`，以及写入上述确认字段 | 独立的升级确认权，不应随写入权默认下发 |
 //!
 //! 令牌是宿主（内核）签发的句柄，不是身份认证：库无法证明“谁在调用”，只能证明“调用方持有哪张令牌”。
 //! 宿主必须像保管文件描述符一样保管令牌明文；`list_capabilities` 永远不回显 secret。
@@ -46,6 +46,7 @@ use crate::knowledge::{
     KnowledgeDoc, KnowledgeUpdate, PassageHit, RememberRequest, RememberResult, SearchOptions,
     SearchOutcome,
 };
+use crate::model::Provenance;
 use crate::util;
 
 /// 默认命名空间：0.1.0 的既有知识全部归入这里，名字与旧行为保持兼容。
@@ -722,6 +723,31 @@ impl AccessStore {
         })
     }
 
+    /// 对已经建立的会话再次检查令牌仍是当前有效的；撤销或过期立即拒绝并记审计。
+    pub(crate) fn ensure_active(&self, capability: &VerifiedCapability) -> Result<()> {
+        let Some(record) = self.capabilities.get(&capability.token_id) else {
+            self.deny(&capability.token_id, "invalid_token");
+            return Err(MemoryError::PermissionDenied(
+                "能力令牌已不存在".to_string(),
+            ));
+        };
+        if record.revoked_at.is_some() {
+            self.deny(&capability.token_id, "revoked");
+            return Err(MemoryError::PermissionDenied(format!(
+                "能力令牌已撤销: {}",
+                capability.token_id
+            )));
+        }
+        if is_expired(record.expires_at.as_deref(), Utc::now()) {
+            self.deny(&capability.token_id, "expired");
+            return Err(MemoryError::PermissionDenied(format!(
+                "能力令牌已过期: {}",
+                capability.token_id
+            )));
+        }
+        Ok(())
+    }
+
     /// 记录一次越权尝试（旁路审计，失败不影响拒绝语义）。
     pub(crate) fn record_denied(
         &self,
@@ -866,7 +892,31 @@ impl<'a> MemorySession<'a> {
         self.capability.namespaces.iter().cloned().collect()
     }
 
+    /// 会话不是一次性权利快照：每次操作都重新确认能力仍有效（尤其不能跨过 expires_at）。
+    fn ensure_active(&self) -> Result<()> {
+        self.hub.access.ensure_active(&self.capability)
+    }
+
+    /// 写入被保留的信任字段需要 `confirm`；普通 metadata / 未验证模型写入仍只需要 `write`。
+    fn require_confirm_fields(
+        &mut self,
+        namespace: &str,
+        doc_id: Option<&str>,
+        verified: Option<bool>,
+        provenance: Option<Provenance>,
+        source: Option<&str>,
+    ) -> Result<()> {
+        let claims_confirmation = verified == Some(true)
+            || provenance == Some(Provenance::User)
+            || source.is_some_and(|value| value.trim() == "user-confirmed");
+        if claims_confirmation {
+            self.check(AccessRight::Confirm, namespace, doc_id)?;
+        }
+        Ok(())
+    }
+
     fn check(&mut self, right: AccessRight, namespace: &str, doc_id: Option<&str>) -> Result<()> {
+        self.ensure_active()?;
         let in_scope = self.capability.namespaces.contains(namespace);
         let holds_right = self.capability.rights.iter().any(|held| held.allows(right));
         if in_scope && holds_right {
@@ -887,15 +937,29 @@ impl<'a> MemorySession<'a> {
     }
 
     /// 写入一条知识；需要目标命名空间的 `write` 权利。
+    ///
+    /// 请求设置 `verified=true`、`provenance=user` 或 `source=user-confirmed` 时还需要 `confirm`；
+    /// 只有 `write` 时仍可写普通模型 / authored 记录，但不能自行声明为用户已验证。
     pub fn remember(&mut self, request: RememberRequest) -> Result<RememberResult> {
+        self.ensure_active()?;
         let namespace = request.namespace.clone();
         self.check(AccessRight::Write, &namespace, request.doc_id.as_deref())?;
+        self.require_confirm_fields(
+            &namespace,
+            request.doc_id.as_deref(),
+            Some(request.verified),
+            Some(request.provenance),
+            Some(&request.source),
+        )?;
         self.hub.access.require_namespace(&namespace)?;
+        self.hub.ensure_usable()?;
+        self.hub.ensure_workspace_admission()?;
         self.hub.knowledge.remember(request)
     }
 
     /// 检索知识：只返回令牌可读命名空间的结果，并在 `hidden` 中报告因无权访问而被排除的命中数。
     pub fn search(&mut self, query: &str, options: &SearchOptions) -> Result<SearchOutcome> {
+        self.ensure_active()?;
         if let Some(namespace) = &options.namespace {
             self.check(AccessRight::Read, namespace, None)?;
         }
@@ -915,6 +979,7 @@ impl<'a> MemorySession<'a> {
         passage_chars: usize,
         overlap_chars: usize,
     ) -> Result<Vec<PassageHit>> {
+        self.ensure_active()?;
         if let Some(namespace) = &options.namespace {
             self.check(AccessRight::Read, namespace, None)?;
         }
@@ -930,6 +995,7 @@ impl<'a> MemorySession<'a> {
 
     /// 按 ID 取一条知识；目标不在令牌可读范围时返回 `PermissionDenied`。
     pub fn get(&mut self, doc_id: &str) -> Result<Option<KnowledgeDoc>> {
+        self.ensure_active()?;
         let Some(doc) = self.hub.knowledge.get(doc_id).cloned() else {
             return Ok(None);
         };
@@ -939,6 +1005,9 @@ impl<'a> MemorySession<'a> {
 
     /// 列出令牌可读命名空间内的知识（可按分类过滤）；不可读命名空间静默排除。
     pub fn list(&self, category: Option<&str>) -> Vec<KnowledgeDoc> {
+        if self.ensure_active().is_err() {
+            return Vec::new();
+        }
         self.hub
             .knowledge
             .list(category)
@@ -949,6 +1018,7 @@ impl<'a> MemorySession<'a> {
 
     /// 确认一条知识；需要目标命名空间的 `confirm` 权利。
     pub fn confirm(&mut self, doc_id: &str) -> Result<KnowledgeDoc> {
+        self.ensure_active()?;
         let doc = self
             .hub
             .knowledge
@@ -956,15 +1026,21 @@ impl<'a> MemorySession<'a> {
             .cloned()
             .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
         self.check(AccessRight::Confirm, &doc.namespace, Some(doc_id))?;
+        self.hub.ensure_usable()?;
+        self.hub.ensure_workspace_admission()?;
         self.hub.knowledge.confirm(doc_id)
     }
 
     /// 更新一条知识的元数据；需要目标命名空间的 `write` 权利。
+    ///
+    /// 把 `verified` 设为 `true`、把 `provenance` 设为 `user` 或把 `source` 设为 `user-confirmed`
+    /// 时还需要 `confirm`；普通标签、来源等更新只需要 `write`。
     pub fn update_metadata(
         &mut self,
         doc_id: &str,
         update: KnowledgeUpdate,
     ) -> Result<KnowledgeDoc> {
+        self.ensure_active()?;
         let doc = self
             .hub
             .knowledge
@@ -972,6 +1048,15 @@ impl<'a> MemorySession<'a> {
             .cloned()
             .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
         self.check(AccessRight::Write, &doc.namespace, Some(doc_id))?;
+        self.require_confirm_fields(
+            &doc.namespace,
+            Some(doc_id),
+            update.verified,
+            update.provenance,
+            update.source.as_deref(),
+        )?;
+        self.hub.ensure_usable()?;
+        self.hub.ensure_workspace_admission()?;
         self.hub.knowledge.update_metadata(doc_id, update)
     }
 
@@ -980,6 +1065,7 @@ impl<'a> MemorySession<'a> {
     /// 需要**该文档所在命名空间**的 `write` 权利；反馈只记在文档自身（其命名空间）上，
     /// 不会被记到调用者碰巧拥有的另一个命名空间。
     pub fn reinforce(&mut self, doc_id: &str, now: i64) -> Result<KnowledgeDoc> {
+        self.ensure_active()?;
         let doc = self
             .hub
             .knowledge
@@ -987,20 +1073,25 @@ impl<'a> MemorySession<'a> {
             .cloned()
             .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
         self.check(AccessRight::Write, &doc.namespace, Some(doc_id))?;
+        self.hub.ensure_usable()?;
+        self.hub.ensure_workspace_admission()?;
         self.hub.knowledge.reinforce(doc_id, now)
     }
 
     /// 删除一条知识；需要目标命名空间的 `write` 权利。不存在返回 `Ok(false)`。
     pub fn remove(&mut self, doc_id: &str) -> Result<bool> {
+        self.ensure_active()?;
         let Some(doc) = self.hub.knowledge.get(doc_id).cloned() else {
             return Ok(false);
         };
         self.check(AccessRight::Write, &doc.namespace, Some(doc_id))?;
+        self.hub.ensure_usable()?;
         self.hub.knowledge.remove(doc_id)
     }
 
     /// 记录一条 Episode；需要目标命名空间的 `write` 权利。
     pub fn record_episode(&mut self, request: EpisodeRequest) -> Result<Episode> {
+        self.ensure_active()?;
         let namespace = request.namespace.clone();
         self.check(
             AccessRight::Write,
@@ -1008,11 +1099,14 @@ impl<'a> MemorySession<'a> {
             request.episode_id.as_deref(),
         )?;
         self.hub.access.require_namespace(&namespace)?;
+        self.hub.ensure_usable()?;
+        self.hub.ensure_workspace_admission()?;
         self.hub.episodes.record(request)
     }
 
     /// 按 ID 取一条 Episode；目标不在令牌可读范围时返回 `PermissionDenied`。
     pub fn get_episode(&mut self, episode_id: &str) -> Result<Option<Episode>> {
+        self.ensure_active()?;
         let Some(episode) = self.hub.episodes.get(episode_id).cloned() else {
             return Ok(None);
         };
@@ -1022,6 +1116,9 @@ impl<'a> MemorySession<'a> {
 
     /// 列出令牌可读命名空间内的 Episode（包含撤回 / 更正的旧事件）。
     pub fn list_episodes(&self) -> Vec<Episode> {
+        if self.ensure_active().is_err() {
+            return Vec::new();
+        }
         self.hub
             .episodes
             .list(None)
@@ -1036,6 +1133,7 @@ impl<'a> MemorySession<'a> {
         query: &str,
         options: &EpisodeSearchOptions,
     ) -> Result<EpisodeSearchOutcome> {
+        self.ensure_active()?;
         if let Some(namespace) = &options.namespace {
             self.check(AccessRight::Read, namespace, None)?;
         }
@@ -1052,6 +1150,7 @@ impl<'a> MemorySession<'a> {
         reason: &str,
         at: i64,
     ) -> Result<EpisodeCorrection> {
+        self.ensure_active()?;
         let episode = self
             .hub
             .episodes
@@ -1059,6 +1158,8 @@ impl<'a> MemorySession<'a> {
             .cloned()
             .ok_or_else(|| MemoryError::NotFound(format!("Episode 不存在: {episode_id}")))?;
         self.check(AccessRight::Write, &episode.namespace, Some(episode_id))?;
+        self.hub.ensure_usable()?;
+        self.hub.ensure_workspace_admission()?;
         self.hub.episodes.retract(episode_id, reason, at)
     }
 
@@ -1070,6 +1171,7 @@ impl<'a> MemorySession<'a> {
         reason: &str,
         at: i64,
     ) -> Result<EpisodeCorrection> {
+        self.ensure_active()?;
         let episode = self
             .hub
             .episodes
@@ -1077,6 +1179,8 @@ impl<'a> MemorySession<'a> {
             .cloned()
             .ok_or_else(|| MemoryError::NotFound(format!("Episode 不存在: {episode_id}")))?;
         self.check(AccessRight::Write, &episode.namespace, Some(episode_id))?;
+        self.hub.ensure_usable()?;
+        self.hub.ensure_workspace_admission()?;
         self.hub
             .episodes
             .correct(episode_id, replacement, reason, at)
@@ -1084,10 +1188,12 @@ impl<'a> MemorySession<'a> {
 
     /// 删除一条 Episode；需要该事件所在命名空间的 `write` 权利。不存在返回 `Ok(false)`。
     pub fn remove_episode(&mut self, episode_id: &str) -> Result<bool> {
+        self.ensure_active()?;
         let Some(episode) = self.hub.episodes.get(episode_id).cloned() else {
             return Ok(false);
         };
         self.check(AccessRight::Write, &episode.namespace, Some(episode_id))?;
+        self.hub.ensure_usable()?;
         self.hub.episodes.remove(episode_id)
     }
 
@@ -1097,7 +1203,7 @@ impl<'a> MemorySession<'a> {
     /// `RemoveKnowledge` / `RemoveEpisode` 对“批开始前已存在”的目标按其实际命名空间检查，目标不存在时与单条
     /// `remove*` 一样是成功的 `removed:false`，不要求权限。只有全部预检通过才会调用核心 [`MemoryHub::write_batch`]，
     /// 因此权限拒绝不会产生部分写入；之后仍享受整批回滚、配额与长度限制。`max_batch_operations` 等核心校验在
-    /// 预检之后由 `write_batch` 执行。空批不检查任何权限并返回空报告。
+    /// 预检之后由 `write_batch` 执行。空批只检查会话仍有效与 hub 可用，不检查逐项权限，也不落盘。
     ///
     /// 图操作按批次顺序做虚拟视图预检：`UpsertConcept` 按目标命名空间检查 `write` 并要求命名空间存在；
     /// `Relate` 按起点概念（批开始前或本批此前 `UpsertConcept`）所在命名空间检查 `write`；`RemoveConcept` 对
@@ -1106,6 +1212,8 @@ impl<'a> MemorySession<'a> {
     /// 或先 remove 概念后同 ID upsert 视为重新创建）；若预检放行后核心仍因图语义失败（如端点缺失 / 自环 / 跨命名空间、
     /// 非法名称），同样整批回滚。`write` 权利包含删除，不需要 `confirm`。
     pub fn write_batch(&mut self, writes: Vec<BatchWrite>) -> Result<BatchReport> {
+        self.ensure_active()?;
+        self.hub.ensure_usable()?;
         // 仅记录批内图概念可见性的覆盖：Some(namespace) = 本批此前 upsert，None = 本批此前 remove。
         // 关系无需单独覆盖：先前 Relate 若能创建，其起点命名空间的写权利已经预检通过；缺失关系删除为 false。
         let mut concept_scopes: HashMap<String, Option<String>> = HashMap::new();
@@ -1116,6 +1224,13 @@ impl<'a> MemorySession<'a> {
                         AccessRight::Write,
                         &request.namespace,
                         request.doc_id.as_deref(),
+                    )?;
+                    self.require_confirm_fields(
+                        &request.namespace,
+                        request.doc_id.as_deref(),
+                        Some(request.verified),
+                        Some(request.provenance),
+                        Some(&request.source),
                     )?;
                     self.hub.access.require_namespace(&request.namespace)?;
                 }
@@ -1205,6 +1320,7 @@ impl<'a> MemorySession<'a> {
 
     /// 创建或更新一个概念；需要目标命名空间的 `write` 权利。
     pub fn upsert_concept(&mut self, request: ConceptRequest) -> Result<Concept> {
+        self.ensure_active()?;
         let namespace = request.namespace.clone();
         self.check(
             AccessRight::Write,
@@ -1212,11 +1328,14 @@ impl<'a> MemorySession<'a> {
             Some(request.concept_id.as_str()),
         )?;
         self.hub.access.require_namespace(&namespace)?;
+        self.hub.ensure_usable()?;
+        self.hub.ensure_workspace_admission()?;
         self.hub.graph.upsert_concept(request)
     }
 
     /// 按 ID 获取概念；目标不在令牌可读范围时返回 `PermissionDenied`。
     pub fn get_concept(&mut self, concept_id: &str) -> Result<Option<Concept>> {
+        self.ensure_active()?;
         let Some(concept) = self.hub.graph.get_concept(concept_id).cloned() else {
             return Ok(None);
         };
@@ -1226,6 +1345,9 @@ impl<'a> MemorySession<'a> {
 
     /// 列出令牌可读命名空间内的概念，按概念 ID 排序。
     pub fn list_concepts(&self) -> Vec<Concept> {
+        if self.ensure_active().is_err() {
+            return Vec::new();
+        }
         self.hub
             .graph
             .list_concepts(None)
@@ -1236,15 +1358,18 @@ impl<'a> MemorySession<'a> {
 
     /// 删除概念（并级联删除其关系）；需要概念所在命名空间的 `write` 权利。
     pub fn remove_concept(&mut self, concept_id: &str) -> Result<bool> {
+        self.ensure_active()?;
         let Some(concept) = self.hub.graph.get_concept(concept_id).cloned() else {
             return Ok(false);
         };
         self.check(AccessRight::Write, &concept.namespace, Some(concept_id))?;
+        self.hub.ensure_usable()?;
         self.hub.graph.remove_concept(concept_id)
     }
 
     /// 新增 / 更新关系；两端必须在同一命名空间，且需要该命名空间的 `write` 权利。
     pub fn relate(&mut self, request: RelationRequest) -> Result<Relation> {
+        self.ensure_active()?;
         let from_id = request.from.trim().to_string();
         let Some(from) = self.hub.graph.get_concept(&from_id).cloned() else {
             return Err(MemoryError::NotFound(format!(
@@ -1258,20 +1383,25 @@ impl<'a> MemorySession<'a> {
                 "关系终点概念不存在: {to_id}"
             )));
         }
+        self.hub.ensure_usable()?;
+        self.hub.ensure_workspace_admission()?;
         self.hub.graph.relate(request)
     }
 
     /// 按精确 relation_id 删除关系；需要关系所在命名空间的 `write` 权利。
     pub fn unrelate(&mut self, relation_id: &str) -> Result<bool> {
+        self.ensure_active()?;
         let Some(relation) = self.hub.graph.get_relation(relation_id).cloned() else {
             return Ok(false);
         };
         self.check(AccessRight::Write, &relation.namespace, Some(relation_id))?;
+        self.hub.ensure_usable()?;
         self.hub.graph.unrelate(relation_id)
     }
 
     /// 按 ID 获取关系；目标不在令牌可读范围时返回 `PermissionDenied`。
     pub fn get_relation(&mut self, relation_id: &str) -> Result<Option<Relation>> {
+        self.ensure_active()?;
         let Some(relation) = self.hub.graph.get_relation(relation_id).cloned() else {
             return Ok(None);
         };
@@ -1281,6 +1411,9 @@ impl<'a> MemorySession<'a> {
 
     /// 列出令牌可读命名空间内的关系，按 relation_id 排序。
     pub fn list_relations(&self) -> Vec<Relation> {
+        if self.ensure_active().is_err() {
+            return Vec::new();
+        }
         self.hub
             .graph
             .list_relations(None)
@@ -1299,10 +1432,71 @@ impl<'a> MemorySession<'a> {
         query: &str,
         options: &AssociationOptions,
     ) -> Result<AssociationResult> {
+        self.ensure_active()?;
         if let Some(namespace) = &options.namespace {
             self.check(AccessRight::Read, namespace, None)?;
         }
         let readable = self.capability.namespaces.clone();
         self.hub.associate_scoped(query, options, Some(&readable))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_session_cannot_bypass_poisoned_hub() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut hub = MemoryHub::open(dir.path()).unwrap();
+        hub.create_namespace("alpha").unwrap();
+        let grant = hub
+            .grant_capability(
+                GrantRequest::new("poison-session")
+                    .rights([AccessRight::Read, AccessRight::Write])
+                    .namespace("alpha"),
+            )
+            .unwrap();
+        let mut session = hub.session(&grant.token).unwrap();
+        let doc = session
+            .remember(RememberRequest::new("before poison", "facts").namespace("alpha"))
+            .unwrap()
+            .doc
+            .unwrap();
+
+        // 模拟 write_batch 在回滚失败后把同一个 hub 置为 poisoned。
+        session.hub.poison_for_test("injected rollback failure");
+        assert!(matches!(
+            session.remember(RememberRequest::new("after poison", "facts").namespace("alpha")),
+            Err(MemoryError::Io(_))
+        ));
+        assert!(matches!(
+            session.update_metadata(&doc.doc_id, KnowledgeUpdate::new().tags(["edited"])),
+            Err(MemoryError::Io(_))
+        ));
+        assert!(matches!(
+            session.remove(&doc.doc_id),
+            Err(MemoryError::Io(_))
+        ));
+        assert!(matches!(
+            session.write_batch(Vec::new()),
+            Err(MemoryError::Io(_))
+        ));
+        // 只读查询仍可用于诊断；写入全部拒绝且原文档不变。
+        assert!(session
+            .search("before poison", &SearchOptions::default())
+            .is_ok());
+        assert!(session.get(&doc.doc_id).unwrap().unwrap().tags.is_empty());
+        drop(session);
+        assert_eq!(
+            hub.get_knowledge(&doc.doc_id).unwrap().text,
+            "before poison"
+        );
+        assert!(hub.poisoned_reason().is_some());
+        drop(hub);
+
+        let reopened = MemoryHub::open(dir.path()).unwrap();
+        assert!(reopened.poisoned_reason().is_none());
+        assert!(reopened.get_knowledge(&doc.doc_id).is_some());
     }
 }

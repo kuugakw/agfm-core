@@ -774,6 +774,41 @@ impl EpisodeStore {
         Ok(())
     }
 
+    /// `correct` 会新增替代事件并更新旧事件；在第一次写盘前按两份最终记录的合计大小
+    /// 检查单条上限与共享账本，避免第二条记录超限时第一条已经落盘。
+    fn preflight_correction_quota(
+        &self,
+        replacement: &Episode,
+        superseded: &Episode,
+        original_bytes: u64,
+    ) -> Result<()> {
+        let replacement_bytes = persisted_json_len(replacement)?;
+        let superseded_bytes = persisted_json_len(superseded)?;
+        if let Some(limit) = self.max_record_bytes {
+            for (label, bytes) in [
+                ("替代事件", replacement_bytes),
+                ("被更正事件", superseded_bytes),
+            ] {
+                if bytes > limit as u64 {
+                    return Err(MemoryError::QuotaExceeded(format!(
+                        "Episode 更正的{label}持久化 JSON 为 {bytes} 字节，超过 max_record_bytes={limit}"
+                    )));
+                }
+            }
+        }
+        if let Some(budget) = &self.record_budget {
+            let final_pair_bytes =
+                replacement_bytes
+                    .checked_add(superseded_bytes)
+                    .ok_or_else(|| {
+                        MemoryError::QuotaExceeded("知识 / Episode 合计字节数溢出".into())
+                    })?;
+            // 用两份最终记录替换批前那一条旧记录。
+            budget.check_replace(original_bytes, final_pair_bytes)?;
+        }
+        Ok(())
+    }
+
     /// 记录一条事件并原子写入单文件；写入失败不改内存。事件只追加、不覆盖已有 ID。
     pub fn record(&mut self, request: EpisodeRequest) -> Result<Episode> {
         let request = normalized_request(&request)?;
@@ -983,6 +1018,7 @@ impl EpisodeStore {
             retry_id = Some(stored.episode_id.clone());
         }
 
+        let replacement_is_new = retry_id.is_none();
         let replacement_episode = match retry_id {
             Some(retry_id) => self.episodes.get(&retry_id).cloned().ok_or_else(|| {
                 MemoryError::Corrupt(format!("Episode `{retry_id}` 在更正重试时消失"))
@@ -993,18 +1029,25 @@ impl EpisodeStore {
                     None => self.next_episode_id()?,
                 };
                 self.validate_causality(&normalized, &new_id)?;
-                let episode = build_episode(new_id, normalized, Some(id.clone()));
-                self.upsert_episode(episode.clone())?;
-                episode
+                build_episode(new_id, normalized, Some(id.clone()))
             }
         };
 
+        let original_bytes = if replacement_is_new {
+            Some(persisted_json_len(&existing)?)
+        } else {
+            None
+        };
         let mut next = existing;
         next.status = EpisodeStatus::Superseded;
         next.status_reason = Some(reason.clone());
         next.status_changed_at = Some(at);
         next.superseded_by = Some(replacement_episode.episode_id.clone());
         next.revision = next.revision.saturating_add(1);
+        if let Some(original_bytes) = original_bytes {
+            self.preflight_correction_quota(&replacement_episode, &next, original_bytes)?;
+            self.upsert_episode(replacement_episode.clone())?;
+        }
         self.upsert_episode(next)?;
         Ok(EpisodeCorrection {
             episode_id: id,

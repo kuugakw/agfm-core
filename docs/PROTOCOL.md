@@ -1,10 +1,10 @@
-# AGFM Core 协议参考（0.8.0 发布 v6；0.7.0 为 v1）
+# AGFM Core 协议参考（0.8.0 发布 v6；0.8.1 仍为 v6；0.7.0 为 v1）
 
 > 面向宿主 / 语言桥的接入者。文档总索引见 [docs/README](README.md)；
 > 功能语义见 [使用手册](USAGE.md)，CLI 见 [CLI 参考](CLI.md)。
 
 **状态**：0.7.0 发布了协议 **v1**（18 个命令；源码在 `protocol/`，协议 crate 0.1.0，`publish = false`，不单独发布到 crates.io）。
-0.8.0 随源码发布独立 opt-in crate [`agfm-core-protocol`](https://github.com/kuugakw/agfm-core/blob/main/protocol/Cargo.toml) **0.8.0**（`publish = false`）、线协议 **`protocol_version = 6`**；核心 Cargo 版本为 **0.8.0**。协议 crate 不随核心包进入 crates.io 发布物，但 v6 源码与测试已随 0.8.0 tag / GitHub Release 收口。
+0.8.0 随源码发布独立 opt-in crate [`agfm-core-protocol`](https://github.com/kuugakw/agfm-core/blob/main/protocol/Cargo.toml) 与线协议 **`protocol_version = 6`**；0.8.1 的源码 crate 版本随补丁到 **0.8.1**（仍 `publish = false`），核心 Cargo 版本为 **0.8.1**。协议 crate 不随核心包进入 crates.io 发布物；v6 源码与测试随 0.8.0 收口，0.8.1 不改变线格式 / 命令 / 错误码，只收紧核心能力检查。
 0.7.0 引入协议 v1（18 个命令）；v2 增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 增加
 `get_quota` 与 `set_quota_policy`（21 个）；v4 增加 `get_workspace_usage`（共 22 个命令）；v5 为
 `write_batch` 增加知识 / Episode 删除操作；v6 为 `write_batch` 增加概念图写入 / 删除操作，并为检索增加
@@ -118,6 +118,11 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 `permission_denied`，不会留下部分写入；全部预检通过后仍受核心的冲突闸门、因果校验、`max_batch_operations`、配额、
 `.agfm-batch-tx` 回滚 / 恢复约束，outcome 与全权 `write_batch` 相同。`write` 权利包含删除，不需要 `confirm`；
 批次覆盖知识、Episode 与概念图三个 Store。受限句柄不新增线字段或命令；v6 的图 batch 与全权句柄使用同一套 op / outcome。
+
+0.8.1 起，`ScopedEngineMemory` 的 `remember`（含 `write_batch` 里的 `remember` 项）若要求 `verified=true`、
+`provenance=user` 或 `source=user-confirmed`，令牌必须同时持有目标命名空间的 `write + confirm`；仅 `write` 的请求会返回
+`permission_denied`，缺权的批次在写盘前整批拒绝。已有 `ScopedEngineMemory` 每条命令重新建立核心 `MemorySession`，因此
+令牌在打开句柄后过期 / 撤销也会在下一业务命令返回 `permission_denied`。这些是核心行为收紧，不新增命令或声明线协议 v7。
 `execute_json` / `encode_command` 的版本、信封与错误规则和 `EngineMemory` 相同。该边界不阻止宿主的其它代码或
 同一进程内其它 API 持有完整 `MemoryHub`，`ScopedEngineMemory` 本身也不提供操作系统沙箱 / 线程安全 / C ABI
 （可选 C ABI 预览见下文）。
@@ -328,7 +333,7 @@ ABI 版本协商 / 异步泵；升级 ABI 需重新对接。头文件与 C 示�
   并为 `recall` / `search_episodes` 增加 `required_tags`、为 `recall` 增加可选 passage 参数与响应字段（命令数仍 22）。
   v1 / v2 / v3 / v4 / v5 请求 / 响应现在因版本不匹配被拒绝，
   不提供多版本协商。响应的 `protocol_version` 和 `op` / `kind` / `params` / 结果字段名一起构成契约。
-- 协议 crate 的包版本（当前 `0.8.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
+- 协议 crate 的包版本（当前 `0.8.1`，0.8.0 发布时为 `0.8.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
 - 向现有命令集合新增命令、字段或枚举值都是线协议变更，需提升 `PROTOCOL_VERSION` 并同步更新本文件与测试；
   在发布前可调整实现细节，但不得悄悄改变已记录的字段 / 错误码含义。
 - `encode_command` 是规范请求编码器（总会加入 `protocol_version`）；`parse_envelope` 只返回成功信封的 `result`，

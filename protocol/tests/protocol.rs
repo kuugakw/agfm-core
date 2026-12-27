@@ -1234,6 +1234,51 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     assert_eq!(allowed_write["ok"], true, "remember={allowed_write}");
     assert_eq!(allowed_write["result"]["kind"], "remembered");
 
+    // write-only 令牌不能通过 JSON 字段声明已确认 / 用户来源；批次中夹带同样整批拒绝。
+    for (doc_id, field, value) in [
+        ("forged_verified", "verified", json!(true)),
+        ("forged_provenance", "provenance", json!("user")),
+        ("forged_source", "source", json!("user-confirmed")),
+    ] {
+        let mut params = json!({
+            "text": "不应被确认的字段", "category": "lore", "doc_id": doc_id, "namespace": "alpha"
+        });
+        params[field] = value;
+        let denied = scoped_call(
+            &mut scoped,
+            json!({"protocol_version": 6, "op": "remember", "params": params}),
+        );
+        assert_eq!(denied["ok"], false, "{doc_id}: {denied}");
+        assert_eq!(denied["error"]["code"], "permission_denied");
+    }
+    let denied_confirmation_batch = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 6, "op": "write_batch",
+            "params": {"writes": [
+                {"op": "remember", "params": {"text": "不应落盘的第一项", "category": "lore", "doc_id": "batch_without_confirm", "namespace": "alpha"}},
+                {"op": "remember", "params": {"text": "不应自行确认的第二项", "category": "lore", "doc_id": "batch_forged_verified", "namespace": "alpha", "verified": true}}
+            ]}
+        }),
+    );
+    assert_eq!(denied_confirmation_batch["ok"], false);
+    assert_eq!(
+        denied_confirmation_batch["error"]["code"],
+        "permission_denied"
+    );
+    let after_denied_confirmation = scoped_call(
+        &mut scoped,
+        json!({"protocol_version": 6, "op": "list_knowledge"}),
+    );
+    let ids_after_denial: Vec<&str> = after_denied_confirmation["result"]["docs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|doc| doc["doc_id"].as_str().unwrap())
+        .collect();
+    assert!(!ids_after_denial.contains(&"batch_without_confirm"));
+    assert!(!ids_after_denial.contains(&"forged_verified"));
+
     let episode = scoped_call(
         &mut scoped,
         json!({

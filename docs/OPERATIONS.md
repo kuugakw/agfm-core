@@ -4,8 +4,8 @@
 > 功能语义见 [使用手册](USAGE.md)，命令见 [CLI 参考](CLI.md)，设计取舍见 [DESIGN](DESIGN.md)。
 > 文档总索引见 [docs/README](README.md)。
 
-**版本范围**：最新发布 **0.8.0**（核心磁盘 schema **6**，核心 Cargo 版本 **0.8.0**）。0.2.1 是历史发布；0.3.0–0.7.0 已发布（各版本 schema 见发布说明）。0.8.0 增加配额、批事务、poisoned 加固、固定窗口 passage 与持久索引、检索优化和命名属性诊断，仍不改 schema 6。
-0.8.0 源码随附协议 crate `agfm-core-protocol` 0.8.0（`publish = false`，协议 v6）与可选 C ABI 预览 crate `agfm-core-ffi` 0.1.0（`publish = false`）；二者都不单独发布到 crates.io，也不新增核心磁盘格式。
+**版本范围**：最新发布 **0.8.1**（核心磁盘 schema **6**，核心 Cargo 版本 **0.8.1**）。0.2.1 是历史发布；0.3.0–0.7.0 已发布（各版本 schema 见发布说明）。0.8.0 增加配额、批事务、poisoned 加固、固定窗口 passage 与持久索引、检索优化和命名属性诊断；0.8.1 是确认权、会话时效 / 门禁与 Episode 更正配额的安全一致性补丁，均不改 schema 6 或线协议 v6。
+0.8.1 源码随附协议 crate `agfm-core-protocol` 0.8.1（`publish = false`，协议 v6）与可选 C ABI 预览 crate `agfm-core-ffi` 0.1.0（`publish = false`）；二者都不单独发布到 crates.io，也不新增核心磁盘格式。0.8.0 的协议源码为 0.8.0。
 
 ## 1. 配置
 
@@ -53,7 +53,7 @@ Ok(())
 
 ## 2. 数据目录与持久化
 
-下面的布局以 **0.8.0（schema 6）** 为准。已发布的 **0.2.1** 没有 `episodes/`、`graph/`、`checkpoints/` 与知识生命周期字段。
+下面的布局以 **0.8.1（schema 6）** 为准。已发布的 **0.2.1** 没有 `episodes/`、`graph/`、`checkpoints/` 与知识生命周期字段。
 
 ```text
 my_workspace/
@@ -125,8 +125,9 @@ my_workspace/
   `checkpoints/` 纳入 `clear_all`；`access/` 保护域、`meta.json`、锁**不在**检查点内，恢复不会回滚命名空间 / 令牌 / 审计。
 - 写侧配额（0.8.0）在写入前检查：知识 / Episode 的每命名空间计数（新建时计数）、单条持久化 JSON 字节数（新建与更新）、
   两个 Store 合计持久化字节（`max_total_record_bytes`，共享账本按新建新增 / 更新差值 / 删除释放；批回滚、检查点恢复与
-  `clear_all` 后按重建的内存状态重算）与 `write_batch` 操作数。超限返回 `MemoryError::QuotaExceeded`；单条 Store upsert 在写该条前拒绝，
-  但 `correct_episode` 的“替代事件 + 旧事件更正标记”是两次记录写入，第二条超限时可能已留下第一条变更，不是整个复合调用的原子回滚；
+  `clear_all` 后按重建的内存状态重算）与 `write_batch` 操作数。超限返回 `MemoryError::QuotaExceeded`；单条 Store upsert 在写该条前拒绝；
+  0.8.1 起 `correct_episode` 在第一次写盘前按“替代事件 + 更新后的旧事件”两份最终记录预检单条与合计字节，配额拒绝不留下部分状态，
+  合计预算恰好等于最终两份记录时仍成功。磁盘 I/O 中断仍按幂等更正重试 / 恢复契约处理。
   已有超限状态仍可打开、读取、检索与删除（更新仅在结果不超限时接受）。配额只覆盖知识和 Episode 的记录 JSON，
   `knowledge/.agfm-passage-index/` 下的派生缓存不计入合计记录字节但仍是实际磁盘文件；
   合计字节不是全局磁盘配额 / 速率限制；默认 `QuotaPolicy` 全为 `None`（不限制）。
@@ -141,11 +142,12 @@ my_workspace/
 - workspace 写入门槛（0.8.0；`Config.workspace_admission_bytes` / CLI 环境变量 `AGFM_WORKSPACE_ADMISSION_BYTES`）
   受检增长性入口前重新测量整个 workspace；`total_bytes >= limit` 返回 `QuotaExceeded`，不写盘、不改内存。受检入口与
   放行的删除 / 清理 / 恢复路径见 [使用手册第 14 节](USAGE.md)。它是准入闸门：线下开始的一次写入 / 批事务备份 /
-  快照副本仍可能跨线，不保证绝对不超；不会阻止 `remove*` / 删除型 `write_batch` / `full_cleanup` / `clear_all` /
-  只读型恢复。**当前实现并未覆盖所有增长路径**：`MemorySession` 的单条写 / 更新 / 更正等入口绕过高水位与 poisoned 检查
-  （其 `write_batch` 经 `MemoryHub` 仍受检）；归档整理增长 `archival/`、`clear_context` 及默认自动快照也缺少入口门禁，
-  所以关闭自动快照不是强制不增长的保证。需要稳定边界的宿主应在调用前自行检查占用，并只用受检的 `MemoryHub` 入口。
-  该缺口列为 [DESIGN §7](DESIGN.md) 的待修实现问题；不改变 `QuotaPolicy` 的精确账本。
+  快照副本仍可能跨线，不保证绝对不超；不会阻止 `remove*` / 删除型 `write_batch` / `clear_all` / 只读型恢复与不创建快照的清空。
+  **0.8.1 起的覆盖**：`MemorySession` 的增长性单条方法（remember / confirm / update_metadata / reinforce / record_episode /
+  retract_episode / correct_episode / upsert_concept / relate）在授权后检查高水位与 poisoned，删除仍可用；
+  `process_archival` / `archive_to_category` 与经归档步骤的 `full_cleanup` 也受检，超限不增长 `archival/`，所以超限时
+  `full_cleanup` 会返回 `QuotaExceeded`。`clear_context` 在需要自动快照时先检查，超限不创建快照也不清上下文；
+  `clear_context(Some(false))` 不增长，仍可执行。它不改变 `QuotaPolicy` 的精确账本。
   运行时可用 `MemoryHub::set_workspace_admission_bytes(Option<u64>)` 调整；`None` 关闭、`Some(0)` 为 `Config` 错误且
   保持旧值；只影响当前句柄、不写盘、不持久化，重开仍以 `Config` / 环境变量为准。
 - 批量写 / 删（0.8.0）`MemoryHub::write_batch` 接受知识写入、Episode 记录、概念 upsert、关系 relate，以及按 ID 删除
@@ -159,10 +161,10 @@ my_workspace/
   检查点或其它 Store；每次批操作复制三个目录，成本与目录大小同量级。`doctor` 只读报告 `.agfm-*-tx` 残留，
   `agfm recover` 可显式完成正常打开时的自动恢复并重新体检（未初始化 workspace 不创建；不接受令牌）。令牌作用域 `MemorySession::write_batch` 仍只支持
   知识、Episode 与概念图批次（图操作按命名空间逐项预检 `write`）；协议 v6 的 `write_batch` 与全权句柄使用同一套图 op / outcome。
-- poisoned（0.6.0 引入、0.8.0 补齐 `close`）：恢复 / 清空 / 批量事务回滚失败后，经 `MemoryHub` 的变更 API 返回错误直到 drop 后重新 `open`；
-  只读查询、统计与 `doctor` 仍可用于诊断。`close()` 在 poisoned 状态下也返回错误，不应用它代替重新打开。
-  poisoned 前已建立的原生 `MemorySession` 单条写方法当前绕过 `ensure_usable`，仍可能继续修改；`session.write_batch` 经
-  `MemoryHub` 会被拒，`ScopedEngineMemory` 每条命令重新建立会话也会被拒。宿主必须丢弃所有旧会话后重开。
+- poisoned（0.6.0 引入、0.8.0 补齐 `close`、0.8.1 覆盖旧会话）：恢复 / 清空 / 批量事务回滚失败后，经 `MemoryHub` 的变更 API
+  与 poisoned 前已建立的原生 `MemorySession` 单条变更均返回错误，直到 drop 后重新 `open`；只读查询、统计与 `doctor` 仍可诊断。
+  `close()` 在 poisoned 状态下也返回错误，不应用它代替重新打开。`session.write_batch` 与 `ScopedEngineMemory` 同样拒绝变更；
+  宿主仍应丢弃所有旧会话后重开。
 
 ### 不保证
 
@@ -203,7 +205,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 `agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.6.0 起 core 的 schema 为 6**，游戏线独立演进，两边不再保证互相回退读取：
 
-- **Rust 依赖**：把依赖名改为 `agfm-core = "0.8.0"`，代码里的 `use ai_game_for_memory::...` 改为
+- **Rust 依赖**：把依赖名改为 `agfm-core = "0.8.1"`，代码里的 `use ai_game_for_memory::...` 改为
   `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
 - **命令行**：二进制仍叫 `agfm`，环境变量仍是 `AGFM_WORKSPACE`，子命令与 JSON 输出不变。
 - **默认数据目录**：从 `ai_game_for_memory_data/` 改为 `agfm_core_data/`。旧目录不会被自动移动；用
@@ -252,8 +254,8 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **261** 项测试：core 247 项（60 个单元测试 + 177 个集成测试 + 10 个文档编译测试）
-加独立协议 crate 12 项（10 个集成测试 + 2 个文档编译测试）与可选 FFI crate 2 项集成测试。261 已包含这 12 项文档测试，不能另加一次。文档测试以 `no_run` 只编译不执行，
+当前 workspace 共 **267** 项测试：core 253 项（61 个单元测试 + 182 个集成测试 + 10 个文档编译测试）
+加独立协议 crate 12 项（10 个集成测试 + 2 个文档编译测试）与可选 FFI crate 2 项集成测试。267 已包含这 12 项文档测试，不能另加一次。文档测试以 `no_run` 只编译不执行，
 嵌入的是真实 README / 协议 / 使用手册 / 运行数据 Markdown，避免示例与 API 漂移。
 各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
@@ -334,7 +336,7 @@ BM25 mean 25.68ms / p50 26.99 / p95 28.26ms，向量 21.45 / 21.32 / 22.36ms，h
     恢复替换全部业务层，不提供按层选择性恢复、增量去重 / 压缩、跨分支合并或真实并发写；回滚也失败时 hub 必须 drop 后重新 open。
 
 **后续方向**统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md#6-路线图与落地状态)（OS 职责顺序与来源）与
-[DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。已发布版本为 0.1.0、0.2.1、0.3.0–0.8.0；
+[DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。已发布版本为 0.1.0、0.2.1、0.3.0–0.8.1；
 0.2.0 是未单独发布、能力随 0.2.1 首次发布的历史里程碑。后续开放问题见 DESIGN §7。
 
 相关文档：[使用手册](USAGE.md) · [CLI 参考](CLI.md) · [设计说明](DESIGN.md) · [共同底座](SHARED_CORE.md) ·
