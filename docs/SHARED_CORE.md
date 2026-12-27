@@ -18,7 +18,7 @@
 |---|---|---|
 | 仍基本同源 | `archival.rs`（完全一致）、`text.rs`（仅测试措辞不同）、`error.rs` / `model.rs`（core 只多了 `PermissionDenied` 与 lint 标注） | 无需动作 |
 | 分叉，但游戏线含**通用**修复 | `util.rs`、`lock.rs`、`staging.rs`、`context.rs`、`snapshot.rs`、`behavior.rs`、`decision.rs`、`doctor.rs`、`knowledge.rs`、`hub.rs` | **0.2.1 已回灌通用部分**（见 §2） |
-| 游戏线率先实现、已通用化到 core（**均未发布**） | `checkpoint.rs`、`lifecycle.rs`、`episode.rs` / `consolidation.rs`、`graph.rs` | 0.6 已把 `checkpoint.rs` 通用化为全量记忆检查点 + 时间线分支 + 恢复事务（`src/checkpoint.rs`；不搬游戏回合 / 存档绑定，不含 `access/` 保护域）。`lifecycle.rs` 在 0.3、`episode.rs` / `consolidation.rs` 在 0.4、`graph.rs` 在 0.5 通用化；概念 / 关系带命名空间，知识 `concepts` 引用，有界加权多跳带路径 |
+| 游戏线率先实现、已通用化到 core（**已随对应版本发布**） | `checkpoint.rs`、`lifecycle.rs`、`episode.rs` / `consolidation.rs`、`graph.rs` | 0.6 已把 `checkpoint.rs` 通用化为全量记忆检查点 + 时间线分支 + 恢复事务（`src/checkpoint.rs`；不搬游戏回合 / 存档绑定，不含 `access/` 保护域）。`lifecycle.rs` 在 0.3、`episode.rs` / `consolidation.rs` 在 0.4、`graph.rs` 在 0.5 通用化；概念 / 关系带命名空间，知识 `concepts` 引用，有界加权多跳带路径 |
 | 游戏领域接入层（不进内核） | `game/*`、`bridge/` 的游戏适配部分 | 具体 NPC 人设、阵营声望、地点图数据、回合存档整合等是游戏宿主的领域层；独立仓库保留。若其中的机制对其它宿主有用，同样按通用路线图吸收 |
 
 core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）、Episode / 显式巩固（0.4）、概念关系图（0.5）与检查点分支（0.6）目前不在游戏线里——它们是**通用的 OS 方向能力**，不是 core 专属；是否 / 何时对齐到游戏线按需求与成熟度决定。
@@ -95,8 +95,8 @@ core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）
 - `scope / holder / perspective / uncertainty / valid_from / valid_until`、`GameMemory` **尚未通用化**（不是判定它们只属于游戏）：
   这些结构需要先设计通用时间 / 作用域 / 可见性，不能直接照搬游戏字段。
 - `lifecycle` 已在 0.3、`episode.rs` 与 `consolidation.rs` 已在 0.4、`graph.rs` 已在 0.5、`checkpoint.rs` 已在 0.6 通用化
-  （均未发布：`src/lifecycle.rs`、`src/episode.rs`、`src/consolidation.rs`、`src/graph.rs`、`src/checkpoint.rs`）；
-  顺序见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6（0.3–0.6 已落地于 `main` → 0.7 协议 → 0.8 配额 / poisoned）；
+  （均已随对应版本发布：`src/lifecycle.rs`、`src/episode.rs`、`src/consolidation.rs`、`src/graph.rs`、`src/checkpoint.rs`）；
+  顺序见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6（0.3.0–0.6.0 已发布 → 0.7 协议 → 0.8 配额 / poisoned）；
   `GameMemory` 等具体游戏接入形态留在游戏线。
 
 ## 3. 回灌约定（以后怎么保持同步）
