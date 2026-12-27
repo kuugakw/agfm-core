@@ -79,6 +79,9 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
             query_vector: None,
             include_archived: false,
             required_tags: Vec::new(),
+            passages: false,
+            passage_chars: None,
+            passage_overlap: None,
         },
     })?;
     assert!(wire.contains(r#""protocol_version":6"#));
@@ -98,8 +101,9 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 
 该句柄不暴露 `hub()`，只接受令牌可授权范围内的知识与 Episode 单条命令及 `write_batch`（v6 起包括概念图操作）：
 `remember`、`recall`、`get_knowledge`、`list_knowledge`、`confirm_knowledge`、`record_episode`、`search_episodes`、`write_batch`。
-每次调用都会走核心的权限检查与访问审计：越权命名空间 / 文档返回 `permission_denied`；`recall` / `search_episodes`
-只返回令牌可读的 `hits`，协议结果不携带核心 `SearchOutcome.hidden`，因此不会把未授权命中的数量回给调用方。
+每次调用都会走核心的权限检查与访问审计：越权命名空间 / 文档返回 `permission_denied`；`recall`（含 `passages=true`
+的窗口数组）/ `search_episodes` 只返回令牌可读的 `hits` / `passages`，协议结果不携带核心 `SearchOutcome.hidden`，
+因此不会把未授权命中的数量回给调用方。
 读写 / 确认仍取决于令牌的 `AccessRight`；缺少 `Write` / `Confirm` 时对应命令被核心拒绝。
 
 宿主管理命令（`status`、配额读写、`get_workspace_usage`、`stage`、`archive`、`create_namespace`、`context_*`、
@@ -179,7 +183,7 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 | `stage` | `StageParams` | `staged { record }`：追加临时流水（同时进入上下文） |
 | `archive` | `ArchiveParams`（可省略） | `archived { stats }`：幂等归档 |
 | `remember` | `RememberParams` | `remembered { result }`：核心 `RememberResult`（含冲突闸门状态） |
-| `recall` | `RecallParams` | `recalled { hits }`：`SearchHit` 数组 |
+| `recall` | `RecallParams` | `recalled { hits, passages? }`：默认返回 `SearchHit` 数组；`passages=true` 时 `hits=[]`、`passages` 为 `PassageHit` 数组 |
 | `get_knowledge` | `{ doc_id }` | `knowledge { doc }`：不存在时 `doc: null` |
 | `list_knowledge` | `{ category? }`（可省略） | `knowledge_list { docs }`：`KnowledgeDoc` 数组 |
 | `confirm_knowledge` | `{ doc_id }` | `knowledge_confirmed { doc }` |
@@ -206,7 +210,10 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
   last_reinforced_at? / confirm?`。是否需确认由核心 `RememberResult.status` 返回，协议不自动确认。
 - **`recall`**：`query` 必填；`top_k?`、`category?`、`namespace?`、`mode?`（`hybrid` 默认 / `bm25` / `vector`）、
   `query_vector?`、`include_archived?`（默认 `false`）、`required_tags?`（默认空；AND，trim 后精确匹配，空标签
-  `invalid_input`）。`top_k=0` 是核心 `invalid_input`。`required_tags` 是 v6 内新增的可选字段，旧请求省略等同空。
+  `invalid_input`）、`passages?`（默认 `false`）、`passage_chars?`（默认 400）、`passage_overlap?`（默认 80）。
+  `top_k=0` 是核心 `invalid_input`。`required_tags`、三个 passage 字段都是 v6 内新增的可选字段，旧请求省略
+  等同原行为。`passages=true` 时只支持 `mode=bm25` 且无 `query_vector`，否则 `invalid_input`；`top_k` 限制窗口数，
+  沿用其它过滤；成功返回 `recalled { hits: [], passages: PassageHit[] }`。`passages=false` 的旧响应没有 `passages` 字段。
 - **`record_episode`**：`occurred_at` 与 `summary` 必填；`kind` 缺省 `"event"`，`importance` 缺省 `3`；
   `episode_id? / namespace? / participants? / participant_roles?`（元素形如 `{"participant":"user","role":"actor"}`）`/
   caused_by? / location? / tags? / source? / details?`。逻辑时钟由宿主定义单位；不自动摘要 / 巩固。

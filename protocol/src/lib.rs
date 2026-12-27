@@ -325,10 +325,19 @@ pub struct RecallParams {
     /// 必须全部出现的标签（trim 后精确比较；空标签返回 `invalid_input`）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_tags: Vec<String>,
+    /// 改做长文档固定窗口 passage 检索；默认 `false`。需要 `mode=bm25`。
+    #[serde(default)]
+    pub passages: bool,
+    /// passage 模式每窗 Unicode 字符数；缺省 400，仅 `passages=true` 时生效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passage_chars: Option<usize>,
+    /// passage 模式相邻窗口重叠字符数；缺省 80，仅 `passages=true` 时生效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passage_overlap: Option<usize>,
 }
 
 impl RecallParams {
-    fn into_parts(self) -> (String, SearchOptions) {
+    fn into_parts(self) -> (String, SearchOptions, Option<(usize, usize)>) {
         let mut options = SearchOptions::default();
         if let Some(value) = self.top_k {
             options = options.top_k(value);
@@ -349,7 +358,13 @@ impl RecallParams {
             options = options.require_tag(tag);
         }
         options = options.include_archived(self.include_archived);
-        (self.query, options)
+        let passage = self.passages.then(|| {
+            (
+                self.passage_chars.unwrap_or(400),
+                self.passage_overlap.unwrap_or(80),
+            )
+        });
+        (self.query, options, passage)
     }
 }
 
@@ -936,6 +951,9 @@ pub enum EngineReply {
     Recalled {
         /// 命中列表（已按 trust 加权并按分数排序）。
         hits: Vec<SearchHit>,
+        /// 请求 `passages=true` 时返回的长文档窗口；此时 `hits` 为空数组。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        passages: Option<Vec<agfm_core::PassageHit>>,
     },
     /// 按 ID 查询的知识；不存在时 `doc` 为 `null`。
     Knowledge {
@@ -1116,9 +1134,22 @@ impl EngineMemory {
                 result: self.hub.remember(params.into_request())?,
             },
             EngineCommand::Recall { params } => {
-                let (query, options) = params.into_parts();
-                let hits = self.hub.search(&query, &options)?;
-                EngineReply::Recalled { hits }
+                let (query, options, passage) = params.into_parts();
+                if let Some((passage_chars, overlap_chars)) = passage {
+                    let passages =
+                        self.hub
+                            .search_passages(&query, &options, passage_chars, overlap_chars)?;
+                    EngineReply::Recalled {
+                        hits: Vec::new(),
+                        passages: Some(passages),
+                    }
+                } else {
+                    let hits = self.hub.search(&query, &options)?;
+                    EngineReply::Recalled {
+                        hits,
+                        passages: None,
+                    }
+                }
             }
             EngineCommand::GetKnowledge { params } => EngineReply::Knowledge {
                 doc: self.hub.get_knowledge(&params.doc_id).cloned(),
@@ -1347,10 +1378,22 @@ impl ScopedEngineMemory {
                 }
             }
             EngineCommand::Recall { params } => {
-                let (query, options) = params.into_parts();
+                let (query, options, passage) = params.into_parts();
                 let mut session = self.session()?;
-                let outcome = session.search(&query, &options)?;
-                EngineReply::Recalled { hits: outcome.hits }
+                if let Some((passage_chars, overlap_chars)) = passage {
+                    let passages =
+                        session.search_passages(&query, &options, passage_chars, overlap_chars)?;
+                    EngineReply::Recalled {
+                        hits: Vec::new(),
+                        passages: Some(passages),
+                    }
+                } else {
+                    let outcome = session.search(&query, &options)?;
+                    EngineReply::Recalled {
+                        hits: outcome.hits,
+                        passages: None,
+                    }
+                }
             }
             EngineCommand::GetKnowledge { params } => {
                 let mut session = self.session()?;

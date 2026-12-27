@@ -114,6 +114,7 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     assert_eq!(recalled["kind"], "recalled");
     assert_eq!(recalled["hits"].as_array().unwrap().len(), 1);
     assert_eq!(recalled["hits"][0]["doc_id"], "alpha_port");
+    assert!(recalled.get("passages").is_none());
     let tagged_recall = ok_result(
         &mut engine,
         json!({
@@ -130,6 +131,34 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
         }),
     );
     assert!(untagged_recall["hits"].as_array().unwrap().is_empty());
+    let passage_recall = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 6, "op": "recall",
+            "params": {
+                "query": "默认端口", "namespace": "alpha", "mode": "bm25",
+                "passages": true, "passage_chars": 6, "passage_overlap": 1,
+                "required_tags": ["network"], "top_k": 5
+            }
+        }),
+    );
+    assert_eq!(passage_recall["kind"], "recalled");
+    assert!(passage_recall["hits"].as_array().unwrap().is_empty());
+    let passages = passage_recall["passages"].as_array().unwrap();
+    assert!(!passages.is_empty());
+    assert_eq!(passages[0]["doc_id"], "alpha_port");
+    assert!(passages[0]["passage"]
+        .as_str()
+        .unwrap()
+        .contains("默认端口"));
+    let default_mode_passages = error_code(
+        &mut engine,
+        json!({
+            "protocol_version": 6, "op": "recall",
+            "params": {"query": "默认端口", "passages": true}
+        }),
+    );
+    assert_eq!(default_mode_passages, "invalid_input");
 
     let fetched = ok_result(
         &mut engine,
@@ -551,10 +580,17 @@ fn typed_execute_and_wire_encoding_share_the_same_contract() {
                 query_vector: None,
                 include_archived: false,
                 required_tags: Vec::new(),
+                passages: false,
+                passage_chars: None,
+                passage_overlap: None,
             },
         })
         .unwrap();
-    let agfm_core_protocol::EngineReply::Recalled { hits } = reply else {
+    let agfm_core_protocol::EngineReply::Recalled {
+        hits,
+        passages: None,
+    } = reply
+    else {
         panic!("expected Recalled reply");
     };
     assert_eq!(hits.len(), 1);
@@ -1129,6 +1165,36 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     let hits = recalled["result"]["hits"].as_array().unwrap();
     assert_eq!(hits.len(), 1, "beta must be hidden: {recalled}");
     assert_eq!(hits[0]["doc_id"], "alpha_doc");
+    let scoped_passages = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 6, "op": "recall",
+            "params": {
+                "query": "权限内知识", "mode": "bm25", "passages": true,
+                "passage_chars": 10, "passage_overlap": 1, "top_k": 10
+            }
+        }),
+    );
+    assert_eq!(scoped_passages["ok"], true, "passages={scoped_passages}");
+    assert!(scoped_passages["result"]["hits"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let passage_hits = scoped_passages["result"]["passages"].as_array().unwrap();
+    assert!(!passage_hits.is_empty());
+    assert!(passage_hits.iter().all(|hit| hit["namespace"] == "alpha"));
+    let denied_passages = scoped_call(
+        &mut scoped,
+        json!({
+            "protocol_version": 6, "op": "recall",
+            "params": {
+                "query": "知识", "mode": "bm25", "passages": true,
+                "namespace": "beta"
+            }
+        }),
+    );
+    assert_eq!(denied_passages["ok"], false);
+    assert_eq!(denied_passages["error"]["code"], "permission_denied");
 
     let listed = scoped_call(
         &mut scoped,

@@ -300,9 +300,11 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   两遍扫描：先对过滤后文档的窗口计算平均长度，再逐窗 BM25（窗口词频、文档语料 df / N、trust 加权）；候选与 scoring
   都复用 category / namespace / required_tags / include_archived 过滤，session 再排除不可读命名空间且不报告 hidden。
   `top_k` 是窗口条数，同文档可多窗口，按 score、doc_id、byte_start 排序。窗口正文只覆盖 `text`（不含 tags/category），
-  使用独立 `PassageSearchCache`（键和失效规则见检索结果 LRU）；不做持久化 chunk index / 向量通道，也未暴露到协议 /
-  FFI。CLI `recall --passages --mode bm25 [--passage-chars 400] [--passage-overlap 80]` 输出 `PassageHit` 数组（`--json`）
-  或窗口文本，`--top-k` 取窗口数，`--token` 经受限 session；其它模式报错。默认整篇 BM25 / hybrid 与 snippet 不变。
+  使用独立 `PassageSearchCache`（键和失效规则见检索结果 LRU）；不做持久化 chunk index / 向量通道。
+  CLI `recall --passages --mode bm25 [--passage-chars 400] [--passage-overlap 80]` 输出 `PassageHit` 数组（`--json`）
+  或窗口文本，`--top-k` 取窗口数，`--token` 经受限 session；其它模式报错。协议 v6 `RecallParams.passages`（默认 false）
+  加 `passage_chars?` / `passage_overlap?` 走同一核心调用，`EngineReply::Recalled` 的 `passages` 仅在请求时序列化、
+  此时 `hits=[]`；C ABI 的通用 `execute_json` 无需新签名。默认整篇 BM25 / hybrid 与 snippet 不变。
 
 ### 3.8 上下文窗口
 
@@ -864,7 +866,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 冲突 / 更新闸门 | 相似度 + 数值 / URL / 开关变化检测、conflicts 审计 | 同分类 Jaccard + 显式 doc_id 覆盖确认；0.8（未发布）在冲突结果附带数值 / URL / 开关差异提示（词面启发式，不改闸门）；被拦下的写入不写审计队列（返回给调用方） |
 | 决策审查 | 长度比例 → 结构化 reversible / recoverable_via | 直接采用结构闸门；未加“用户明确授权”等绕过口子 |
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
-| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8（未发布）增加固定字符窗口 passage BM25 Rust API / CLI、passage 独立 LRU 与有界的知识 / Episode 检索、图关联结果 LRU（`search_cache_entries`）；仍无持久化 chunk index / 渐进披露 / 协议 passage |
+| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8（未发布）增加固定字符窗口 passage BM25 Rust API / CLI / 协议可选响应、passage 独立 LRU 与有界的知识 / Episode 检索、图关联结果 LRU（`search_cache_entries`）；仍无持久化 chunk index / 渐进披露 / 独立 passage 命令 |
 | 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3（未发布）以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
 | 知识关系图 | 概念 + 类型化关系 + 多跳 | 0.5（未发布）以通用形式吸收：概念节点 + 有类型 / 权重边 + 知识 `concepts` 引用 + 有界多跳联想（带路径解释）；不预置游戏关系的 8 种领域枚举，kind 由宿主定义；见 §3.13 |
 | 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
@@ -977,8 +979,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    50 查询的查询延迟冒烟（建库观测约 200–360s，随主机负载变化；BM25 平均约 22–37ms）；但外部向量仍全量候选、
    每个候选仍逐篇打分；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与最稀有前缀 `postings`
    去掉重复规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；重复的知识 / Episode
-   检索、passage 与图关联已有容量有界的 LRU，并有显式固定窗口 passage BM25 Rust API / CLI；但仍无持久化 chunk 索引 /
-   语义分块、协议 / FFI passage，决策等其它层缓存 / 十万级与稳定吞吐压测仍未做；
+   检索、passage 与图关联已有容量有界的 LRU，并有显式固定窗口 passage BM25 Rust API / CLI / 协议可选响应；但仍无
+   持久化 chunk 索引 / 语义分块 / 独立 passage 命令，决策等其它层缓存 / 十万级与稳定吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 253 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，

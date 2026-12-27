@@ -4,6 +4,27 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 协议 recall 可选返回 passage，无需升版本
+
+来源：passage 检索已有 Rust API / CLI，但非 Rust 宿主与 C ABI 只能走协议 `recall`，不能选择窗口级结果。本次在 v6
+的现有 `recall` 上做可选字段扩展，不增加命令、不提升 `protocol_version`。
+
+### 新增
+
+- `RecallParams` 新增 `passages: bool`（默认 false）、`passage_chars: Option<usize>`（默认 400，仅 passages=true 生效）、
+  `passage_overlap: Option<usize>`（默认 80，仅 passages=true 生效）。`passages=true` 时必须 `mode=bm25` 且无查询向量，
+  否则核心返回 `invalid_input`；沿用 top_k（限制窗口数）、category / namespace / required_tags / include_archived。
+- `EngineReply::Recalled` 新增 `passages: Option<Vec<PassageHit>>`（None 时跳过序列化）。passages=false 时旧响应字段与
+  以前完全一致；passages=true 时 `hits` 为空数组、`passages` 为窗口数组。旧客户端可继续忽略新字段；Rust 模式匹配需
+  用 `..` 或显式包含新字段（typed 0.8.0 预览 API 变更，线协议版本仍 6）。
+- `EngineMemory` 全权调用 `MemoryHub::search_passages`；`ScopedEngineMemory` 调用 `MemorySession::search_passages`，
+  只返回可读命名空间窗口，不携带 hidden 计数；显式未授权 namespace 返回 `permission_denied`。C ABI 预览已有通用
+  `execute_json`，无需新签名即可透传 passage 请求 / 响应。
+- 验证：扩展现有 protocol 集成测试（仍 12 项）：旧 recall 响应不含 passages 字段；BM25 + 窗口大小 / 重叠 / required_tags
+  返回窗口且 hits 为空；默认 hybrid 拒绝；受限句柄只返回 alpha 窗口、显式 beta namespace 为 permission_denied。
+  Python ctypes smoke 也真实调用 DLL 完成 remember → passage recall，核对 hits=[] 与 PassageHit 内容。
+  包 / 线版本 / 22 命令 / schema 均不变；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
+
 ## 未发布 · passage 检索增加独立 LRU 与 CLI 入口
 
 来源：上一提交的固定窗口 passage 检索每次重复查询都会重新切窗、分词并做两遍扫描；而且只有 Rust API，CLI 无法直接使用。

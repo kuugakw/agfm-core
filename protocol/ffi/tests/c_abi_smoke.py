@@ -92,6 +92,37 @@ def main() -> None:
             data = take_string(lib, reply, length.value)
             envelope = json.loads(data)
             assert envelope["ok"] is True and length.value == len(data), envelope
+            remember = json.dumps({
+                "protocol_version": 6,
+                "op": "remember",
+                "params": {
+                    "text": "alpha 默认端口是 7000",
+                    "category": "project_facts",
+                    "doc_id": "ffi_passage",
+                    "tags": ["network"],
+                },
+            }).encode("utf-8")
+            reply = lib.agfm_engine_execute_json(engine, remember, ctypes.byref(length))
+            remembered = json.loads(take_string(lib, reply, length.value))
+            assert remembered["ok"] is True, remembered
+            passage_request = json.dumps({
+                "protocol_version": 6,
+                "op": "recall",
+                "params": {
+                    "query": "默认端口",
+                    "mode": "bm25",
+                    "passages": True,
+                    "passage_chars": 6,
+                    "passage_overlap": 1,
+                    "required_tags": ["network"],
+                },
+            }).encode("utf-8")
+            reply = lib.agfm_engine_execute_json(engine, passage_request, ctypes.byref(length))
+            passage_reply = json.loads(take_string(lib, reply, length.value))
+            assert passage_reply["ok"] is True, passage_reply
+            assert passage_reply["result"]["hits"] == []
+            assert passage_reply["result"]["passages"][0]["doc_id"] == "ffi_passage"
+            assert "默认端口" in passage_reply["result"]["passages"][0]["passage"]
 
             misuse_len = ctypes.c_size_t(0)
             misuse = lib.agfm_engine_execute_json(
