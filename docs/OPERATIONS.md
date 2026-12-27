@@ -4,8 +4,7 @@
 > 功能语义见 [使用手册](USAGE.md)，命令见 [CLI 参考](CLI.md)，设计取舍见 [DESIGN](DESIGN.md)。
 > 文档总索引见 [docs/README](README.md)。
 
-**版本范围**：0.2.1 已发布（schema 2）。以下包含 `main` 上未发布的 0.3–0.5 预览字段与 schema 5；
-它们不在 crates.io 0.2.1 内。
+**版本范围**：最新发布 **0.5.0**（核心磁盘 schema **5**）；0.2.1 是历史发布，0.3.0–0.5.0 均已发布。
 
 ## 1. 配置
 
@@ -62,9 +61,9 @@ my_workspace/
 │   └── before_config_change_20261217_193000.json
 ├── knowledge/
 │   └── k_921036f3a1b2_3f6a1c2d.json  # 0.3 起含 lifecycle 字段
-├── episodes/                    # 0.4（未发布）通用事件记忆
+├── episodes/                    # 0.4.0 通用事件记忆
 │   └── ep_0123456789abcdef_<hash>.json
-├── graph/                       # 0.5（未发布）概念关系图（整图一个原子写 JSON）
+├── graph/                       # 0.5.0概念关系图（整图一个原子写 JSON）
 │   └── graph.json
 └── workflow/
     ├── behaviors/<stem>_<hash>.json
@@ -118,7 +117,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 ## 3. 与 `ai-game-for-memory` 并行及数据兼容
 
-`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.5（未发布）起 core 的 schema 为 5**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
+`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.5.0起 core 的 schema 为 5**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
 
 - **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.1"`，代码里的 `use ai_game_for_memory::...` 改为
   `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
@@ -131,12 +130,12 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 - **schema v1 → v2（0.2.0）**：知识 JSON 新增 `namespace`（旧文件缺省读为 `default`）；workspace 新增 `access/` 保护域状态。
   打开 v1 workspace 时自动把 `meta.json` 的 `schema_version` 写为 2 并补建 `access/`（含 `default`）；`format` 标识保持原值。
   0.1.0 二进制会拒绝 schema v2——不能把 v2 workspace 回退给旧版本写。升级前备份整个 workspace，升级和回退都应先关闭所有 `MemoryHub` 实例。
-- **schema v2 → v3（0.3，未发布）**：知识 JSON 新增生命周期字段 `importance / pinned / status / reinforcement_count / last_reinforced_at / ttl`（旧文件全部有缺省值，
+- **schema v2 → v3（0.3.0）**：知识 JSON 新增生命周期字段 `importance / pinned / status / reinforcement_count / last_reinforced_at / ttl`（旧文件全部有缺省值，
   读取即 `active / 3 / 未固定 / 无锚点 / 无 TTL`）。打开 v2 workspace 自动把 `meta.json` 的 `schema_version` 写为 3；0.2.x 二进制会拒绝 schema v3
   （避免旧二进制读入后丢掉生命周期字段）。仍然只建议升级前备份，并由新版本打开完成 meta 升级。
-- **schema v3 → v4（0.4，未发布）**：workspace 新增 `episodes/` 目录（通用事件记忆）；知识文档的字段形状不变。
+- **schema v3 → v4（0.4.0）**：workspace 新增 `episodes/` 目录（通用事件记忆）；知识文档的字段形状不变。
   打开 v3 workspace 自动把 `meta.json` 的 `schema_version` 写为 4；0.4 之前的二进制（0.2.x / 0.3.x）会拒绝 schema v4，避免旧版本忽略事件目录或新字段。
-- **schema v4 → v5（0.5，未发布）**：workspace 新增 `graph/` 目录（概念关系图），知识文档新增默认空的 `concepts` 字段（旧知识读作无概念引用，无需手工迁移）。
+- **schema v4 → v5（0.5.0）**：workspace 新增 `graph/` 目录（概念关系图），知识文档新增默认空的 `concepts` 字段（旧知识读作无概念引用，无需手工迁移）。
   打开 v4 workspace 自动把 `meta.json` 的 `schema_version` 写为 5；0.5 之前的二进制会拒绝 schema v5，避免忽略图或写回时丢掉知识的概念引用。
 - **其它磁盘内容**：staging、archival、snapshots、workflow 与 `context_state.json` 的格式未变。
 
@@ -196,7 +195,7 @@ cargo run --example demo
 
 **后续方向**统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md#6-路线图与落地状态)（OS 职责顺序与来源）与
 [DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。0.2.0–0.2.1 已发布；
-0.3–0.5 已落地于 `main` 但未发布；0.6 之后仍为路线图。
+0.3.0–0.5.0 已发布；0.6 之后仍为路线图（尚未实现，不在本发布内）。
 
 相关文档：[使用手册](USAGE.md) · [CLI 参考](CLI.md) · [设计说明](DESIGN.md) · [共同底座](SHARED_CORE.md) ·
 [更新记录](../CHANGELOG.md) · [文档索引](README.md)。
