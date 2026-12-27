@@ -184,13 +184,19 @@
   会重建，同一变更失效；`search_cache_entries=0` 时也不保留），避免每查一次就重新切窗分词。检索本身**只读**，
   不创建或改写持久索引，也不会因缓存文件缺失 / 损坏而失败。
   - **可选持久化**：`MemoryHub::build_passage_index(passage_chars, overlap_chars) -> Result<PassageIndexReport>`
-    显式把当前全部知识（含软归档）的窗口词频原子写到 `knowledge/.agfm-passage-index/<safe_doc_id>_<hash>.json`，报告
+    显式把当前全部知识（含软归档）的窗口词频原子写到 `knowledge/.agfm-passage-index/<safe_doc_id>_<hash>.json`，
+    最后原子写 `manifest.json { format, version, passage_chars, overlap_chars }` 激活自动维护，报告
     `{ passage_chars, overlap_chars, documents, built, reused }`，恒有 `built + reused == documents`。每篇文档只保留
     最近一次预构建的参数；再次调用会复用有效索引。后续进程首次 passage 查询按需加载；正文 SHA-256、参数、格式版本、
     索引 SHA-256 或窗口结构任一不符就忽略缓存、用当前正文在内存重建。损坏缓存不会改变答案，下一次显式构建会修复它。
+  - **已激活后的自动维护**：活动清单存在且合法时，正常准入的知识新增或正文改写会在知识文件写成功之后，按清单参数
+    重新分词并原子刷新该篇索引；删除继续清理对应文件，仅改标签 / 分类 / 确认状态等不改正文的更新保留原索引。
+    显式 `build_passage_index(8, 3)` 会重写全部单篇索引并把活动参数切到新值，之后新增文档跟新参数。缓存写入是
+    best-effort 派生维护，失败不回滚已成功的知识写入；清单或缓存损坏只关闭 / 回退自动复用，显式重建可修复。
+    批量写事务回滚会随整个 `knowledge/` 目录恢复自动维护产生的索引，不留下未提交文档的缓存。
   - 该预构建是增长性宿主操作，受 poisoned 与 `workspace_admission_bytes` 高水位约束，不接受能力令牌；普通
     passage 查询不写盘。缓存文件是派生数据，不计入 `QuotaPolicy` 的持久化记录字节，但计入 `workspace_usage` 的
-    `knowledge` 区域；正文改写、知识删除会清理对应索引，清空知识会删除缓存目录。它不是语义分块，也不是向量 chunk index。
+    `knowledge` 区域；知识删除会清理对应索引，清空知识删除缓存目录。它不是语义分块，也不是向量 chunk index。
   受限 session 只返回令牌可读
   命名空间，且不提供 hidden 计数。CLI 可用 `agfm recall <query> --passages --mode bm25 [--passage-chars N]
   [--passage-overlap N]`，也可用独立的 `agfm passage <query> [--top-k N] [--category C] [--namespace NS]

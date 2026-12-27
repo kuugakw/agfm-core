@@ -35,6 +35,8 @@ const BM25_B: f64 = 0.75;
 const PASSAGE_INDEX_DIR: &str = ".agfm-passage-index";
 const PASSAGE_INDEX_FORMAT: &str = "agfm-passage-doc-index";
 const PASSAGE_INDEX_VERSION: u32 = 1;
+const PASSAGE_INDEX_MANIFEST_FILE: &str = "manifest.json";
+const PASSAGE_INDEX_MANIFEST_FORMAT: &str = "agfm-passage-index-manifest";
 /// 检索结果摘要片段的字符上限。
 pub const SNIPPET_MAX_CHARS: usize = 160;
 
@@ -1148,6 +1150,14 @@ struct PersistedPassageDocIndex {
     index: PassageDocIndex,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PersistedPassageIndexManifest {
+    format: String,
+    version: u32,
+    passage_chars: usize,
+    overlap_chars: usize,
+}
+
 impl PassageDocIndex {
     fn build(doc: &KnowledgeDoc, passage_chars: usize, overlap_chars: usize) -> Self {
         let mut windows = Vec::new();
@@ -1321,6 +1331,41 @@ impl KnowledgeStore {
         ))
     }
 
+    fn passage_index_manifest_path(&self) -> PathBuf {
+        self.passage_index_dir().join(PASSAGE_INDEX_MANIFEST_FILE)
+    }
+
+    /// 只有完整且参数合法的清单才激活“知识写入时自动维护单篇索引”；损坏清单只关闭自动维护。
+    fn load_persisted_passage_params(&self) -> Option<(usize, usize)> {
+        let path = self.passage_index_manifest_path();
+        if !fs::symlink_metadata(&path).ok()?.file_type().is_file() {
+            return None;
+        }
+        let bytes = fs::read(path).ok()?;
+        let manifest = serde_json::from_slice::<PersistedPassageIndexManifest>(&bytes).ok()?;
+        if manifest.format != PASSAGE_INDEX_MANIFEST_FORMAT
+            || manifest.version != PASSAGE_INDEX_VERSION
+            || validate_passage_window(manifest.passage_chars, manifest.overlap_chars).is_err()
+        {
+            return None;
+        }
+        Some((manifest.passage_chars, manifest.overlap_chars))
+    }
+
+    fn persist_passage_index_manifest(
+        &self,
+        passage_chars: usize,
+        overlap_chars: usize,
+    ) -> Result<()> {
+        let manifest = PersistedPassageIndexManifest {
+            format: PASSAGE_INDEX_MANIFEST_FORMAT.to_string(),
+            version: PASSAGE_INDEX_VERSION,
+            passage_chars,
+            overlap_chars,
+        };
+        util::write_json_atomic(&self.passage_index_manifest_path(), &manifest)
+    }
+
     /// 读取一篇文档的磁盘窗口词频；任何格式、版本、正文指纹、参数、校验和或结构不符都当作未命中。
     fn load_persisted_passage_index(
         &self,
@@ -1368,6 +1413,15 @@ impl KnowledgeStore {
     fn remove_persisted_passage_index(&self, doc_id: &str) {
         // 派生缓存清理失败不影响知识文件这个唯一事实来源；陈旧文件会因正文指纹不符被忽略。
         let _ = fs::remove_file(self.passage_index_path(doc_id));
+    }
+
+    /// 已激活的持久索引随知识写入尽力更新单篇窗口词频；失败不回滚也不阻止知识事实写入。
+    fn refresh_persisted_passage_index(&self, doc: &KnowledgeDoc) {
+        let Some((passage_chars, overlap_chars)) = self.load_persisted_passage_params() else {
+            return;
+        };
+        let index = PassageDocIndex::build(doc, passage_chars, overlap_chars);
+        let _ = self.persist_passage_index(doc, &index);
     }
 
     fn load(&mut self) -> Result<()> {
@@ -1520,6 +1574,7 @@ impl KnowledgeStore {
         util::write_json_atomic(&path, &doc)?;
         if persisted_index_replaced {
             self.remove_persisted_passage_index(&doc.doc_id);
+            self.refresh_persisted_passage_index(&doc);
         }
         let index = build_index(&doc);
         if let Some(old) = self.index.remove(&doc.doc_id) {
@@ -2448,10 +2503,11 @@ impl KnowledgeStore {
         Ok(outcome)
     }
 
-    /// 显式把当前全部知识的窗口词频写入 `knowledge/.agfm-passage-index/`，供后续进程首次 passage 查询直接加载。
+    /// 显式把当前全部知识的窗口词频写入 `knowledge/.agfm-passage-index/`，并写清单激活后续自动维护。
     ///
     /// 每篇文档只保留最近一次预构建的 `(passage_chars, overlap_chars)` 集合；有效旧索引直接复用，缺失、损坏、
-    /// 参数不符或正文指纹不符的索引按当前正文重新分词并原子覆盖。它不改知识文档、整篇索引、结果 LRU 或查询结果。
+    /// 参数不符或正文指纹不符的索引按当前正文重新分词并原子覆盖。写完全部单篇索引后最后原子写活动参数清单；
+    /// 之后正文写入 / 新增按清单参数尽力更新单篇索引，删除清理文件。它不改知识文档、整篇索引、结果 LRU 或查询结果。
     /// 内存窗口索引仍只在 `search_cache_entries > 0` 时保留；`search_cache_entries == 0` 只写磁盘。
     pub(crate) fn build_passage_index(
         &mut self,
@@ -2479,6 +2535,7 @@ impl KnowledgeStore {
                 refreshed.insert(doc.doc_id.clone(), index);
             }
         }
+        self.persist_passage_index_manifest(passage_chars, overlap_chars)?;
         if memory_enabled {
             *self.passage_index.get_mut() = refreshed;
         }

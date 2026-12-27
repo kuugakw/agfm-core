@@ -995,8 +995,10 @@ impl MemoryHub {
     ///
     /// 索引存放在 `knowledge/.agfm-passage-index/`，是可由知识正文重算的派生缓存；后续进程首次 passage 查询
     /// 会在正文 SHA-256、窗口参数、格式版本与索引校验和都匹配时加载，否则忽略并按正文在内存重建。
-    /// 每篇文档只保留最近一次预构建的窗口参数。检索本身不写盘；只有本方法（或 CLI `knowledge build-passage-index`）
-    /// 写缓存，并受 poisoned / workspace 高水位准入约束。不改变知识、schema、结果 LRU 或协议。
+    /// 每篇文档只保留最近一次预构建的窗口参数。本方法（或 CLI `knowledge build-passage-index`）写全部单篇索引并最后
+    /// 写活动参数清单；之后经过准入的知识新增 / 正文改写会按清单参数尽力刷新对应单篇索引，删除清理对应文件。
+    /// 普通检索仍不写盘，仅按需读取有效缓存。显式构建受 poisoned / workspace 高水位准入约束；不改变知识、schema、
+    /// 结果 LRU 或协议。
     pub fn build_passage_index(
         &mut self,
         passage_chars: usize,

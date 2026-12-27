@@ -4,6 +4,32 @@
 > 最新发布版本是 **0.7.0**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.7.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 已激活持久 passage 索引随知识写删自动维护
+
+来源：上一提交的持久词频索引只能显式全量预构建，之后新增 / 改正文会让该篇缓存失效，需要再次手工重建。
+本次增加活动参数清单，让显式激活过一次的索引随获准的知识写删自动维护单篇，不需要每改一条都全量重建。
+
+### 新增
+
+- `knowledge/.agfm-passage-index/manifest.json`：显式 `build_passage_index` 在全部单篇索引写完后最后原子写
+  `{ format, version, passage_chars, overlap_chars }`。只有完整且参数合法的清单才激活自动维护；损坏 / 版本不符只关闭
+  自动维护，不影响知识读写或 retrieval 对单篇缓存逐项校验。显式换参数会重写全部单篇并替换清单，之后自动写入跟新参数。
+- 活动清单有效时，`upsert_doc` 在知识 JSON 写成功后，对新增 doc 或正文变化按清单参数重新分词并原子刷新该篇文件；
+  标签 / 分类 / 确认状态 / 生命周期等不改正文的更新保留原缓存，`remove` 继续删对应文件，知识级 `clear_all` 删整个
+  隐藏目录。自动刷新是 best-effort 派生维护：I/O / 序列化失败不回滚已成功的知识写，也不会让知识写入报错；缺失或
+  陈旧缓存继续按原规则忽略、由检索内存重建，显式构建可修复。自动刷新沿用知识写已通过的权限 / poisoned / 准入。
+- 批量写事务的 `knowledge/` 备份 / 恢复包含隐藏清单与单篇索引：批内先成功新增触发自动缓存、后项失败回滚时，不会
+  留下未提交文档的缓存或篡改提交后的缓存。显式构建仍受 poisoned / `workspace_admission_bytes` 约束，普通检索仍只读不写。
+- 更新 CLI / API / 运行 / 设计说明与 `MemoryHub::build_passage_index` 注释；无新公开 API、Config 字段、CLI 参数、
+  schema 或协议版本变化，`SCHEMA_VERSION` 仍为 6，0.8 未发布。
+
+### 验证
+
+- `tests/passage_index.rs` 新增自动维护用例：清单内容、新增自动缓存、正文改写自动替换、同正文确认不重写、换参数后
+  新文档跟新参数、删除清理；损坏清单只关闭自动维护且显式构建修复；批内成功自动索引后失败回滚，文档与缓存均恢复。
+- 原有持久索引用例同步覆盖清单存在与二次复用；fmt、clippy workspace all-targets `-D warnings`、workspace **258**
+  项测试、文档测试、demo、C ABI ctypes smoke 与文档链接检查通过。
+
 ## 未发布 · 显式预构建的持久化 passage 窗口词频索引
 
 来源：已有按 doc_id 跨查询复用的窗口分词索引，但只在当前进程内，重开后的第一次 passage 查询仍要重新切窗分词。

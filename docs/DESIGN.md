@@ -286,17 +286,22 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   与 total_len；第一遍平均长度直接取 total_len，第二遍用缓存的 tf / len 做 BM25，窗口参数变化则重建对应文档，
   结果 LRU 容量为 0 时不保留。内存索引只缓存过滤后实际访问的文档；结果缓存、窗口词频、Episode 与图关联各自
   独立，都不改变评分或排序。
-  - **可选持久词频**：`MemoryHub::build_passage_index` / CLI `knowledge build-passage-index` 显式把全部知识
-    （含软归档）写到 `knowledge/.agfm-passage-index/<hashed_stem>.json`。每篇一份、单文件原子写，保存
-    `format / version / doc_id / text_sha256 / index_sha256 / index`。`index.tf` 用有序 `BTreeMap` 以便稳定计算
-    校验和；回读必须同时匹配格式与版本、`doc_id`、正文 SHA-256、参数、索引自身 SHA-256，并核对每窗字节区间等于
-    `passage_ranges`、`len == Σtf`、`total_len == Σlen` / 非零频次。任一不符就当未命中，检索按正文在内存重建；
-    普通检索永远不写盘。显式构建复用有效文件，或重新分词后覆盖；报告
-    `PassageIndexReport { passage_chars, overlap_chars, documents, built, reused }`。正文指纹变化会清掉该 doc
-    旧文件，删除文档清对应文件，知识清空删整个隐藏目录。`search_cache_entries=0` 时检索仍不驻留内存索引，但
-    显式预构建仍写盘。预构建是宿主增长性写操作，受 poisoned / `workspace_admission_bytes` 约束；派生文件不计入
-    `QuotaPolicy` 记录字节，但计入 `workspace_usage` 的 knowledge 区域。分词算法或载荷形状变化必须提升
-    `PASSAGE_INDEX_VERSION`。它是固定窗口词频索引，不是语义分块，也不是向量索引。
+  - **持久词频与自动维护**：`MemoryHub::build_passage_index` / CLI `knowledge build-passage-index` 显式把全部知识
+    （含软归档）写到 `knowledge/.agfm-passage-index/<hashed_stem>.json`，全部写完后最后原子写
+    `manifest.json { format, version, passage_chars, overlap_chars }` 作为活动参数清单。每篇一份、单文件原子写，
+    保存 `format / version / doc_id / text_sha256 / index_sha256 / index`。`index.tf` 用有序 `BTreeMap` 以便稳定
+    计算校验和；回读必须同时匹配格式与版本、`doc_id`、正文 SHA-256、参数、索引自身 SHA-256，并核对每窗字节区间
+    等于 `passage_ranges`、`len == Σtf`、`total_len == Σlen` / 非零频次。任一不符就当未命中，检索按正文在内存
+    重建；普通检索永远不写盘。显式构建复用有效文件或重新分词覆盖，报告
+    `PassageIndexReport { passage_chars, overlap_chars, documents, built, reused }`。
+    清单有效时，`upsert_doc` 在知识文件写成功后，对新增 doc 或正文变化按清单参数重建并原子刷新该篇索引；仅改元数据
+    （正文相同）保留原文件，删除清理对应文件，知识清空删整个隐藏目录。自动刷新是 best-effort 派生写入，失败不回滚
+    已成功的知识写；损坏清单只关闭自动维护。批事务的 `knowledge/` 备份 / 恢复包含清单与索引，因此失败回滚不会留下
+    未提交文档的缓存。显式换参数重写全部索引并切清单，之后自动写入跟新参数；每篇仍只保留最近一套参数。
+    `search_cache_entries=0` 时检索不驻留内存索引，但显式预构建及已激活的自动维护仍写盘。显式预构建是宿主增长性
+    写操作，受 poisoned / `workspace_admission_bytes` 约束；之后自动刷新发生在已准入的知识写成功之后，缓存写失败
+    不影响知识结果。派生文件不计入 `QuotaPolicy` 记录字节，但计入 `workspace_usage` 的 knowledge 区域。分词算法或
+    载荷 / 清单形状变化必须提升 `PASSAGE_INDEX_VERSION`。它是固定窗口词频索引，不是语义分块，也不是向量索引。
 - **trust**：最终得分乘文档 trust 权重；`bm25_rank / vector_rank` 仍报告通道内原始名次。
 - **外部向量**：文档带 `vector` 则标记为 external；只有调用方提供 `query_vector` 时才参与向量通道。
   没有 `query_vector` 时外部向量文档不参与向量通道（避免把哈希查询向量和外部空间混算）。
@@ -896,7 +901,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 冲突 / 更新闸门 | 相似度 + 数值 / URL / 开关变化检测、conflicts 审计 | 同分类 Jaccard + 显式 doc_id 覆盖确认；0.8（未发布）在冲突结果附带数值 / URL / 开关差异提示（词面启发式，不改闸门）；被拦下的写入不写审计队列（返回给调用方） |
 | 决策审查 | 长度比例 → 结构化 reversible / recoverable_via | 直接采用结构闸门；未加“用户明确授权”等绕过口子 |
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
-| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8（未发布）增加固定字符窗口 passage BM25 Rust API / CLI（独立 `passage` 与 `recall --passages`）/ 协议可选响应、passage 独立 LRU 与有界的知识 / Episode 检索、图关联结果 LRU（`search_cache_entries`），并可显式预构建持久化窗口词频索引（跨进程只读复用）；仍无语义分块 / 向量 chunk index / 渐进披露 |
+| 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；0.8（未发布）增加固定字符窗口 passage BM25 Rust API / CLI（独立 `passage` 与 `recall --passages`）/ 协议可选响应、passage 独立 LRU 与有界的知识 / Episode 检索、图关联结果 LRU（`search_cache_entries`），并可显式预构建持久化窗口词频索引（跨进程只读复用，激活后随知识写删自动维护单篇）；仍无语义分块 / 向量 chunk index / 渐进披露 |
 | 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3.0 以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
 | 知识关系图 | 概念 + 类型化关系 + 多跳 | 0.5.0 以通用形式吸收：概念节点 + 有类型 / 权重边 + 知识 `concepts` 引用 + 有界多跳联想（带路径解释）；不预置游戏关系的 8 种领域枚举，kind 由宿主定义；见 §3.13 |
 | 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
@@ -1010,8 +1015,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    每个候选仍逐篇打分；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与最稀有前缀 `postings`
    去掉重复规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；重复的知识 / Episode
    检索、passage 与图关联已有容量有界的 LRU，并有显式固定窗口 passage BM25 Rust API / CLI / 协议可选响应；passage
-   已有独立的 `agfm passage` CLI、跨查询复用的进程内窗口分词索引，以及 `build_passage_index` 显式预构建的
-   持久固定窗口词频索引；仍无自动维护的持久索引、语义分块 / 向量 chunk index，决策等其它层缓存 /
+   已有独立的 `agfm passage` CLI、跨查询复用的进程内窗口分词索引，以及 `build_passage_index` 显式激活、
+   随知识新增 / 改正文 / 删除自动维护的持久固定窗口词频索引；仍无语义分块 / 向量 chunk index，决策等其它层缓存 /
    十万级与稳定吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 253 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；0.8 已加可选

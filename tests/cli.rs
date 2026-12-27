@@ -826,8 +826,9 @@ fn cli_passage_search_supports_filters_offsets_json_and_archived() {
             .filter_map(|entry| entry.ok())
             .filter(|entry| entry.path().is_file())
             .count(),
-        1
+        2
     );
+    assert!(cache_dir.join("manifest.json").is_file());
     let out = agfm(&[
         "-w",
         w,

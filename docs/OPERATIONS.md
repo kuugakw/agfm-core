@@ -73,7 +73,8 @@ my_workspace/
 │   └── before_config_change_20261217_193000.json
 ├── knowledge/
 │   ├── k_921036f3a1b2_3f6a1c2d.json  # 0.3 起含 lifecycle 字段
-│   └── .agfm-passage-index/         # 可选派生窗口词频；仅显式预构建写入，可删后重建
+│   └── .agfm-passage-index/         # 可选派生窗口词频；显式激活后自动维护，可删后重建
+│       ├── manifest.json            # 活动窗口参数；损坏只关闭自动维护
 │       └── <safe_doc_id>_<hash>.json
 ├── episodes/                    # 0.4.0 通用事件记忆
 │   └── ep_0123456789abcdef_<hash>.json
@@ -103,13 +104,16 @@ my_workspace/
 - 概念图整图一个 JSON：每次写先克隆状态、写盘成功后才替换内存；格式 / 版本 / 键与内嵌 ID / 派生 relation_id / 端点校验失败时 `open` 返回 `Corrupt`（fail-closed），
   `doctor` 只读报告同样的问题；`clear_all` 清空图并重建空目录；
 - 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge` 删除失败时保持内存与磁盘一致；`clear_context` 清空失败时会回滚本次自动快照；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
-- passage 窗口词频是可重算的派生缓存：只有显式 `MemoryHub::build_passage_index` / CLI `knowledge build-passage-index`
-  写 `knowledge/.agfm-passage-index/*.json`（逐篇原子写）。文件校验格式 / 版本 / `doc_id` / 正文 SHA-256 / 参数 /
-  索引自身 SHA-256 / 窗口区间与长度；无效文件被忽略，检索退回当前正文在内存构建且不写盘。预构建受 poisoned 与
+- passage 窗口词频是可重算的派生缓存：显式 `MemoryHub::build_passage_index` / CLI `knowledge build-passage-index`
+  写全部单篇 `knowledge/.agfm-passage-index/*.json` 后，最后原子写 `manifest.json { format, version,
+  passage_chars, overlap_chars }` 激活自动维护。文件校验格式 / 版本 / `doc_id` / 正文 SHA-256 / 参数 / 索引自身
+  SHA-256 / 窗口区间与长度；无效文件被忽略，检索退回当前正文在内存构建且不写盘。预构建受 poisoned 与
   `workspace_admission_bytes` 高水位约束，不受 `search_cache_entries=0` 阻止（此时只写盘、不驻留内存索引）。
-  正文改写删除该 doc 的旧文件、删除文档清理对应文件、清空知识删除缓存目录；检查点把 `knowledge/` 下的缓存随业务目录
-  一起复制，恢复后仍按同一规则校验。它不属于 `QuotaPolicy` 记录账本，但占用常规文件空间并计入
-  `workspace_usage().by_area["knowledge"]`。
+  活动清单有效时，获准的知识新增或正文改写会在知识文件成功后按清单参数重新分词、原子刷新对应单篇文件；仅改元数据的
+  同正文更新保留原文件，删除清理对应文件，清空知识删除缓存目录。自动刷新是 best-effort 派生维护，失败不回滚已成功
+  的知识写，损坏清单只关闭自动维护；显式预构建会按当前参数修复。知识写删的批量事务备份 / 回滚整个 `knowledge/`，
+  包含清单与索引，因此失败批不会留下未提交文档的缓存；检查点也随业务目录复制，恢复后仍按相同规则校验。它不属于
+  `QuotaPolicy` 记录账本，但占用常规文件空间并计入 `workspace_usage().by_area["knowledge"]`。
 - 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
 - 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
 - `full_cleanup()` 先归档；本次归档有 `failed` 条目（包括无法解析的坏行）时跳过过期文件清理；当前正在写的文件永不清理；
