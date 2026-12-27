@@ -102,10 +102,10 @@ NAS / Git 同步、SQLite 镜像与 SQL 查询、本地 llama.cpp 引擎、DSH �
 ```toml
 # Cargo.toml
 [dependencies]
-agfm-core = "0.1.0"
+agfm-core = "0.2.1"
 
 # 或直接依赖 GitHub tag / 本地仓库：
-# agfm-core = { git = "https://github.com/kuugakw/agfm-core", tag = "agfm-core-v0.1.0" }
+# agfm-core = { git = "https://github.com/kuugakw/agfm-core", tag = "agfm-core-v0.2.1" }
 # agfm-core = { path = "../agfm-core" }
 ```
 
