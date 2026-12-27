@@ -590,6 +590,9 @@ pub enum StructuredConflictKind {
     /// 显式 `key=value` / `key:value` 的布尔开关；值可为
     /// `true/false`、`on/off`、`yes/no`、`enabled/disabled`、`1/0` 或对应中文。
     Switch,
+    /// 显式 `key=value` / `key:value` 的非布尔命名属性；规范化为 `key=value`（按规范化文本小写）。
+    /// 布尔赋值归入 [`Self::Switch`]，纯数字键（如时间）不当作属性。
+    Attribute,
 }
 
 /// 相似 / 覆盖冲突中检测到的一类结构化取值变化。
@@ -597,7 +600,8 @@ pub enum StructuredConflictKind {
 /// 这是附加的差异提示，不改变 `conflict_reason` 或确认闸门：仅当本次 `RememberResult`
 /// 已报告 `ExistingDocId` 或 `SimilarText` 冲突时，`structured_conflicts` 才可能非空。
 /// `before` / `after` 都是排序去重后的规范值；数字忽略正号、保留负号 / 小数点 / 尾随百分号，
-/// URL 保留规范化后的完整 token（去掉外围标点），开关统一为 `key=true` / `key=false`。
+/// URL 保留规范化后的完整 token（去掉外围标点），开关统一为 `key=true` / `key=false`，
+/// 非布尔属性统一为 `key=value`（保留值内部的点 / 连字符 / 下划线 / 百分号 / 斜杠，去掉外围标点）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StructuredConflict {
     /// 变化类别。
@@ -622,7 +626,7 @@ pub struct RememberResult {
     /// 需要确认的原因。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict_reason: Option<ConflictReason>,
-    /// 冲突双方的数值 / URL / 开关差异；没有上述冲突或没有检测到差异时为空。
+    /// 冲突双方的数值 / URL / 开关 / 命名属性差异；没有上述冲突或没有检测到差异时为空。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub structured_conflicts: Vec<StructuredConflict>,
 }
@@ -750,14 +754,15 @@ fn switch_value(value: &str) -> Option<bool> {
     }
 }
 
-fn extract_switches(normalized: &str) -> BTreeSet<String> {
+/// 从空白 / 逗号 / 分号分隔的 `key=value` 或 `key:value` 赋值中取出键和未经末端清理的原值。
+fn extract_assignments(normalized: &str) -> Vec<(String, String)> {
     let compact = normalized
         .replace(" =", "=")
         .replace("= ", "=")
         .replace(" :", ":")
         .replace(": ", ":")
         .replace('：', ":");
-    let mut values = BTreeSet::new();
+    let mut assignments = Vec::new();
     for part in
         compact.split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '，' | '；' | '。'))
     {
@@ -768,13 +773,46 @@ fn extract_switches(normalized: &str) -> BTreeSet<String> {
             continue;
         };
         let key = key.trim_matches(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '-'));
-        let value = value.trim_matches(|ch: char| !ch.is_alphanumeric());
         if key.is_empty() {
             continue;
         }
+        assignments.push((key.to_string(), value.to_string()));
+    }
+    assignments
+}
+
+fn extract_switches(normalized: &str) -> BTreeSet<String> {
+    let mut values = BTreeSet::new();
+    for (key, raw_value) in extract_assignments(normalized) {
+        let raw_value = raw_value.as_str();
+        let value = raw_value.trim_matches(|ch: char| !ch.is_alphanumeric());
         if let Some(flag) = switch_value(value) {
             values.insert(format!("{key}={flag}"));
         }
+    }
+    values
+}
+
+fn extract_attributes(normalized: &str) -> BTreeSet<String> {
+    let mut values = BTreeSet::new();
+    for (key, raw_value) in extract_assignments(normalized) {
+        if key.chars().all(|ch| ch.is_ascii_digit()) {
+            // `12:30` 更像时间而不是命名槽位；纯数字键不当作属性。
+            continue;
+        }
+        let value = raw_value
+            .trim_matches(|ch: char| {
+                !ch.is_alphanumeric() && !matches!(ch, '.' | '-' | '_' | '%' | '/')
+            })
+            .trim_end_matches('.');
+        if value.is_empty() || !value.chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        // 布尔值只报告为 Switch；允许开关值外围带连字符 / 标点时与 Switch 采用同一判定。
+        if switch_value(value.trim_matches(|ch: char| !ch.is_alphanumeric())).is_some() {
+            continue;
+        }
+        values.insert(format!("{key}={value}"));
     }
     values
 }
@@ -798,6 +836,11 @@ fn detect_structured_conflicts(before: &str, after: &str) -> Vec<StructuredConfl
             StructuredConflictKind::Switch,
             extract_switches(&before),
             extract_switches(&after),
+        ),
+        (
+            StructuredConflictKind::Attribute,
+            extract_attributes(&before),
+            extract_attributes(&after),
         ),
     ] {
         if before_values != after_values {
@@ -3609,6 +3652,58 @@ mod tests {
             .unwrap();
         assert!(outcome.hits.is_empty());
         assert_eq!(outcome.hidden, 0);
+    }
+
+    #[test]
+    fn structured_conflicts_extract_named_attributes_without_duplicating_switches() {
+        let before = "默认端口 = 8080; retry_limit=3; mode=fast; ratio=50%; endpoint=https://example.com/a; auto_sync=true; 12:30";
+        let after = "默认端口 = 9090; retry_limit=5; mode=safe; ratio=75%; endpoint=https://example.com/b; auto_sync=false; 12:45";
+        let expected_before = vec![
+            "mode=fast".to_string(),
+            "ratio=50%".to_string(),
+            "retry_limit=3".to_string(),
+            "默认端口=8080".to_string(),
+        ];
+        let expected_after = vec![
+            "mode=safe".to_string(),
+            "ratio=75%".to_string(),
+            "retry_limit=5".to_string(),
+            "默认端口=9090".to_string(),
+        ];
+        let before_attributes = extract_attributes(&text::normalize_text(before));
+        let after_attributes = extract_attributes(&text::normalize_text(after));
+        assert_eq!(
+            before_attributes.iter().cloned().collect::<Vec<_>>(),
+            expected_before
+        );
+        assert_eq!(
+            after_attributes.iter().cloned().collect::<Vec<_>>(),
+            expected_after
+        );
+        // URL 里的冒号 / 斜杠、纯数字时间键、布尔开关不会重复成为 Attribute。
+        assert!(before_attributes
+            .iter()
+            .all(|value| !value.starts_with("auto_sync")));
+        assert!(before_attributes
+            .iter()
+            .all(|value| !value.starts_with("endpoint")));
+        assert!(before_attributes
+            .iter()
+            .all(|value| !value.starts_with("12=")));
+
+        let conflicts = detect_structured_conflicts(before, after);
+        let attribute = conflicts
+            .iter()
+            .find(|conflict| conflict.kind == StructuredConflictKind::Attribute)
+            .expect("命名属性差异必须出现");
+        assert_eq!(attribute.before, expected_before);
+        assert_eq!(attribute.after, expected_after);
+        let switch = conflicts
+            .iter()
+            .find(|conflict| conflict.kind == StructuredConflictKind::Switch)
+            .expect("布尔赋值仍只报告为 Switch");
+        assert_eq!(switch.before, vec!["auto_sync=true".to_string()]);
+        assert_eq!(switch.after, vec!["auto_sync=false".to_string()]);
     }
 
     #[test]

@@ -1451,6 +1451,7 @@ fn run(cli: Cli) -> CliResult {
                                 agfm_core::StructuredConflictKind::Number => "数值",
                                 agfm_core::StructuredConflictKind::Url => "URL",
                                 agfm_core::StructuredConflictKind::Switch => "开关",
+                                agfm_core::StructuredConflictKind::Attribute => "属性",
                             };
                             let before = if conflict.before.is_empty() {
                                 "（无）".to_string()

@@ -66,7 +66,7 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `stage <action\|screenshot\|decision\|error\|reasoning\|state\|unknown> <content>` | 追加一条临时流水（`--source/--risk/--verify/--metadata`） |
 | `log [--limit N]` | 查看最近的流水 |
 | `archive [--category C]` | 归档（幂等）；不带分类时按粗分类自动路由 |
-| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm`；需要确认时 human 输出列出可检测的数值 / URL / 开关差异，`--json` 带可选 `structured_conflicts` |
+| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm`；需要确认时 human 输出列出可检测的数值 / URL / 开关 / 命名属性差异，`--json` 带可选 `structured_conflicts` |
 | `recall <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--mode hybrid\|bm25\|vector] [--include-archived] [--passages --mode bm25 --passage-chars 400 --passage-overlap 80]` | 检索知识；重复 `--tag` 表示必须全部出现（AND）；`--passages` 返回固定字符窗口 `PassageHit`（仅 BM25，`--top-k` 限窗口数，`--json` 输出数组） |
 | `passage <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--include-archived] [--passage-chars 400] [--passage-overlap 80]` | 独立的长文档固定字符窗口检索（仅 BM25；无需 `--mode`）。沿用 category / namespace / AND 标签 / 归档过滤，`--top-k` 限窗口条数；`--json` 输出顶层 `PassageHit` 数组，带 `--token` 时只返回可读命名空间的窗口且不含 hidden |
 | `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`update` 显式更新元数据 |

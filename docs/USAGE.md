@@ -134,10 +134,13 @@
 
 规范化比较使用 NFKC + 小写 + 压缩空白；相似度只管“像到需要问一下”，被拦下的写入不会留任何痕迹。
 冲突结果另有可选的 `structured_conflicts: Vec<StructuredConflict { kind, before, after }>`（空时 JSON 省略）：
-`kind` 为 `number`（ASCII 数字 / 小数点 / 可选负号与尾随 `%`）、`url`（`http://` / `https://` / `www.` token）
-或 `switch`（显式 `key=value` / `key:value` 布尔赋值，统一成 `key=true` / `key=false`）。每类 before / after
-排序去重，只在值集合不同时出现；它只是已有 `existing_doc_id` / `similar_text` 冲突的附加差异提示，
-不改变闸门 / 确认语义，也不检测没有显式赋值的普通布尔词或单位变化。CLI human 输出会列出这些差异。
+`kind` 为 `number`（ASCII 数字 / 小数点 / 可选负号与尾随 `%`）、`url`（`http://` / `https://` / `www.` token）、
+`switch`（显式 `key=value` / `key:value` 布尔赋值，统一成 `key=true` / `key=false`）或 `attribute`
+（非布尔命名属性，如 `默认端口 = 8080` / `timeout:1500`，统一成小写 `key=value`；值保留内部的
+`.` / `-` / `_` / `%` / `/`，去掉外围标点）。每类 before / after 排序去重，只在值集合不同时出现；它只是已有
+`existing_doc_id` / `similar_text` 冲突的附加差异提示，不改变闸门 / 确认语义，也不检测没有显式赋值的普通布尔词
+或单位变化。布尔赋值只归 `switch`，不会重复出现在 `attribute`；纯数字左值（如 `12:30`）、URL 里的冒号 /
+斜杠和没有分隔符的普通数字不会当作属性；带空格 / 引号的多词值不解析。CLI human 输出会以“属性”列出这些差异。
 `conflict_threshold = 0` 只关闭“相似但不相同”的拦截，同分类规范化完全相同仍然去重。
 `Unchanged` 只按正文判断：它不会应用本次请求里的 `verified / provenance / source / tags / evidence` 等元数据修改。
 `confirm = true` 的覆盖会按请求写回其它元数据，但已有 `evidence` 保留并与请求证据去重合并；

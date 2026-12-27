@@ -4,6 +4,34 @@
 > 最新发布版本是 **0.7.0**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.7.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 结构化冲突诊断补充非布尔命名属性差异
+
+来源：`structured_conflicts` 已提示数值、URL 与显式布尔开关，但 `默认端口 = 8080 → 9090` 这类
+`key=value` / `key:value` 槽位变化没有专门的命名属性提示。本次只在附加诊断中增加域无关的 Attribute 类别。
+
+### 新增 / 变更
+
+- `StructuredConflictKind` 新增可序列化 `Attribute`（JSON `kind="attribute"`）：规范化正文中显式非布尔
+  `key=value` / `key:value` 赋值统一为小写 `key=value`，按排序去重集合放入现有 `before` / `after`。
+  值保留内部的 `. - _ % /`、去掉外围标点与尾随句点；如 `默认端口 = 8080` → `默认端口=8080`，
+  `ratio=50%`、`default_port=8080`、`timeout=1500`。这是附加的公共响应枚举值，JSON / 协议透传不变。
+- 抽取共享 `extract_assignments`；Switch 继续用同一布尔映射并统一 `key=true/false`，布尔赋值不会再成为
+  Attribute。纯数字左值（如时间 `12:30`）、含 `://` 的 URL 赋值 / `www.` token、无分隔符普通数字不当作属性；
+  不含字母数字的标点值跳过，带空格 / 引号的多词值不解析。不新增领域专用字段，不识别自然语言“默认端口是 9090”
+  这类无显式分隔符的槽位。
+- 仅在原有 `ExistingDocId` / `SimilarText` 已触发确认时填充，不改 Jaccard 阈值、候选、确认闸门、写入结果或
+  `schema_version` / `PROTOCOL_VERSION`。CLI human 输出新增“属性：before → after”；其它类别、排序与输出不变。
+- 无新命令 / 配置 / schema 变更，0.8 未发布。该能力是通用诊断，不宣称已完成按槽位触发或语义推理的冲突闸门。
+
+### 验证
+
+- 新增单元测试 `structured_conflicts_extract_named_attributes_without_duplicating_switches`：中文键带空格赋值、
+  数值属性、百分比 / 小数 / 下划线键、URL / 时间 / 布尔排除、before / after 排序与 Switch 保留。
+- 扩展 `similar_text_requires_confirmation_and_confirm_updates_with_history`：真实 `NeedsConfirmation` 响应中
+  `default_port=8080 → 9090` 同时报告 Number 与 Attribute，且不改变确认结果或原有 Number / URL / Switch 精确断言。
+- fmt、clippy workspace all-targets `-D warnings`、workspace **261** 项测试、文档测试、demo、C ABI smoke 与
+  文档链接检查通过；同步更新 USAGE / DESIGN（开放问题收窄）/ PROTOCOL / CLI / CHANGELOG。
+
 ## 未发布 · 外部向量检索改为按非零维度倒排精确累加
 
 来源：BM25 与哈希向量早已由 token postings 缩小候选，但外部 `query_vector` 仍遍历全部文档，逐篇调用

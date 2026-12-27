@@ -203,6 +203,37 @@ fn similar_text_requires_confirmation_and_confirm_updates_with_history() {
             },
         ]
     );
+    // 非布尔命名属性按 key=value 报告槽位级变化；数值类别仍独立保留，不改变相似 / 确认语义。
+    let attribute_before = "deployment profile uses default_port = 8080 with daily backups and metrics enabled for production traffic";
+    let attribute_after = "deployment profile uses default_port = 9090 with daily backups and metrics enabled for production traffic";
+    assert_eq!(
+        hub.remember(RememberRequest::new(
+            attribute_before,
+            "structured_attribute",
+        ))
+        .unwrap()
+        .status,
+        RememberStatus::Created
+    );
+    let attribute_blocked = hub
+        .remember(RememberRequest::new(
+            attribute_after,
+            "structured_attribute",
+        ))
+        .unwrap();
+    assert_eq!(attribute_blocked.status, RememberStatus::NeedsConfirmation);
+    assert_eq!(
+        attribute_blocked
+            .structured_conflicts
+            .iter()
+            .find(|conflict| conflict.kind == StructuredConflictKind::Attribute)
+            .unwrap(),
+        &StructuredConflict {
+            kind: StructuredConflictKind::Attribute,
+            before: vec!["default_port=8080".to_string()],
+            after: vec!["default_port=9090".to_string()],
+        }
+    );
     assert!(baseline.structured_conflicts.is_empty());
     assert!(blocked.structured_conflicts.is_empty());
 }
