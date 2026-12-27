@@ -9,6 +9,14 @@ fn agfm(args: &[&str]) -> Output {
         .expect("run agfm")
 }
 
+fn agfm_with_admission(args: &[&str], limit: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_agfm"))
+        .args(args)
+        .env("AGFM_WORKSPACE_ADMISSION_BYTES", limit)
+        .output()
+        .expect("run agfm")
+}
+
 fn stdout_text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
@@ -129,6 +137,28 @@ fn cli_end_to_end_flow() {
     assert!(passages[0]["byte_end"].as_u64().unwrap() <= 27);
     let out = agfm(&["-w", w, "--json", "recall", "项目负责人", "--passages"]);
     assert!(!out.status.success(), "默认 hybrid 不能用于 passage 检索");
+    let out = agfm_with_admission(
+        &[
+            "-w",
+            w,
+            "--json",
+            "remember",
+            "超出写入门槛",
+            "--category",
+            "lore",
+        ],
+        "1",
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let blocked = stdout_json(&out);
+    assert_eq!(blocked["ok"], false);
+    assert!(blocked["error"].as_str().unwrap().contains("写入门槛"));
+    let out = agfm_with_admission(
+        &["-w", w, "--json", "recall", "项目负责人", "--top-k", "3"],
+        "1",
+    );
+    assert!(out.status.success(), "stderr={}", stderr_text(&out));
+    assert_eq!(stdout_json(&out)[0]["doc_id"], "owner");
 
     // same doc_id with new text needs confirmation
     let out = agfm(&[

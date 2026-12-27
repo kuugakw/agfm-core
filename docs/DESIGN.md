@@ -731,9 +731,18 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `staging` / `archival` / `snapshots` / `checkpoints` / `workflow` / `access` / `context` / `metadata` /
   `transactions` / `other`）；`transactions` 归 `.agfm-batch-tx` / `.agfm-restore-tx` / `.agfm-clear-tx` 残留，
   `metadata` 归根 `meta.json` / `.agfm.lock` / 可选 `quota_policy.json`，`other` 兜底未归类文件。只遍历 `file_type().is_dir()` 的目录，
-  符号链接等非普通条目不跟随 / 不计入；字节用 `metadata().len()` 之和（逻辑长度，不是分配块）。这是只读观测，
-  不参与写侧准入、不修改任何 store，不改变 `get_quota`（仍只返回知识 + Episode 的 `QuotaUsage`）；v4 的
-  `get_workspace_usage` 返回同一快照。
+  符号链接等非普通条目不跟随 / 不计入；字节用 `metadata().len()` 之和（逻辑长度，不是分配块）。该函数本身只读、
+  不修改任何 store，不改变 `get_quota`（仍只返回知识 + Episode 的 `QuotaUsage`）；v4 的 `get_workspace_usage`
+  返回同一快照。可选写入门槛会调用同一测量，但不改变本函数 / 协议的只读语义。
+- **workspace 高水位准入门槛**：`Config.workspace_admission_bytes`（默认 `None`，`Some(0)` 非法）由
+  `MemoryHub::ensure_workspace_admission` 在可能增长的公共写方法开头重新 `workspace_usage()`；`total_bytes >= limit`
+  返回 `QuotaExceeded`，不进入 Store / 事务。覆盖 stage、create_snapshot / create_memory_checkpoint、知识更新与
+  reinforce / `lifecycle(apply=true)`、概念图 upsert / relate、Episode record / retract / correct / 巩固、可能增长的 batch、
+  namespace / capability 签发、决策审查、行为 register / activate / complete、add_to_context。纯删除型 batch 与
+  remove* / unrelate / delete* / revoke / retire / archive / cleanup / clear_all / restore_* / set_quota_policy 不走
+  门；`clear_context` 的默认自动快照走 create_snapshot。门槛是**高水位准入**：一次从线下开始的写入 / 事务复制副本 /
+  快照可能跨线，之后增长写入被拒绝；不冒充硬上限、磁盘配额保留量或速率限制，也不改变 `QuotaPolicy` 的精确账本。
+  CLI 用 `AGFM_WORKSPACE_ADMISSION_BYTES` 设置；没有运行时修改门槛的 Hub / 协议方法。
 - **批量写 / 删**：`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`；
   `BatchWrite::{Remember, RecordEpisode, RemoveKnowledge { doc_id }, RemoveEpisode { episode_id }, UpsertConcept(ConceptRequest),
   Relate(RelationRequest), RemoveConcept { concept_id }, Unrelate { relation_id }}`。知识与 Episode 逐条调用同一核心语义
@@ -982,8 +991,10 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    检索、passage 与图关联已有容量有界的 LRU，并有显式固定窗口 passage BM25 Rust API / CLI / 协议可选响应；但仍无
    持久化 chunk 索引 / 语义分块 / 独立 passage 命令，决策等其它层缓存 / 十万级与稳定吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 253 项测试 / demo；macOS 未验证。
-4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
-   能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
+4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；0.8 已加可选
+   `workspace_admission_bytes` 高水位准入，达到后拒绝增长性写入且不阻止删除 / 恢复，但它允许单次写入跨线，
+   仍没有绝不超线的硬上限 / 配额预留或速率限制，也没有其它层的精细字节账本。`workspace_usage` 本身仍只读。
+   `.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
    也可用 `agfm recover` 显式打开恢复并重新体检；doctor 已报告残留年龄并按默认 3600 秒阈值标 `stale`
    （可传自定义阈值），但尚无定时的残留清理 / 自动告警投递策略。
 5. **协议边界**：`ScopedEngineMemory` 目前只开放知识、Episode 与概念图单条命令及 `write_batch`，尚不支持其它层或

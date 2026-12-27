@@ -1,6 +1,6 @@
 use agfm_core::{
-    BatchOutcome, BatchWrite, Config, EpisodeRequest, MemoryError, MemoryHub, QuotaPolicy,
-    RememberRequest, RememberStatus,
+    BatchOutcome, BatchWrite, Config, EpisodeRequest, MemoryError, MemoryHub, MemoryRestoreOptions,
+    QuotaPolicy, RememberRequest, RememberStatus,
 };
 
 fn quota_config(dir: &std::path::Path, quotas: QuotaPolicy) -> Config {
@@ -117,6 +117,52 @@ fn existing_state_above_a_new_quota_stays_readable_and_can_be_deleted() {
     assert!(hub.get_knowledge("new").is_some());
     assert!(hub.get_knowledge("old1").is_none());
     assert!(hub.get_knowledge("old2").is_none());
+
+    // workspace 写入门槛：达到上限后拒绝增长性写入，但只读、删除型批与恢复写入路径继续可用。
+    let limit = hub.workspace_usage().unwrap().total_bytes;
+    drop(hub);
+    let mut hub =
+        MemoryHub::with_config(Config::new(dir.path()).with_workspace_admission_bytes(limit))
+            .unwrap();
+    let readable = hub.search("删除后可新增", &Default::default()).unwrap();
+    assert_eq!(readable.len(), 1);
+    assert_eq!(readable[0].doc_id, "new");
+    assert!(matches!(
+        hub.remember(RememberRequest::new("超线拒绝", "lore").doc_id("blocked")),
+        Err(MemoryError::QuotaExceeded(_))
+    ));
+    assert!(hub.get_knowledge("blocked").is_none());
+    assert!(!dir.path().join(".agfm-batch-tx").exists());
+    let removed = hub
+        .write_batch(vec![BatchWrite::RemoveKnowledge {
+            doc_id: "new".to_string(),
+        }])
+        .unwrap();
+    assert!(matches!(
+        removed.outcomes.as_slice(),
+        [BatchOutcome::KnowledgeRemoved { removed: true, .. }]
+    ));
+    assert!(hub.workspace_usage().unwrap().total_bytes < limit);
+    hub.remember(RememberRequest::new("删除后可写", "lore").doc_id("after_cleanup"))
+        .unwrap();
+    assert!(hub.get_knowledge("after_cleanup").is_some());
+
+    // 恢复不设入口门槛：先在线下创建检查点，再让门槛被跨越，随后默认保护式恢复仍可完成。
+    let before_checkpoint = hub.workspace_usage().unwrap().total_bytes;
+    drop(hub);
+    let mut hub = MemoryHub::with_config(
+        Config::new(dir.path()).with_workspace_admission_bytes(before_checkpoint + 1),
+    )
+    .unwrap();
+    let checkpoint = hub
+        .create_memory_checkpoint("admission-gate", None)
+        .unwrap();
+    assert!(hub.workspace_usage().unwrap().total_bytes > before_checkpoint + 1);
+    let restored = hub
+        .restore_memory_checkpoint(&checkpoint.checkpoint_id, MemoryRestoreOptions::default())
+        .unwrap();
+    assert_eq!(restored.checkpoint_id, checkpoint.checkpoint_id);
+    assert!(hub.get_knowledge("after_cleanup").is_some());
 }
 
 #[test]

@@ -37,6 +37,9 @@ pub struct Config {
     pub quotas: QuotaPolicy,
     /// 是否把 `set_quota_policy` 的策略持久化到 `<workspace>/quota_policy.json` 并在打开时加载；默认 `false`。
     pub persist_quota_policy: bool,
+    /// 可选的 workspace 写入门槛（常规文件总字节）。当前占用达到 / 超过该值时，可能增长磁盘的写入会被
+    /// 拒绝为 `QuotaExceeded`；删除、清理、恢复以及只读操作仍可用。这是准入闸门，不保证单次跨线写入绝不超过。
+    pub workspace_admission_bytes: Option<u64>,
 }
 
 impl Default for Config {
@@ -55,6 +58,7 @@ impl Default for Config {
             search_cache_entries: 32,
             quotas: QuotaPolicy::default(),
             persist_quota_policy: false,
+            workspace_admission_bytes: None,
         }
     }
 }
@@ -109,6 +113,11 @@ impl Config {
             ));
         }
         self.quotas.validate()?;
+        if self.workspace_admission_bytes == Some(0) {
+            return Err(MemoryError::Config(
+                "workspace_admission_bytes 必须大于 0（省略表示不设写入门槛）".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -184,6 +193,13 @@ impl Config {
         self.persist_quota_policy = enabled;
         self
     }
+
+    /// 设置 workspace 写入门槛（常规文件总字节）。达到或超过后，可能增长的写入返回 `QuotaExceeded`；
+    /// 删除 / 清理 / 恢复与只读操作仍可用。默认不设门槛。
+    pub fn with_workspace_admission_bytes(mut self, limit: u64) -> Self {
+        self.workspace_admission_bytes = Some(limit);
+        self
+    }
 }
 
 #[cfg(test)]
@@ -213,6 +229,7 @@ mod tests {
             Config::new("w").with_conflict_threshold(1.1),
             Config::new("w").with_hybrid_vector_weight(-0.1),
             Config::new("w").with_quota_policy(QuotaPolicy::new().with_max_record_bytes(0)),
+            Config::new("w").with_workspace_admission_bytes(0),
         ];
         for config in bad {
             match config.validate() {
@@ -235,7 +252,8 @@ mod tests {
             .with_conflict_threshold(0.0)
             .with_hybrid_vector_weight(0.3)
             .with_quota_policy(QuotaPolicy::new().with_max_batch_operations(8))
-            .with_quota_policy_persistence(true);
+            .with_quota_policy_persistence(true)
+            .with_workspace_admission_bytes(4096);
         assert!(config.validate().is_ok());
         assert_eq!(config.workspace, PathBuf::from("data"));
         assert_eq!(config.context_max_tokens, 100);
@@ -244,5 +262,6 @@ mod tests {
         assert_eq!(config.conflict_threshold, 0.0);
         assert_eq!(config.quotas.max_batch_operations, Some(8));
         assert!(config.persist_quota_policy);
+        assert_eq!(config.workspace_admission_bytes, Some(4096));
     }
 }

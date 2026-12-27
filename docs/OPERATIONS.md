@@ -47,6 +47,7 @@ Ok(())
 | `search_cache_entries` | `32` | 知识整篇 / passage 检索、Episode 检索与图关联结果各自的内存 LRU 条目上限；`0` 关闭。各按完整参数 / 可读范围区分，对应数据写入 / 删除 / 撤回 / 更正 / 清空会失效，不持久化、不改响应 |
 | `quotas` | `QuotaPolicy::default()` | 0.8 写侧配额：知识 / Episode 每命名空间计数、单条与合计持久化字节、批量操作数；各项 `None` = 不限制，`Some(0)` 非法；也可用 `set_quota_policy` 在当前句柄运行时替换。语义见 [使用手册第 14 节](USAGE.md) |
 | `persist_quota_policy` | `false` | 启用后 `set_quota_policy` 原子写 `<workspace>/quota_policy.json`，下次同选项打开优先加载它（覆盖 `quotas`）；文件损坏为 `Corrupt`、限额非法为 `Config`。未启用时忽略该文件且不创建 / 改写它。builder `with_quota_policy_persistence(bool)` |
+| `workspace_admission_bytes` | `None` | 可选 workspace 高水位准入门槛（常规文件逻辑字节；`Some(0)` 非法）。当前 `workspace_usage().total_bytes >= limit` 时，增长性写入口返回 `QuotaExceeded`；读取、删除 / 清理 / 恢复仍可用。允许单次从线下开始写入跨线，不是硬上限，与 `QuotaPolicy` 独立。builder `with_workspace_admission_bytes(u64)`；CLI 用 `AGFM_WORKSPACE_ADMISSION_BYTES` |
 
 `MemoryHub::with_config` 会先 `validate()`；非法配置返回 `MemoryError::Config`，不会创建半个 hub 或残留锁。
 
@@ -123,7 +124,12 @@ my_workspace/
   `quota_policy` / `quota_usage` 可读取当前策略与知识 + Episode 用量；
   协议 v6 的 `get_quota` / `set_quota_policy` 暴露相同语义。
   `workspace_usage()` 另行递归统计整个 workspace 常规文件的逻辑字节（含检查点副本与事务残留，按 13 个固定区域），
-  是只读观测 / 非全局配额；协议 v6 的 `get_workspace_usage` 与 CLI `agfm usage` 返回同一快照，`get_quota` 仍只覆盖知识 + Episode。
+  该函数本身是只读观测；协议 v6 的 `get_workspace_usage` 与 CLI `agfm usage` 返回同一快照，`get_quota` 仍只覆盖知识 + Episode。
+- workspace 写入门槛（0.8，未发布；`Config.workspace_admission_bytes` / CLI 环境变量 `AGFM_WORKSPACE_ADMISSION_BYTES`）
+  在增长性写入口前重新测量整个 workspace；`total_bytes >= limit` 返回 `QuotaExceeded`，不写盘、不改内存。受检入口与
+  放行的删除 / 清理 / 恢复路径见 [使用手册第 14 节](USAGE.md)。它是准入闸门：线下开始的一次写入 / 批事务备份 /
+  快照副本仍可能跨线，不保证绝对不超；不会阻止 `remove*` / 删除型 `write_batch` / `full_cleanup` / `clear_all` /
+  只读型恢复。`clear_context` 默认自动快照属于增长写入，需先释放空间或关闭自动快照。不改变 `QuotaPolicy` 的精确账本。
 - 批量写 / 删（0.8，未发布）`MemoryHub::write_batch` 接受知识写入、Episode 记录、概念 upsert、关系 relate，以及按 ID 删除
   知识 / Episode / 概念 / 关系：批前把 `knowledge/`、`episodes/` 与 `graph/` 完整复制到
   `.agfm-batch-tx/<id>/backup`（清单 v2），写 `preparing` 清单后再改 live；全部成功写 `committed` 并清备份，任一条失败则恢复
@@ -289,7 +295,8 @@ BM25 mean 25.68ms / p50 26.99 / p95 28.26ms，向量 21.45 / 21.32 / 22.36ms，h
 5. 没有多写者 / 分布式 / 加密 / 事务 WAL / 大规模（百万级文档）性能验证；
 6. token 是启发式估算，不是任何模型的真实 tokenizer；
 7. 命名空间 / 能力令牌覆盖**知识层、Episode 事件层与概念关系图**（0.2.0 知识层，0.4 扩展到 Episode，0.5 扩展到图）：令牌是宿主签发的句柄，不是用户身份认证；宿主持有 `MemoryHub` 即全权；
-没有速率限制、全局磁盘配额或加密；0.8 只有知识和 Episode 的显式写侧配额（不是所有 Store / 租户计费 / 全局磁盘配额）；
+没有速率限制、绝不超线的全局磁盘硬配额或加密；0.8 有知识和 Episode 的显式写侧配额，以及 workspace 可选高水位准入
+（达到上限后拒绝增长写入，但单次可跨线；不是所有层的精确账本 / 租户计费）；
 审计是旁路尽力记录，不是防篡改日志；命名空间不可删除、`doc_id` / `episode_id` / `concept_id` 全 workspace 唯一。
 8. 生命周期是**逻辑回收**，不是后台 GC：不自动按墙钟运行、不自动删除；`ttl` / 衰减都依赖宿主传入的 `now` 与 `last_reinforced_at` 锚点
    （没有锚点就不衰减、TTL 不生效）；TTL 不按重要度自动缩放；归档文档仍参与同命名空间 + 同分类的冲突闸门。

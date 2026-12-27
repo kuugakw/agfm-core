@@ -21,6 +21,10 @@ cargo install agfm-core --version 0.2.1 --locked
 `AGFM_WORKSPACE` 指定。从 `ai-game-for-memory` 接入已有 workspace 时，原默认目录是 `ai_game_for_memory_data/`；
 继续用旧目录只需显式传 `-w ai_game_for_memory_data`，或把目录改名为 `agfm_core_data`。
 
+可选的 `AGFM_WORKSPACE_ADMISSION_BYTES=<bytes>` 为本次 `agfm` 命令设置 workspace 高水位写入门槛：当前常规文件总字节
+达到 / 超过上限后，增长性命令返回 `QuotaExceeded`（`--json` 的 `error` 文本说明已到写入门槛），读取、删除 / 清理与恢复仍可用。
+非整数或 `0` 报配置错误；它允许单次从线下开始的写入跨线，不是绝不超线的硬配额。`doctor` 的只读诊断不受此环境变量阻止。
+
 ## 快速流程（0.2.1）
 
 ```bash

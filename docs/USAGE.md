@@ -674,9 +674,10 @@ Ok(())
   在写入前拒绝，内存与磁盘都不改变。配额是写边界：已有 workspace 即使超过新配置的上限仍可 `open`、读取、检索、导出、
   和删除；写入（含更新）只有在结果不超过对应上限时才接受，删除记录会释放额度。查询 / 检索 / 删除 / 确认等
   不产生新记录的操作不消耗计数（确认等更新仍检查更新后的记录 / 合计字节）。
-- **范围边界**：配额只覆盖知识文档与 Episode 的上述五项；`max_total_record_bytes` 是这两个 Store 的合计上限，
+- **范围边界**：`QuotaPolicy` 配额只覆盖知识文档与 Episode 的上述五项；`max_total_record_bytes` 是这两个 Store 的合计上限，
   不是整个 workspace 的磁盘配额 / 速率限制 / 租户计费，不计 `access/`、`.agfm-*` 事务备份、检查点副本、staging、
   archival、snapshots、graph、workflow、上下文、访问日志或外部向量。已有检查点 / 旧数据不会因新配额被迁移或删除。
+  整个 workspace 的可选高水位门见下面的 `workspace_admission_bytes`（独立配置，不并入 `QuotaPolicy` 账本）。
   CLI 没有配额参数；用 Rust `Config`（或 `EngineMemory::open_with_config`）设置，或在运行时调用 `set_quota_policy`。
   当前协议 v6 把核心 `QuotaExceeded` 映射为独立错误码 `quota_exceeded`（v1 曾在 `invalid_input` 中承载配额拒绝；v1 / v2 / v3 / v4 / v5 请求现已明确拒绝），
   v3 起提供 `get_quota` / `set_quota_policy` 命令，v4 增加 `get_workspace_usage`，v5 为 `write_batch` 增加删除操作，v6 增加概念图操作。
@@ -701,10 +702,23 @@ Ok(())
   `staging` / `archival` / `snapshots` / `checkpoints` / `workflow` / `access` / `context` / `metadata` /
   `transactions` / `other`；`transactions` 是 `.agfm-batch-tx` / `.agfm-restore-tx` / `.agfm-clear-tx` 残留，
   `metadata` 是根 `meta.json`、`.agfm.lock` 与可选 `quota_policy.json`，`other` 是其余未归类文件。它包含检查点副本、事务目录与日志，
-  是文件**逻辑长度**之和而非磁盘分配块占用；符号链接不跟随也不计入。该 API 只读、不是全局磁盘配额，
-  不会拒绝写入；协议 v6 的 `get_workspace_usage` 与 CLI `agfm usage [--json]` 返回同一快照（CLI 是宿主命令，
+  是文件**逻辑长度**之和而非磁盘分配块占用；符号链接不跟随也不计入。该 API 只读、本身不会拒绝写入；
+  协议 v6 的 `get_workspace_usage` 与 CLI `agfm usage [--json]` 返回同一快照（CLI 是宿主命令，
   不接受 `--token`；v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`）。成功扫描的 `DoctorReport.workspace_usage`
   也带同一快照，`agfm doctor` 人类输出末尾打印总字节；`busy` / 无法扫描时为 `None`，占用统计失败进入 `issues`。
+- **workspace 高水位写入门槛（0.8 未发布）**：`Config.workspace_admission_bytes: Option<u64>`（默认 `None`，builder
+  `with_workspace_admission_bytes(limit)`；`Some(0)` 是 `Config` 错误）。启用后，增长性写入口在写入前重新调用
+  `workspace_usage()`；当前 `total_bytes >= limit` 时返回 `QuotaExceeded`，不写盘、不改内存。受检入口包括
+  stage（及 stage_*）、create_snapshot、create_memory_checkpoint、remember、confirm_knowledge、
+  update_knowledge_metadata、reinforce_knowledge、`sweep_lifecycle(apply=true)`、upsert_concept、relate、record_episode、
+  retract_episode、correct_episode、remember_from_episode、consolidate_episodes、create_namespace、grant_capability、
+  review_decision、register / activate / complete_behavior、add_to_context，以及含任何非删除操作的 `write_batch`。
+  纯删除 `write_batch` 仍可用；读取 / 检索、`sweep_lifecycle(apply=false)` 预览、删除、清理归档、full_cleanup / clear_all、删除快照或检查点、撤销能力、
+  retire_behavior、restore_snapshot / restore_memory_checkpoint、set_quota_policy 不设入口门槛。
+  `clear_context` 本身不设门槛，但默认自动快照属于增长写入；超限时需关闭自动快照或先释放空间。
+  **它是准入闸门而不是绝不超过的硬上限**：检查时低于门槛的一次写入 / 批事务 / 快照副本仍可能跨线；事务备份也计入
+  后续测量的实际常规文件逻辑字节。已有数据仍可打开、读取与缩容；与 `QuotaPolicy` 的账本 / 协议 `get_quota` 独立。
+  CLI 用环境变量 `AGFM_WORKSPACE_ADMISSION_BYTES=<bytes>` 设置；Rust 也可用 `EngineMemory::open_with_config` 传入。
 - **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
   `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest), RemoveKnowledge { doc_id }, RemoveEpisode { episode_id },
   UpsertConcept(ConceptRequest), Relate(RelationRequest), RemoveConcept { concept_id }, Unrelate { relation_id }}`，

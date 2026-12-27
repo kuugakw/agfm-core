@@ -9,11 +9,11 @@ use serde_json::{json, Value};
 
 use agfm_core::{
     AccessRight, ArchiveCategory, AssociationOptions, BehaviorStatus, CoarseType, ConceptRequest,
-    ConsolidationPolicy, DecisionRequest, EpisodeParticipantRole, EpisodeRequest, EpisodeRole,
-    EpisodeSearchOptions, EpisodeStatus, GrantRequest, KnowledgeUpdate, LifecycleArchiveReason,
-    LifecyclePolicy, LifecycleStatus, MemoryError, MemoryHub, MemoryRestoreOptions, Provenance,
-    RelationRequest, RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions,
-    StageOptions, VerifyStatus,
+    Config, ConsolidationPolicy, DecisionRequest, EpisodeParticipantRole, EpisodeRequest,
+    EpisodeRole, EpisodeSearchOptions, EpisodeStatus, GrantRequest, KnowledgeUpdate,
+    LifecycleArchiveReason, LifecyclePolicy, LifecycleStatus, MemoryError, MemoryHub,
+    MemoryRestoreOptions, Provenance, RelationRequest, RememberRequest, RememberStatus, RiskLevel,
+    SearchMode, SearchOptions, StageOptions, VerifyStatus,
 };
 
 #[derive(Parser, Debug)]
@@ -994,7 +994,26 @@ fn run(cli: Cli) -> CliResult {
         None
     };
 
-    let mut hub = match MemoryHub::open(&workspace) {
+    let admission_limit = match std::env::var("AGFM_WORKSPACE_ADMISSION_BYTES") {
+        Ok(raw) => Some(raw.trim().parse::<u64>().map_err(|_| {
+            MemoryError::Config(format!(
+                "AGFM_WORKSPACE_ADMISSION_BYTES 必须是正整数字节数，收到 {raw:?}"
+            ))
+        })?),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(err) => {
+            return Err(Box::new(MemoryError::Config(format!(
+                "无法读取 AGFM_WORKSPACE_ADMISSION_BYTES：{err}"
+            ))));
+        }
+    };
+    let opened = match admission_limit {
+        Some(limit) => MemoryHub::with_config(
+            Config::new(workspace.clone()).with_workspace_admission_bytes(limit),
+        ),
+        None => MemoryHub::open(&workspace),
+    };
+    let mut hub = match opened {
         Ok(hub) => hub,
         Err(err) => return Err(Box::new(err)),
     };

@@ -4,6 +4,35 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · workspace 高水位写入门槛（可选准入闸门）
+
+来源：现有 `QuotaPolicy` 只覆盖知识 + Episode 的计数 / 单条 / 合计字节 / 批长度，`workspace_usage` 是只读观测；
+staging、snapshot、checkpoint、概念图、访问 / 决策 / 行为 / 上下文等写入没有统一空间边界。本次补 opt-in 的全局
+写入门槛，让达到上限后的增长性写入被明确拒绝，同时保留读取与缩容 / 恢复路径。
+
+### 新增
+
+- `Config.workspace_admission_bytes: Option<u64>`（默认 `None`；builder `with_workspace_admission_bytes(u64)`）。
+  `Some(0)` 是 `Config` 错误。启用后，可能增长的 Hub 方法在写入前调用 `workspace_usage()` 重新测整个 workspace 常规
+  文件逻辑字节和；达到或超过门槛返回 `QuotaExceeded`（协议映射仍为 `quota_exceeded`），不改内存 / 不写盘。
+- 受检增长入口：stage（含 stage_*）、create_snapshot、create_memory_checkpoint、remember、confirm_knowledge、
+  update_knowledge_metadata、reinforce_knowledge、`sweep_lifecycle(apply=true)`、upsert_concept、relate、record_episode、
+  retract_episode、correct_episode、remember_from_episode、consolidate_episodes、create_namespace、grant_capability、
+  review_decision、register / activate / complete_behavior、add_to_context，以及包含任何非删除操作的 `write_batch`。
+  纯删除型 `write_batch`（RemoveKnowledge / RemoveEpisode / RemoveConcept / Unrelate）不被门槛阻止。
+- 读取、检索、删除知识 / Episode / 概念 / 关系、删快照 / 检查点、撤销能力、retire_behavior、归档与 full_cleanup /
+  clear_all、只读型 restore_snapshot / restore_memory_checkpoint、set_quota_policy（含持久化策略文件）不被入口阻止。
+  `clear_context` 本身不设门槛，但默认自动快照属于增长写入；接近 / 超限时需要显式关闭自动快照或先释放空间。
+- **语义是准入闸门，不是绝不超过的硬上限**：检查时低于门槛的一次写入 / 批事务 / 快照副本仍可能跨线（事务备份也可能
+  临时增大占用）；之后增长性写入被拒绝。它与 `QuotaPolicy` 独立，不改变后者账本 / 协议 `get_quota` / 默认关闭行为。
+- CLI：`AGFM_WORKSPACE_ADMISSION_BYTES=<bytes>` 为 `agfm` 命令设置同一门槛；非整数 / 空值报配置错误，`0` 由配置
+  校验拒绝。doctor 的只读诊断仍在构造 Hub 前执行。协议 v6 不加字段 / 命令；Rust 可用 `EngineMemory::open_with_config`
+  传入该 `Config`，CLI 之外的已打开 Hub 不提供运行时修改此门槛的方法。
+- 扩展现有 `quota_batch` 与 CLI 集成用例（总数仍 253）：达到 `total_bytes` 时拒绝 remember 且无数据 / 批事务残留；
+  超限下仍能读取；纯删除 batch 成功释放空间后恢复写入；线下创建检查点跨线后仍可默认保护式 restore 并保留数据；
+  CLI 环境变量拒绝 JSON 错误与只读 recall 成功。Config 单元测试覆盖 `Some(0)` 拒绝与 builder 读回。
+  fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
+
 ## 未发布 · 协议 recall 可选返回 passage，无需升版本
 
 来源：passage 检索已有 Rust API / CLI，但非 Rust 宿主与 C ABI 只能走协议 `recall`，不能选择窗口级结果。本次在 v6

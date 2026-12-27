@@ -584,6 +584,21 @@ impl MemoryHub {
         Ok(())
     }
 
+    /// 可选的高水位准入闸门：在可能增长磁盘的操作前重新测量 workspace。
+    fn ensure_workspace_admission(&self) -> Result<()> {
+        let Some(limit) = self.config.workspace_admission_bytes else {
+            return Ok(());
+        };
+        let usage = self.workspace_usage()?;
+        if usage.total_bytes >= limit {
+            return Err(MemoryError::QuotaExceeded(format!(
+                "workspace 常规文件占用 {} 字节已达到 / 超过写入门槛 {} 字节；只读、删除 / 清理与恢复仍可继续",
+                usage.total_bytes, limit
+            )));
+        }
+        Ok(())
+    }
+
     fn poison(&mut self, message: String) -> MemoryError {
         self.poisoned = Some(message.clone());
         MemoryError::Io(std::io::Error::other(message))
@@ -609,6 +624,7 @@ impl MemoryHub {
         opts: StageOptions,
     ) -> Result<StagingRecord> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         let StageOptions {
             source,
             verify_status,
@@ -733,6 +749,7 @@ impl MemoryHub {
         metadata: Option<Value>,
     ) -> Result<SnapshotMeta> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         let state = state.unwrap_or_else(|| {
             json!({
                 "context_tokens": self.context.current_tokens(),
@@ -795,6 +812,7 @@ impl MemoryHub {
         message: Option<&str>,
     ) -> Result<MemoryCheckpoint> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.staging.close()?;
         self.checkpoints.create(&self.workspace, name, message)
     }
@@ -949,6 +967,7 @@ impl MemoryHub {
     /// 写入一条知识（带冲突闸门，见 [`KnowledgeStore::remember`]）。
     pub fn remember(&mut self, request: RememberRequest) -> Result<RememberResult> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.access.require_namespace(&request.namespace)?;
         self.knowledge.remember(request)
     }
@@ -1002,6 +1021,7 @@ impl MemoryHub {
     /// 确认一条知识（`verified = true`、`provenance = user`、`source = user-confirmed`）。
     pub fn confirm_knowledge(&mut self, doc_id: &str) -> Result<KnowledgeDoc> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.knowledge.confirm(doc_id)
     }
 
@@ -1012,6 +1032,7 @@ impl MemoryHub {
         update: KnowledgeUpdate,
     ) -> Result<KnowledgeDoc> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.knowledge.update_metadata(doc_id, update)
     }
 
@@ -1019,6 +1040,7 @@ impl MemoryHub {
     /// 已软归档的条目重新激活。`now` 不能早于原锚点。见 [`KnowledgeStore::reinforce`]。
     pub fn reinforce_knowledge(&mut self, doc_id: &str, now: i64) -> Result<KnowledgeDoc> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.knowledge.reinforce(doc_id, now)
     }
 
@@ -1033,6 +1055,9 @@ impl MemoryHub {
         apply: bool,
     ) -> Result<LifecycleReport> {
         self.ensure_usable()?;
+        if apply {
+            self.ensure_workspace_admission()?;
+        }
         self.knowledge.sweep_lifecycle(now, policy, apply)
     }
 
@@ -1121,6 +1146,7 @@ impl MemoryHub {
     /// 同一 `concept_id` 不能跨命名空间复用 / 移动。
     pub fn upsert_concept(&mut self, request: ConceptRequest) -> Result<Concept> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.access.require_namespace(&request.namespace)?;
         self.graph.upsert_concept(request)
     }
@@ -1145,6 +1171,7 @@ impl MemoryHub {
     /// 新增关系，或更新同一 `(from, kind, to)` 三元组的权重 / 备注。两端必须在同一命名空间。
     pub fn relate(&mut self, request: RelationRequest) -> Result<Relation> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.graph.relate(request)
     }
 
@@ -1275,6 +1302,7 @@ impl MemoryHub {
     /// 进入词面检索索引；`caused_by` 必须引用同命名空间里已存在的事件。
     pub fn record_episode(&mut self, request: EpisodeRequest) -> Result<Episode> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.access.require_namespace(&request.namespace)?;
         self.episodes.record(request)
     }
@@ -1306,6 +1334,7 @@ impl MemoryHub {
         at: i64,
     ) -> Result<EpisodeCorrection> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.episodes.retract(episode_id, reason, at)
     }
 
@@ -1319,6 +1348,7 @@ impl MemoryHub {
         at: i64,
     ) -> Result<EpisodeCorrection> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.episodes.correct(episode_id, replacement, reason, at)
     }
 
@@ -1351,6 +1381,7 @@ impl MemoryHub {
         mut request: RememberRequest,
     ) -> Result<RememberResult> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         let episode = self
             .episodes
             .get(episode_id)
@@ -1408,6 +1439,7 @@ impl MemoryHub {
         policy: &ConsolidationPolicy,
     ) -> Result<ConsolidationReport> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         policy.validate()?;
         let episodes = self.episodes.list(None);
         let allowed_kinds: HashSet<String> = policy
@@ -1538,6 +1570,18 @@ impl MemoryHub {
         if writes.is_empty() {
             return Ok(BatchReport::default());
         }
+        let shrink_only = writes.iter().all(|write| {
+            matches!(
+                write,
+                BatchWrite::RemoveKnowledge { .. }
+                    | BatchWrite::RemoveEpisode { .. }
+                    | BatchWrite::RemoveConcept { .. }
+                    | BatchWrite::Unrelate { .. }
+            )
+        });
+        if !shrink_only {
+            self.ensure_workspace_admission()?;
+        }
         let mut transaction = BatchTransaction::prepare(&self.workspace)?;
         let result = (|| -> Result<Vec<BatchOutcome>> {
             let mut outcomes = Vec::with_capacity(writes.len());
@@ -1639,6 +1683,7 @@ impl MemoryHub {
     /// 新建一个命名空间。`default` 总是存在，重复创建返回 `InvalidInput`。
     pub fn create_namespace(&mut self, name: &str) -> Result<NamespaceInfo> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.access.create_namespace(name, 0)
     }
 
@@ -1658,6 +1703,7 @@ impl MemoryHub {
     /// 签发一张能力令牌。返回的 `token` 明文只出现这一次；磁盘只保存 secret 的 SHA-256。
     pub fn grant_capability(&mut self, request: GrantRequest) -> Result<GrantedCapability> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.access.grant(request)
     }
 
@@ -1691,6 +1737,7 @@ impl MemoryHub {
     /// 评估并落盘一条决策审查记录。
     pub fn review_decision(&mut self, request: DecisionRequest) -> Result<DecisionReview> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.decisions.review(request)
     }
 
@@ -1708,6 +1755,7 @@ impl MemoryHub {
         status: BehaviorStatus,
     ) -> Result<Behavior> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.behaviors
             .register(behavior_id, pattern, description, status)
     }
@@ -1715,12 +1763,14 @@ impl MemoryHub {
     /// 将行为标记为 `in_progress`。
     pub fn activate_behavior(&mut self, behavior_id: &str) -> Result<bool> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.behaviors.activate(behavior_id)
     }
 
     /// 将行为标记为 `done`。
     pub fn complete_behavior(&mut self, behavior_id: &str) -> Result<bool> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.behaviors.complete(behavior_id)
     }
 
@@ -1747,6 +1797,7 @@ impl MemoryHub {
     /// 往上下文窗口追加一条内容；`text` 为空返回 `Ok(false)`。
     pub fn add_to_context(&mut self, text: &str, source: &str) -> Result<bool> {
         self.ensure_usable()?;
+        self.ensure_workspace_admission()?;
         self.context.add(text, source)
     }
 
