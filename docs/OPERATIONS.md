@@ -122,18 +122,18 @@ my_workspace/
   协议 v4 的 `get_quota` / `set_quota_policy` 暴露相同语义。
   `workspace_usage()` 另行递归统计整个 workspace 常规文件的逻辑字节（含检查点副本与事务残留，按 13 个固定区域），
   是只读观测 / 非全局配额；协议 v4 的 `get_workspace_usage` 与 CLI `agfm usage` 返回同一快照，`get_quota` 仍只覆盖知识 + Episode。
-- 批量写（0.8，未发布）`MemoryHub::write_batch` 只接受知识写入与 Episode 记录：批前把 `knowledge/` 与 `episodes/` 完整复制到
+- 批量写 / 删（0.8，未发布）`MemoryHub::write_batch` 接受知识写入、Episode 记录，以及按 ID 删除知识 / Episode：批前把 `knowledge/` 与 `episodes/` 完整复制到
   `.agfm-batch-tx/<id>/backup`，写 `preparing` 清单后再改 live；全部成功写 `committed` 并清备份，任一条失败则恢复两个目录并重建
   这两个 Store，返回原错误且不暴露部分写入。进程中途退出时，下次 `open` 在加载 Store 前回滚 `preparing` 或清理 `committed`；
   回滚 / 重载失败会让 `MemoryHub` 进入 poisoned。`doctor` 把 `.agfm-batch-tx` 残留报告为 `transactions` 问题。
-  这个事务不覆盖上下文、归档、审计、快照、图、决策、行为、检查点或其它 Store；每次批写复制涉及目录，成本与目录大小同量级。
+  这个事务不覆盖上下文、归档、审计、快照、图、决策、行为、检查点或其它 Store；每次批操作复制涉及目录，成本与目录大小同量级。
 - poisoned（0.6 引入、0.8 补齐 `close`）：恢复 / 清空 / 批量事务回滚失败后，所有改变状态的 API 都返回错误直到 drop 后重新 `open`；
   只读查询、统计与 `doctor` 仍可用于诊断。`close()` 在 poisoned 状态下也返回错误，不应用它代替重新打开。
 
 ### 不保证
 
 - 不是数据库事务：一次整理跨多个分类文件，不是全局原子提交（靠 `dedup_id` 幂等重放收敛）；`write_batch` 是只覆盖
-  `knowledge/` + `episodes/` 的有限批事务，不是全 workspace WAL / 任意操作的事务；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
+  `knowledge/` + `episodes/` 写入与删除的有限批事务，不是全 workspace WAL / 任意操作的事务；每次 JSONL 追加不调用 `fsync`，掉电可能丢最后若干条已 flush 的记录；
 - 没有多写者并发协调；不要绕过 `MemoryHub` 直接改文件再同时读写。单写者、串行调用是设计前提：上层 Store 的构造器仅 crate 内部可见，外部统一通过 `MemoryHub` 使用，且其写 API 要求 `&mut self`（`&self` 方法只读）；
 - 访问控制覆盖**知识层、Episode 事件层与概念关系图**的命名空间与能力令牌：令牌是宿主签发的句柄而不是用户身份认证，不能防宿主自己拿
   `MemoryHub` 越权；staging / 上下文 / 快照 / 决策 / 行为仍是宿主私有。没有数据加密 / 脱敏；数据目录里可能是完整用户对话；
@@ -212,7 +212,7 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **243** 项测试：core 234 项（55 个单元测试 + 169 个集成测试 + 10 个文档编译测试）
+当前 workspace 共 **245** 项测试：core 236 项（55 个单元测试 + 171 个集成测试 + 10 个文档编译测试）
 加独立协议 crate 9 项（7 个集成测试 + 2 个文档编译测试）。文档测试以 `no_run` 只编译不执行，
 嵌入的是真实 README / 协议 / 使用手册 / 运行数据 Markdown，避免示例与 API 漂移。
 各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，

@@ -18,7 +18,7 @@
 | 通道 | 版本 | 内容 |
 |---|---|---|
 | **已发布** | **0.2.1**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.2.1) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1) · 发布提交 `d2b3ee0` · 磁盘 schema **2**。包含保护域（0.2.0）与共同底座加固（0.2.1）。 |
-| **`main` 预览** | 0.3 / 0.4 / 0.5 / 0.6 / 0.7 / 0.8（**未发布**） | 生命周期、Episode 事件记忆、概念关系图、全量记忆检查点与时间线分支、版本化 JSON 命令协议（独立 crate，`protocol_version` 4）、写侧资源配额（计数、单条与合计字节、批量长度、运行时调整、用量观测与可选策略持久化）、全 workspace 实际占用观测（非配额）与批量写事务；磁盘 schema **6**。核心 Cargo 版本仍保持 0.2.1，但**不在 crates.io 0.2.1 或上述 GitHub Release 内**。 |
+| **`main` 预览** | 0.3 / 0.4 / 0.5 / 0.6 / 0.7 / 0.8（**未发布**） | 生命周期、Episode 事件记忆、概念关系图、全量记忆检查点与时间线分支、版本化 JSON 命令协议（独立 crate，`protocol_version` 4）、写侧资源配额（计数、单条与合计字节、批量长度、运行时调整、用量观测与可选策略持久化）、全 workspace 实际占用观测（非配额）与批量写 / 删事务；磁盘 schema **6**。核心 Cargo 版本仍保持 0.2.1，但**不在 crates.io 0.2.1 或上述 GitHub Release 内**。 |
 
 从 crates.io 或 `agfm-core-v0.2.1` 标签安装得到的是 0.2.1；只有从 `main` / 本地源码使用才会包含标有“预览 / 未发布”的能力。
 0.2.x 二进制不能读写 schema 6 workspace；升级前请备份。迁移细节见 [运行与数据](docs/OPERATIONS.md)。
@@ -57,7 +57,7 @@ MemoryHub（Rust 库 / agfm CLI）
 类型化 `EngineCommand` / `EngineReply` 与带 `protocol_version` 的 JSON envelope，稳定错误 `code`。见 [协议参考](docs/PROTOCOL.md)。
 协议当前为 **v4**（crate 0.4.0）：v2 增加 `write_batch` 与 `quota_exceeded`；v3 增加 `get_quota` / `set_quota_policy`；
 v4 增加 `get_workspace_usage`（共 22 个命令；旧版本请求被明确拒绝）。
-0.8 预览增加显式写侧配额（知识 / Episode 计数、单条持久化大小、批量长度）、`write_batch` 原子批事务、
+0.8 预览增加显式写侧配额（知识 / Episode 计数、单条持久化大小、批量长度）、`write_batch` 原子批量写 / 删事务、
 workspace 实际占用观测与检索语料统计缓存（全语料 df / total_len 不再每次查询全量扫描），
 并把 poisoned 隔离补到 `close` 等所有变更入口；见 [使用手册第 14 节](docs/USAGE.md)。
 
@@ -127,7 +127,7 @@ agfm -w project_001_memory doctor
 | 通用事件记忆 | Episode 的参与者角色、直接因果、撤回 / 更正、显式巩固为知识 | **0.4 预览，未发布** · [第 11 节](docs/USAGE.md) |
 | 概念关系图 | 概念 / 有类型权重关系、知识概念引用、最多 8 跳的加权联想 | **0.5 预览，未发布** · [第 12 节](docs/USAGE.md) |
 | 宿主命令协议 | 独立 crate 的类型化命令 + JSON envelope；22 个写入→检索→检查点 / 批量写 / 配额管理 / workspace 占用观测命令、稳定错误 `code` | **0.7 引入 / 当前 v4 预览，未发布** · [协议参考](docs/PROTOCOL.md) |
-| 配额与批事务 | 显式写侧配额；`knowledge + episodes` 的原子批量写与 `.agfm-batch-tx` 崩溃恢复；poisoned 拒绝所有变更直到重开 | **0.8 预览，未发布** · [第 14 节](docs/USAGE.md) |
+| 配额与批事务 | 显式写侧配额；`knowledge + episodes` 的原子批量写 / 删与 `.agfm-batch-tx` 崩溃恢复；poisoned 拒绝所有变更直到重开 | **0.8 预览，未发布** · [第 14 节](docs/USAGE.md) |
 
 ## 文档
 
@@ -162,7 +162,7 @@ cargo test
 cargo run --example demo
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 243 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 245 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

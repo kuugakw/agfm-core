@@ -10,7 +10,7 @@
   它们**不在 crates.io 0.2.1 / 该 GitHub Release 内**，核心 Cargo 版本只是为了开发仍保持 0.2.1。
 - **0.7 引入、当前 v4 的宿主协议包 [`agfm-core-protocol`](PROTOCOL.md)（0.4.0，`protocol_version = 4`）** 不是新的存储层，
   不改变磁盘 schema；见 [协议参考](PROTOCOL.md)。
-- **0.8 预览（未发布）**：写侧资源配额、`knowledge + episodes` 的原子批量写事务与 poisoned 加固；见第 14 节。
+- **0.8 预览（未发布）**：写侧资源配额、`knowledge + episodes` 的原子批量写 / 删事务与 poisoned 加固；见第 14 节。
   不改变磁盘 schema（仍为 6）。
 
 | 能力 | 状态 | 章节 |
@@ -21,7 +21,7 @@
 | 概念关系图与有界多跳联想 | 0.5，`main` 预览，未发布 | 第 12 节 |
 | 全量记忆检查点与时间线分支 | 0.6，`main` 预览，未发布 | 第 13 节 |
 | 宿主 JSON 命令协议 | 0.7，`main` 预览，未发布（独立 crate） | [协议参考](PROTOCOL.md) |
-| 资源配额、批量写事务与 poisoned 隔离 | 0.8，`main` 预览，未发布 | 第 14 节 |
+| 资源配额、批量写 / 删事务与 poisoned 隔离 | 0.8，`main` 预览，未发布 | 第 14 节 |
 
 **目录**：已发布（0.2.1）— [1 临时流水](#1-临时流水-staging) · [2 分类归档](#2-分类归档-archival) ·
 [3 精确快照](#3-精确快照-snapshot) · [4 知识库与来源治理](#4-知识库与来源治理) · [5 本地检索](#5-本地检索) ·
@@ -671,18 +671,21 @@ Ok(())
   不接受 `--token`；v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`）。成功扫描的 `DoctorReport.workspace_usage`
   也带同一快照，`agfm doctor` 人类输出末尾打印总字节；`busy` / 无法扫描时为 `None`，占用统计失败进入 `issues`。
 - **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
-  `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest)}`，批内按顺序执行，结果 `BatchReport.outcomes`
-  与输入同序（`BatchOutcome::Remembered { result }` / `EpisodeRecorded { episode }`）。每条都走核心的冲突闸门、
-  命名空间、因果校验与配额；`needs_confirmation` / `unchanged` 等业务状态是成功结果，不自动确认。
+  `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest), RemoveKnowledge { doc_id }, RemoveEpisode { episode_id }}`，
+  批内按顺序执行，结果 `BatchReport.outcomes` 与输入同序（`BatchOutcome::Remembered { result }` / `EpisodeRecorded { episode }` /
+  `KnowledgeRemoved { doc_id, removed }` / `EpisodeRemoved { episode_id, removed }`）。每条写入走核心的冲突闸门、
+  命名空间、因果校验与配额；删除走核心的单条删除语义，不存在返回成功的 `removed:false`，损坏 / 受保护路径错误会回滚整批。
+  `needs_confirmation` / `unchanged` 等业务状态是成功结果，不自动确认。
 - **原子提交 / 回滚**：批前把 `knowledge/` 与 `episodes/` 完整复制到 `.agfm-batch-tx/<id>/backup`，写 `preparing` 清单后
   才改 live；任一条返回错误（包括批内后续触发的 `QuotaExceeded`）都会恢复两个目录、重建这两个 Store，再返回原错误，
   调用方看不到部分写入。全部成功后写 `committed` 清单并清理备份。它保证**恢复后只看到批前或批后状态**（不是单次
   文件系统写入）：若进程在批中退出，下次 `open` 在加载 Store 前按清单回滚 `preparing` 或清理 `committed` 备份。
   `doctor` 把 `.agfm-batch-tx` 残留报告为 `transactions` 问题。回滚 / 重载失败时 hub 进入 poisoned。
-  协议 v4 的 `write_batch` 命令调用同一个核心事务（受当前策略的 `max_batch_operations` 与写侧配额约束）。
-- **批事务边界**：只包含知识写入与 Episode 记录，不包含上下文、归档、访问审计、快照、图、决策、行为、检查点或
-  其它 Store；空批是成功的空报告且不落盘；`max_batch_operations` 在准备事务前检查。批前备份是明文完整目录副本，
-  大 workspace 上批量写会有与涉及目录同量级的额外 I/O / 空间成本，不是批量 WAL / 增量日志。
+  协议 v4 的 `write_batch` 命令调用同一个核心事务（受当前策略的 `max_batch_operations` 与写侧配额约束），
+  但其 `BatchWriteParams` 仍只暴露 `remember` / `record_episode`，尚未暴露核心新增的删除操作。
+- **批事务边界**：只包含知识 / Episode 的写入与删除，不包含上下文、归档、访问审计、快照、图、决策、行为、检查点或
+  其它 Store；空批是成功的空报告且不落盘；`max_batch_operations` 按输入条数在准备事务前检查（删除也计数）。
+  批前备份是明文完整目录副本，大 workspace 上批量操作会有与涉及目录同量级的额外 I/O / 空间成本，不是批量 WAL / 增量日志。
 - **poisoned 加固**：0.6 起恢复 / 清空事务回滚失败会使 hub 隔离；0.8 把 `close` 也纳入 `ensure_usable` 检查。
   poisoned 后所有改变状态的 API（stage、remember、更新 / 删除、记录、上下文、批写、检查点、clear_all、close 等）
   返回 `Io` 错误并保留原因；读取 / 统计 / `doctor` 仍可诊断。必须 drop 当前句柄后重新 `open`（重新打开会恢复未完成事务）。

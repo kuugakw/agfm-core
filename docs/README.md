@@ -29,11 +29,11 @@
 - **0.7 引入、当前 v4 的独立宿主协议 crate `agfm-core-protocol` 0.4.0**（`publish = false`），线协议 `protocol_version = 4`；
   它不是核心 crate 的依赖，也不改变磁盘 schema。v2 在 v1 的 18 个命令上加 `write_batch` 与 `quota_exceeded`；
   v3 再加 `get_quota` / `set_quota_policy`（21 个），v4 加 `get_workspace_usage`（共 22 个命令）；见 [协议参考](PROTOCOL.md)。
-- **0.8 预览：写侧配额、批量写事务与 poisoned 加固**：显式 `QuotaPolicy`（知识 / Episode 每命名空间计数、
+- **0.8 预览：写侧配额、批量写 / 删事务与 poisoned 加固**：显式 `QuotaPolicy`（知识 / Episode 每命名空间计数、
   单条与合计持久化 JSON 字节、批量操作数）、运行中 `quota_policy()` / `quota_usage()` / `set_quota_policy()`
   （默认仅当前句柄；`Config::with_quota_policy_persistence(true)` 可持久化到 `quota_policy.json`）、
   `workspace_usage()` 全 workspace 常规文件实际占用观测（不是配额）、`write_batch` 的
-  `.agfm-batch-tx` 原子事务、poisoned 后 `close` 也拒绝。
+  `.agfm-batch-tx` 原子事务（知识 / Episode 写入与删除）、poisoned 后 `close` 也拒绝。
   不改变磁盘 schema（仍为 6）。见 [使用手册第 14 节](USAGE.md)。
 
 因此：从 crates.io 或 `agfm-core-v0.2.1` 标签安装时，不会得到标有“预览 / 未发布”的功能。

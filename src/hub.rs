@@ -466,7 +466,7 @@ impl MemoryHub {
             Err(err) => return Err(err.into()),
         }
 
-        // 必须在加载各 Store 之前完成中断的恢复 / clear_all / 批量写事务。
+        // 必须在加载各 Store 之前完成中断的恢复 / clear_all / 批量操作事务。
         checkpoint::recover_restore_transactions(&workspace)?;
         recover_clear_transactions(&workspace)?;
         batch::recover_batch_transactions(&workspace)?;
@@ -1424,9 +1424,10 @@ impl MemoryHub {
     // 资源配额与批量写（0.8）
     // ------------------------------------------------------------------
 
-    /// 在一个事务中顺序执行多条知识写入 / Episode 记录。
+    /// 在一个事务中顺序执行多条知识 / Episode 的写入与删除。
     ///
-    /// 批内每条写仍走核心的命名空间、冲突闸门、因果校验与配额检查。全部成功后才写入事务
+    /// 批内每条写入仍走核心的命名空间、冲突闸门、因果校验与配额检查；`RemoveKnowledge` / `RemoveEpisode`
+    /// 走核心的单条删除语义，不存在返回成功的 `removed:false`。全部成功后才写入事务
     /// `committed` 清单并返回与输入顺序一致的结果；任何一条返回错误（包括 [`MemoryError::QuotaExceeded`]）
     /// 都会把 `knowledge/` 与 `episodes/` 恢复到批前并重建这两个 Store，调用方看不到部分写入。
     /// 批前把这两个目录完整复制到 `.agfm-batch-tx`；中断后下次 `open` 自动回滚未提交事务或清理已提交事务。
@@ -1438,7 +1439,7 @@ impl MemoryHub {
         if let Some(limit) = self.config.quotas.max_batch_operations {
             if writes.len() > limit {
                 return Err(MemoryError::QuotaExceeded(format!(
-                    "批量写操作数 {} 超过 max_batch_operations={limit}",
+                    "批量操作数 {} 超过 max_batch_operations={limit}",
                     writes.len()
                 )));
             }
@@ -1456,6 +1457,14 @@ impl MemoryHub {
                     },
                     BatchWrite::RecordEpisode(request) => BatchOutcome::EpisodeRecorded {
                         episode: self.record_episode(request)?,
+                    },
+                    BatchWrite::RemoveKnowledge { doc_id } => BatchOutcome::KnowledgeRemoved {
+                        removed: self.remove_knowledge(&doc_id)?,
+                        doc_id,
+                    },
+                    BatchWrite::RemoveEpisode { episode_id } => BatchOutcome::EpisodeRemoved {
+                        removed: self.remove_episode(&episode_id)?,
+                        episode_id,
                     },
                 };
                 outcomes.push(outcome);

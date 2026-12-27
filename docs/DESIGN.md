@@ -51,7 +51,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 0.4 **通用事件记忆**（`src/episode.rs`、`src/consolidation.rs`）、0.5 **概念关系图**（`src/graph.rs`、知识 `concepts` 引用）
 与 0.6 **全量记忆检查点与时间线分支**（`src/checkpoint.rs`、`checkpoints/`），设计见 §3.11 / §3.12 / §3.13 / §3.14。
 0.7 预览新增独立 workspace 成员 `agfm-core-protocol`（`protocol/`）：宿主无关、版本化 JSON 命令协议，单向依赖 core；见 §3.15。
-0.8 预览增加写侧资源配额、知识 / Episode 的批量写事务与 poisoned 加固；不改变磁盘 schema，见 §3.16。
+0.8 预览增加写侧资源配额、知识 / Episode 的批量写 / 删事务与 poisoned 加固；不改变磁盘 schema，见 §3.16。
 
 ### 非目标（v0.1）
 
@@ -612,7 +612,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   与 `quota_exceeded`，v3 `get_quota` / `set_quota_policy` 的策略回读、用量、运行时限制与非法策略不生效，
   以及 v4 `get_workspace_usage` 的初始总占用、13 个区域、写入 / 检查点后字节增长与旧版本拒绝。
 
-### 3.16 写侧配额、批量写事务与 poisoned 加固（0.8，`main` 上未发布）
+### 3.16 写侧配额、批量写 / 删事务与 poisoned 加固（0.8，`main` 上未发布）
 
 - **显式配额**：`QuotaPolicy`（`Config.quotas`，`with_quota_policy`）默认五个字段全为 `None`（不限制），
   `Some(0)` 被 `Config::validate` 拒绝。`max_knowledge_docs_per_namespace` / `max_episodes_per_namespace` 在**新建**
@@ -655,23 +655,26 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   符号链接等非普通条目不跟随 / 不计入；字节用 `metadata().len()` 之和（逻辑长度，不是分配块）。这是只读观测，
   不参与写侧准入、不修改任何 store，不改变 `get_quota`（仍只返回知识 + Episode 的 `QuotaUsage`）；v4 的
   `get_workspace_usage` 返回同一快照。
-- **批量写**：`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`；`BatchWrite::{Remember, RecordEpisode}`，
-  逐条调用同一核心语义（命名空间、冲突闸门、因果校验、配额），`BatchOutcome` 与输入同序。`max_batch_operations`
-  在准备事务前检查；空批返回空报告且不落盘；`needs_confirmation` / `unchanged` 等业务状态是成功结果。
+- **批量写 / 删**：`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`；
+  `BatchWrite::{Remember, RecordEpisode, RemoveKnowledge { doc_id }, RemoveEpisode { episode_id }}`，逐条调用同一核心语义
+  （命名空间、冲突闸门、因果校验、配额；删除走单条删除，成功结果为 `KnowledgeRemoved { doc_id, removed }` /
+  `EpisodeRemoved { episode_id, removed }`，不存在 `removed:false`）。`BatchOutcome` 与输入同序。`max_batch_operations`
+  按输入条数在准备事务前检查（含删除）；空批返回空报告且不落盘；`needs_confirmation` / `unchanged` 等业务状态是成功结果。
 - **批事务与崩溃恢复**：`BatchTransaction::prepare` 把 `knowledge/` 与 `episodes/` 完整复制到
   `.agfm-batch-tx/<id>/backup`，全部备份完成后才原子写 `preparing` 清单；之后才允许改 live。任一条失败（包括批内
   后续触发的配额超限）会恢复两个目录并重建这两个 Store，返回原错误，调用方看不到部分写入。全部成功后写
   `committed` 清单再清备份。下次 `open` 在加载 Store 前扫描 `.agfm-batch-tx`：`preparing` 恢复旧目录，
   `committed` 保留批后结果并清理备份；没有清单的目录可视为备份尚未完成（live 未改）并删除。`doctor` 把该目录
   残留报告为 `transactions`。回滚 / 重建 Store 失败时 `MemoryHub` 进入 poisoned；`write_batch` 的备份是目录级
-  完整副本，不是增量 WAL，也只覆盖这两个 Store 的这两种写入。
+  完整副本，不是增量 WAL，也只覆盖这两个 Store 的写入与删除。
 - **poisoned 加固**：`close()` 现在也经过 `ensure_usable`；连同 0.6 已加的所有公开变更入口，poisoned hub 的 stage、
   remember、更新 / 删除、上下文、批写、检查点、clear_all 与 close 都返回错误。只读查询 / `stats` / `doctor` 仍可诊断；
   必须 drop 当前句柄后重新 `open`（打开时恢复未完成事务）。这是 0.8 对“回滚失败后核内拒绝继续写入”的补齐，
   不把 poisoned 扩展成跨进程锁或自动恢复服务。
 - **与 0.7 协议的关系**：0.8 的新增能力通过协议 v2 / v3 / v4 暴露：v2 的 `write_batch` 命令调用同一个核心批事务、
   `QuotaExceeded` 映射为独立 `quota_exceeded`；v3 再增加 `get_quota` / `set_quota_policy`；v4 再增加
-  `get_workspace_usage`（0.8 的只读全 workspace 占用观测）。
+  `get_workspace_usage`（0.8 的只读全 workspace 占用观测）。v2 的 `BatchWriteParams` 仍只包含 `remember` /
+  `record_episode`；核心新增的批量删除尚未暴露到协议 v4。
   当前 `PROTOCOL_VERSION = 4`、协议包 0.4.0；v1 / v2 / v3 请求被拒绝（`unsupported_protocol_version`）。
   `EngineMemory::open_with_config` 仍把传入的 `Config.quotas` 原样交给核心；v4 的运行时替换默认只作用于当前句柄、
   不写磁盘，重新打开以 `Config.quotas` 为准。若该原生配置启用 `Config.persist_quota_policy`，则运行时策略按上述
@@ -739,8 +742,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     `MemoryError::QuotaExceeded` 且不改写磁盘 / 内存；默认 `QuotaPolicy` 全为 `None`，`Some(0)` 是非法配置。
 32. 配额不回写历史：已有超限 workspace 仍可打开、读取、检索、导出和删除；只有产生新记录或更新后的大小超限的写入会被拒绝。
     配额只覆盖知识 / Episode，不等于全局磁盘 / 速率 / 租户配额。
-33. `write_batch` 的全部成功结果只在整批提交后返回；任一失败必须恢复 `knowledge/` 与 `episodes/` 及这两个 Store，
-    不留下部分写入；成功后的结果和最终持久状态与逐次执行通过核心校验的同一批操作一致。
+33. `write_batch`（知识 / Episode 写入与删除）的全部成功结果只在整批提交后返回；任一失败必须恢复 `knowledge/` 与
+    `episodes/` 及这两个 Store，不留下部分写入或删除；成功后的结果和最终持久状态与逐次执行通过核心校验的同一批操作一致。
 34. `.agfm-batch-tx` 的 `preparing` 事务在下次 `open` 加载 Store 前恢复批前状态，`committed` 保留批后状态并清备份；
     `doctor` 报告残留。回滚 / 重建失败必须 poisoned；poisoned 时 `close()` 也拒绝，必须 drop 后重新 open。
 35. 协议 v2 在 v1 的 18 个命令上增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 再增加 `get_quota` 与
@@ -785,7 +788,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 单元测试贴着实现（54）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（169）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（171）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -832,6 +835,9 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
   每命名空间知识 / Episode 计数与隔离、达标后更新仍可用、超限旧数据可读可删、单条持久化字节上限与更新拒绝、
   批成功结果与失败整批回滚（含批内配额失败）、`max_batch_operations` 预检、回滚/重载后继续使用、preparing / committed
   批事务恢复、doctor 报告 `.agfm-batch-tx` 残留、poisoned 后 `close` / `clear_all` / `write_batch` 也被拒绝。
+- 批量删除（0.8 补齐，未发布；新增 2 项）：`tests/batch_delete.rs` 2 项——在同一批内原子删除知识 / Episode、
+  不存在返回 `removed:false` 且重开仍一致；先删除再遇非法写入时恢复已删除的两个 Store、后续项不执行，
+  回滚后仍可正常删除。协议 v4 的 `write_batch` 仍只接受 `remember` / `record_episode`。
 - 聚合状态字节上限（0.8 补齐，未发布；新增 4 项）：`tests/quota_aggregate.rs` 4 项——知识与 Episode 共享上限、
   已有超限状态可读可删与删除释放额度、更新增长拒绝与释放后成功、检查点恢复 / `clear_all` 重算账本、
   批内第二项超限时整批回滚并重建共享账本。
@@ -861,4 +867,4 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 2. **性能**：索引仍全量内存、候选仍全量打分；全语料 df / total_len 已增量缓存（0.8 补齐），
    到万级 / 十万级文档时的倒排 / 分块 / LRU 策略仍未做；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 243 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 245 项测试 / demo；macOS 未验证。

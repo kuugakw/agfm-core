@@ -1,4 +1,4 @@
-//! 0.8：知识 / Episode 的批量写事务。
+//! 0.8：知识 / Episode 的批量操作事务（写入与删除）。
 //!
 //! 批量写只使用公开的核心语义；本模块只保证一次调用里的多份落盘文件
 //! “全部生效或全部回到批前”。批前把 `knowledge/` 与 `episodes/` 备份到
@@ -21,13 +21,23 @@ const BATCH_TX_FORMAT: &str = "agfm-batch-transaction";
 const BATCH_TX_VERSION: u32 = 1;
 const BATCH_TARGETS: [&str; 2] = ["knowledge", "episodes"];
 
-/// 一条批量写操作；批内按输入顺序执行，执行成功的结果按同一顺序返回。
+/// 一条批量操作；批内按输入顺序执行，执行成功的结果按同一顺序返回。
 #[derive(Debug, Clone)]
 pub enum BatchWrite {
     /// 走核心冲突闸门与配额的知识写入。
     Remember(RememberRequest),
     /// 走核心因果校验与配额的 Episode 记录。
     RecordEpisode(EpisodeRequest),
+    /// 按 doc_id 删除一条知识；不存在是成功的 `removed: false`，损坏 / 受保护路径等错误会回滚整批。
+    RemoveKnowledge {
+        /// 要删除的知识 ID。
+        doc_id: String,
+    },
+    /// 按 episode_id 硬删除一条 Episode；不存在是成功的 `removed: false`。
+    RemoveEpisode {
+        /// 要删除的事件 ID。
+        episode_id: String,
+    },
 }
 
 impl From<RememberRequest> for BatchWrite {
@@ -55,6 +65,20 @@ pub enum BatchOutcome {
     EpisodeRecorded {
         /// 新事件。
         episode: Episode,
+    },
+    /// 知识删除结果。
+    KnowledgeRemoved {
+        /// 请求删除的知识 ID。
+        doc_id: String,
+        /// 是否确实删除了已加载知识；不存在 / 未加载时为 `false`。
+        removed: bool,
+    },
+    /// Episode 删除结果。
+    EpisodeRemoved {
+        /// 请求删除的事件 ID。
+        episode_id: String,
+        /// 是否确实删除了已加载事件或磁盘文件；都不存在时为 `false`。
+        removed: bool,
     },
 }
 
@@ -243,7 +267,7 @@ fn rollback_tx_dir(workspace: &Path, tx_dir: &Path, manifest: &BatchTxManifest) 
     Ok(())
 }
 
-/// 打开 workspace 时在加载 Store 前恢复中断的批量写事务。
+/// 打开 workspace 时在加载 Store 前恢复中断的批量操作事务。
 ///
 /// `preparing`：恢复批前 `knowledge/` 与 `episodes/`；`committed`：保留批次结果，只清理备份。
 /// 没有清单的目录只可能是备份尚未完成（live 尚未被修改）留下的空壳，可安全清理。
@@ -284,7 +308,7 @@ pub(crate) fn recover_batch_transactions(workspace: &Path) -> Result<()> {
             || manifest.had_original.len() != BATCH_TARGETS.len()
         {
             return Err(MemoryError::Corrupt(format!(
-                "{} 不是受支持的批量写事务",
+                "{} 不是受支持的批量操作事务",
                 manifest_path.display()
             )));
         }

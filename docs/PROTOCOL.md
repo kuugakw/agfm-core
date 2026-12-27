@@ -182,8 +182,10 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
   `{"op":"record_episode","params":{...}}`（参数同 `record_episode`）。
   整批调用核心 `MemoryHub::write_batch`：每项仍走冲突闸门、命名空间、因果校验与配额；受当前配额策略的 `max_batch_operations`
   限制。任何一项失败（包括 `quota_exceeded` / `invalid_input`）整批回滚并返回普通错误信封；全部成功才返回
-  `batch_written.report.outcomes`，元素 `kind` 为 `remembered`（含 `result`）或 `episode_recorded`（含 `episode`）。
-  它只覆盖知识与 Episode 写入（`.agfm-batch-tx` 有限批事务），不是全 workspace 事务。
+   `batch_written.report.outcomes`，元素 `kind` 为 `remembered`（含 `result`）或 `episode_recorded`（含 `episode`）。
+  它只覆盖知识与 Episode 写入（`.agfm-batch-tx` 有限批事务），不是全 workspace 事务。协议 v4 的 `BatchWriteParams`
+  仍只包含 `remember` / `record_episode`；核心 `BatchWrite` 另有 `RemoveKnowledge` / `RemoveEpisode`，
+  尚未暴露到线协议（若暴露需按版本规则提升协议版本并同步测试）。
 - **`get_quota` / `set_quota_policy`**（v3 新增）：`policy` 字段为 `max_knowledge_docs_per_namespace` /
   `max_episodes_per_namespace` / `max_record_bytes` / `max_total_record_bytes` / `max_batch_operations`；缺省或 `null`
   表示不限制，`0` 是非法配置（`config` 错误）。`set_quota_policy` **整体替换**当前策略，不是局部补丁；先校验新策略，

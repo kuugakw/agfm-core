@@ -64,7 +64,7 @@ impl QuotaPolicy {
         self
     }
 
-    /// 设置单次批量写操作数上限。
+    /// 设置单次批量操作数上限（`write_batch` 的写入与删除都计数）。
     pub fn with_max_batch_operations(mut self, limit: usize) -> Self {
         self.max_batch_operations = Some(limit);
         self

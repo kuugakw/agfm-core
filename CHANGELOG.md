@@ -4,6 +4,41 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · `write_batch` 支持原子删除知识与 Episode
+
+来源：`write_batch` 的事务此前只接受写入，想“原子地删旧写新”只能逐条调用并自行补偿。本次在同一个 K/E 目录级事务内
+增加删除操作；范围仍是 `knowledge/` + `episodes/`，没有扩展到其他 Store。
+
+### 新增
+
+- 核心枚举 `BatchWrite` 新增：
+  - `RemoveKnowledge { doc_id }`：走 `MemoryHub::remove_knowledge` 单条删除语义；
+  - `RemoveEpisode { episode_id }`：走 `MemoryHub::remove_episode` 单条删除语义。
+- `BatchOutcome` 新增 `KnowledgeRemoved { doc_id, removed }` 与
+  `EpisodeRemoved { episode_id, removed }`；结果与输入同序。删除不存在的记录是成功的 `removed:false`；
+  受保护 / 损坏路径错误或收尾项失败会让整批回滚，包括撤销本批已经执行的删除。
+- 删除同样计入 `max_batch_operations`（按输入条数预检），并沿用批前 K/E 完整备份、`preparing` / `committed`
+  清单与下次 `open` 的恢复路径；成功提交后删除与写入一样持久化。单条 `removed` 业务结果不伪装成错误。
+- `tests/batch_delete.rs` 新增 2 项：
+  - 同一批删除知识 / Episode、缺失 ID 返回 `removed:false`，保留项不动，重开后状态一致；
+  - 先删除再遇到非法写入时，已删除记录恢复、后续项不执行、hub 不 poisoned，回滚后仍可正常删除。
+
+### 边界与兼容性
+
+- 仍是知识 + Episode 的批事务（备份两个目录），不是全 workspace 事务；上下文、归档、审计、快照、图、决策、行为、
+  检查点仍不参与。删除是硬删除（与对应单条 API 相同），不是撤回 / 软归档；事件仍可用既有 `retract_episode` /
+  `correct_episode` 处理审计式生命周期。
+- 纯新增核心枚举变体，不改已有 `Remember` / `RecordEpisode` 的结果与磁盘格式；核心 `0.2.1`、schema `6`、协议 v4 / `0.4.0` 不变，未发版。
+- 线协议 v4 的 `BatchWriteParams` 仍只包含 `remember` / `record_episode`，本次没有把删除操作暴露给非 Rust 宿主；
+  若暴露需按规则提升协议版本并同步测试。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**245** 项（core 236 项：55 单元 + 171 集成 + 10 文档；协议 crate 9 项：
+  7 集成 + 2 文档）。
+
 ## 未发布 · `doctor` 报告内嵌 workspace 实际占用快照
 
 来源：占用观测此前有 `workspace_usage()` / 协议 v4 / `agfm usage`，但 `doctor` 只报告健康问题；
