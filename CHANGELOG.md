@@ -4,6 +4,37 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · workspace 实际占用观测（非全局配额）
+
+来源：全局 workspace 磁盘配额仍是开放问题，而此前只有知识 + Episode 的 `quota_usage`，没有覆盖整个 workspace 的
+占用基线。本次先补上只读、完整、分区的实际占用观测，为后续全局存储治理提供可验证口径，仍只提交、不发版。
+
+### 新增
+
+- 新模块 `src/usage.rs` 与公开类型 `WorkspaceUsage { total_bytes, by_area }`（`lib.rs` 重新导出）：
+  `by_area` 固定包含 13 个键 `knowledge` / `episodes` / `graph` / `staging` / `archival` / `snapshots` /
+  `checkpoints` / `workflow` / `access` / `context` / `metadata` / `transactions` / `other`，即使为 0 也给出。
+  `transactions` 归 `.agfm-batch-tx` / `.agfm-restore-tx` / `.agfm-clear-tx` 残留，`metadata` 归根 `meta.json` /
+  `.agfm.lock`，`other` 兜底其它未归类常规文件。
+- `MemoryHub::workspace_usage() -> Result<WorkspaceUsage>` 递归扫描 workspace 实际磁盘上的常规文件：
+  只跟随真实目录，符号链接等非普通条目不跟随 / 不计入；大小取 `metadata().len()`（文件逻辑长度，非分配块占用）；
+  包含检查点副本、事务残留与日志。`total_bytes` 等于独立递归扫描，也等于 `by_area` 所有值之和。
+- 这是**只读观测，不是全局磁盘配额**：不会因超限拒绝任何写入，不修改 Store；协议 v3 的 `get_quota` 仍只返回
+  知识 + Episode 的 `QuotaUsage`，没有新增协议字段 / 命令，`PROTOCOL_VERSION` 仍为 3。
+- 新增 `tests/workspace_usage.rs` 2 项：覆盖各区域与实际目录 / 文件大小、总计与独立递归扫描一致；
+  `.agfm-*` 事务残留归入 `transactions`、未知目录文件归入 `other`，新增字节正确累积。
+
+### 兼容性
+
+- 纯新增公开类型、模块与方法，不改变现有 API 语义、磁盘格式或依赖；核心仍 0.2.1、schema 6、协议 v3 / 0.3.0，未发版。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**236** 项（core 228 项：54 单元 + 164 集成 + 10 文档；协议 crate 8 项：
+  6 集成 + 2 文档）。
+
 ## 未发布 · 文档 Rust 示例纳入自动编译校验
 
 来源：DESIGN §6 曾注明 README / USAGE 的较长代码块只靠人工检查、没有接进 `cargo test`。

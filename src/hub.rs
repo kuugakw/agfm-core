@@ -63,6 +63,7 @@ use crate::quota::{QuotaPolicy, QuotaUsage, RecordBudget};
 use crate::snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
 use crate::staging::{StageOptions, StagingLog, StagingRecord, StagingScan};
 use crate::text;
+use crate::usage::WorkspaceUsage;
 use crate::util;
 
 /// 当前磁盘格式版本；出现在 `<workspace>/meta.json`。
@@ -979,6 +980,14 @@ impl MemoryHub {
             episode_bytes,
             total_record_bytes,
         })
+    }
+
+    /// 实际扫描 workspace 常规文件得到的占用快照（全部区域，含检查点与事务残留）。
+    ///
+    /// 这是只读观测，不是全局磁盘配额；符号链接不跟随、不计入。字节数是文件逻辑长度之和，
+    /// 不是文件系统分配块占用。`by_area` 的固定区域与分类见 [`WorkspaceUsage`]。
+    pub fn workspace_usage(&self) -> Result<WorkspaceUsage> {
+        crate::usage::measure(&self.workspace)
     }
 
     /// 在运行中替换写侧配额策略；不改变磁盘上的已有数据。

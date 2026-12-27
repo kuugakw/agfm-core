@@ -116,6 +116,8 @@ my_workspace/
   运行时 `set_quota_policy` 先校验后整体替换，非法策略不改变现状；不会重写 / 删除已有记录，也不持久化到磁盘
   （重开以 `Config.quotas` 为准）。`quota_policy` / `quota_usage` 可读取当前策略与知识 + Episode 用量；
   协议 v3 的 `get_quota` / `set_quota_policy` 暴露相同语义。
+  `workspace_usage()` 另行递归统计整个 workspace 常规文件的逻辑字节（含检查点副本与事务残留，按 13 个固定区域），
+  是只读观测 / 非全局配额，也未加入协议 v3。
 - 批量写（0.8，未发布）`MemoryHub::write_batch` 只接受知识写入与 Episode 记录：批前把 `knowledge/` 与 `episodes/` 完整复制到
   `.agfm-batch-tx/<id>/backup`，写 `preparing` 清单后再改 live；全部成功写 `committed` 并清备份，任一条失败则恢复两个目录并重建
   这两个 Store，返回原错误且不暴露部分写入。进程中途退出时，下次 `open` 在加载 Store 前回滚 `preparing` 或清理 `committed`；
@@ -206,7 +208,7 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **234** 项测试：core 226 项（54 个单元测试 + 162 个集成测试 + 10 个文档编译测试）
+当前 workspace 共 **236** 项测试：core 228 项（54 个单元测试 + 164 个集成测试 + 10 个文档编译测试）
 加独立协议 crate 8 项（6 个集成测试 + 2 个文档编译测试）。文档测试以 `no_run` 只编译不执行，
 嵌入的是真实 README / 协议 / 使用手册 / 运行数据 Markdown，避免示例与 API 漂移。
 各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，

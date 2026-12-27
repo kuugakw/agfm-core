@@ -654,6 +654,13 @@ Ok(())
     成功后立即影响后续写入与批长度检查，但**不重写、不删除已有数据，也不写 `meta.json`**。已有超限状态仍可读 / 删除。
     运行时策略仅作用于当前句柄；重新 `open` 后以传入的 `Config.quotas` 为准，需要跨重开保持就在配置里给出。
     共享聚合账本会按当前知识 + Episode 重新计算，`set_quota_policy` 返回后 `quota_usage` 与写入检查使用同一口径。
+- **workspace 实际占用观测（非配额）**：`MemoryHub::workspace_usage() -> Result<WorkspaceUsage>` 递归扫描整个 workspace
+  的常规文件，返回 `total_bytes` 与 `by_area`。`by_area` 固定含 13 个键：`knowledge` / `episodes` / `graph` /
+  `staging` / `archival` / `snapshots` / `checkpoints` / `workflow` / `access` / `context` / `metadata` /
+  `transactions` / `other`；`transactions` 是 `.agfm-batch-tx` / `.agfm-restore-tx` / `.agfm-clear-tx` 残留，
+  `metadata` 是根 `meta.json` 与 `.agfm.lock`，`other` 是其余未归类文件。它包含检查点副本、事务目录与日志，
+  是文件**逻辑长度**之和而非磁盘分配块占用；符号链接不跟随也不计入。该 API 只读、不是全局磁盘配额，
+  不会拒绝写入；当前仅在原生 Rust API 提供，协议 v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`。
 - **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
   `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest)}`，批内按顺序执行，结果 `BatchReport.outcomes`
   与输入同序（`BatchOutcome::Remembered { result }` / `EpisodeRecorded { episode }`）。每条都走核心的冲突闸门、

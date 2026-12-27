@@ -15,8 +15,9 @@
 //!   知识文档用 `concepts` 引用概念（见 [`graph`]）；
 //! - 0.6 起加入**全量记忆检查点与时间线分支**：保存 / 恢复全部业务层，命名分支保留独立检查点头
 //!   （见 [`checkpoint`]；不包含 `access/` 保护域、`meta.json` 与锁）；
-//! - 0.8 起加入**写侧资源配额与有限批量写事务**：[`QuotaPolicy`]、[`BatchWrite`]、
-//!   [`BatchReport`] 与 [`MemoryHub::write_batch`]；poisoned 的拒绝范围覆盖 `close`；
+//! - 0.8 起加入**写侧资源配额与有限批量写事务**：[`QuotaPolicy`]、[`QuotaUsage`]、[`BatchWrite`]、
+//!   [`BatchReport`] 与 [`MemoryHub::write_batch`]；[`WorkspaceUsage`] /
+//!   [`MemoryHub::workspace_usage`] 观测全部 workspace 常规文件占用（非配额）；poisoned 的拒绝范围覆盖 `close`；
 //! - 文档总索引见 `docs/README.md`；使用手册 `docs/USAGE.md`，CLI `docs/CLI.md`，设计说明 `docs/DESIGN.md`。
 //!
 //! ```
@@ -69,6 +70,7 @@ pub mod quota;
 pub mod snapshot;
 pub mod staging;
 pub mod text;
+pub mod usage;
 pub mod util;
 
 pub use access::{
@@ -122,6 +124,7 @@ pub use snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
 pub use staging::{
     CorruptLine, CurrentFileInfo, StageOptions, StagingLog, StagingRecord, StagingScan,
 };
+pub use usage::WorkspaceUsage;
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
