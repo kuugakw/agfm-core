@@ -18,7 +18,7 @@
 | 通道 | 版本 | 内容 |
 |---|---|---|
 | **已发布** | **0.2.1**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.2.1) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1) · 发布提交 `d2b3ee0` · 磁盘 schema **2**。包含保护域（0.2.0）与共同底座加固（0.2.1）。 |
-| **`main` 预览** | 0.3 / 0.4 / 0.5 / 0.6 / 0.7 / 0.8（**未发布**） | 生命周期、Episode 事件记忆、概念关系图、全量记忆检查点与时间线分支、版本化 JSON 命令协议（独立 crate，`protocol_version` 2）、写侧资源配额与批量写事务；磁盘 schema **6**。核心 Cargo 版本仍保持 0.2.1，但**不在 crates.io 0.2.1 或上述 GitHub Release 内**。 |
+| **`main` 预览** | 0.3 / 0.4 / 0.5 / 0.6 / 0.7 / 0.8（**未发布**） | 生命周期、Episode 事件记忆、概念关系图、全量记忆检查点与时间线分支、版本化 JSON 命令协议（独立 crate，`protocol_version` 2）、写侧资源配额（计数、单条与合计字节、批量长度）与批量写事务；磁盘 schema **6**。核心 Cargo 版本仍保持 0.2.1，但**不在 crates.io 0.2.1 或上述 GitHub Release 内**。 |
 
 从 crates.io 或 `agfm-core-v0.2.1` 标签安装得到的是 0.2.1；只有从 `main` / 本地源码使用才会包含标有“预览 / 未发布”的能力。
 0.2.x 二进制不能读写 schema 6 workspace；升级前请备份。迁移细节见 [运行与数据](docs/OPERATIONS.md)。
@@ -160,7 +160,7 @@ cargo test
 cargo run --example demo
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 216 项测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 220 项测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

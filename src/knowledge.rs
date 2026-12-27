@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,7 @@ use crate::lifecycle::{
     LifecycleStatus, DEFAULT_MEMORY_IMPORTANCE, MAX_MEMORY_IMPORTANCE,
 };
 use crate::model::{Provenance, SearchMode};
+use crate::quota::{persisted_json_len, RecordBudget};
 use crate::text;
 use crate::util;
 
@@ -730,6 +732,7 @@ pub struct KnowledgeStore {
     hybrid_vector_weight: f64,
     max_docs_per_namespace: Option<usize>,
     max_record_bytes: Option<usize>,
+    record_budget: Option<Arc<RecordBudget>>,
     docs: BTreeMap<String, KnowledgeDoc>,
     index: HashMap<String, DocIndex>,
     /// 已存在但不能当作正常文档加载的文件（JSON 损坏、doc_id / 文件名不匹配、重复 ID）。
@@ -769,6 +772,7 @@ impl KnowledgeStore {
             hybrid_vector_weight,
             max_docs_per_namespace,
             max_record_bytes,
+            record_budget: None,
             docs: BTreeMap::new(),
             index: HashMap::new(),
             protected_paths: HashSet::new(),
@@ -788,6 +792,19 @@ impl KnowledgeStore {
     }
 
     fn load(&mut self) -> Result<()> {
+        let old_bytes = match &self.record_budget {
+            Some(_) => Some(self.persisted_state_bytes()?),
+            None => None,
+        };
+        let result = self.load_inner();
+        if let (Some(budget), Some(old_bytes)) = (&self.record_budget, old_bytes) {
+            let new_bytes = self.persisted_state_bytes()?;
+            budget.commit_replace(old_bytes, new_bytes);
+        }
+        result
+    }
+
+    fn load_inner(&mut self) -> Result<()> {
         self.docs.clear();
         self.index.clear();
         self.protected_paths.clear();
@@ -823,18 +840,54 @@ impl KnowledgeStore {
         Ok(())
     }
 
+    /// 当前已加载知识按实际持久化 JSON 格式序列化后的字节总数。
+    pub(crate) fn persisted_state_bytes(&self) -> Result<u64> {
+        let mut total = 0u64;
+        for doc in self.docs.values() {
+            total = total.checked_add(persisted_json_len(doc)?).ok_or_else(|| {
+                MemoryError::QuotaExceeded("知识 / Episode 合计字节数溢出".into())
+            })?;
+        }
+        Ok(total)
+    }
+
+    pub(crate) fn attach_record_budget(&mut self, budget: Arc<RecordBudget>) {
+        self.record_budget = Some(budget);
+    }
+
+    pub(crate) fn reset_record_budget(&self) {
+        if let Some(budget) = &self.record_budget {
+            budget.reset();
+        }
+    }
+
     fn upsert_doc(&mut self, doc: KnowledgeDoc) -> Result<()> {
-        if let Some(limit) = self.max_record_bytes {
-            let mut bytes = serde_json::to_vec_pretty(&doc)?;
-            bytes.push(b'\n');
-            let bytes = bytes.len();
-            if bytes > limit {
+        let new_bytes = if self.max_record_bytes.is_some() || self.record_budget.is_some() {
+            Some(persisted_json_len(&doc)?)
+        } else {
+            None
+        };
+        if let (Some(limit), Some(bytes)) = (self.max_record_bytes, new_bytes) {
+            if bytes > limit as u64 {
                 return Err(MemoryError::QuotaExceeded(format!(
                     "知识文档 `{}` 的持久化 JSON 为 {bytes} 字节，超过 max_record_bytes={limit}",
                     doc.doc_id
                 )));
             }
         }
+        let budget_change = if let Some(budget) = self.record_budget.clone() {
+            let new_bytes = new_bytes.expect("有聚合预算时一定计算了新字节数");
+            let old_bytes = self
+                .docs
+                .get(&doc.doc_id)
+                .map(persisted_json_len)
+                .transpose()?
+                .unwrap_or(0);
+            budget.check_replace(old_bytes, new_bytes)?;
+            Some((budget, old_bytes, new_bytes))
+        } else {
+            None
+        };
         if !self.docs.contains_key(&doc.doc_id) {
             if let Some(limit) = self.max_docs_per_namespace {
                 let count = self
@@ -868,6 +921,9 @@ impl KnowledgeStore {
         let index = build_index(&doc);
         self.index.insert(doc.doc_id.clone(), index);
         self.docs.insert(doc.doc_id.clone(), doc);
+        if let Some((budget, old_bytes, new_bytes)) = budget_change {
+            budget.commit_replace(old_bytes, new_bytes);
+        }
         Ok(())
     }
 
@@ -1475,6 +1531,15 @@ impl KnowledgeStore {
         if !self.docs.contains_key(doc_id) {
             return Ok(false);
         }
+        let old_bytes = if self.record_budget.is_some() {
+            self.docs
+                .get(doc_id)
+                .map(persisted_json_len)
+                .transpose()?
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let path = self.doc_path(doc_id);
         match fs::remove_file(&path) {
             Ok(()) => {}
@@ -1483,6 +1548,9 @@ impl KnowledgeStore {
         }
         self.docs.remove(doc_id);
         self.index.remove(doc_id);
+        if let Some(budget) = &self.record_budget {
+            budget.release(old_bytes);
+        }
         Ok(true)
     }
 
@@ -1511,11 +1579,18 @@ impl KnowledgeStore {
 
     /// 删除全部知识文件；返回删除的条目数。
     pub fn clear_all(&mut self) -> Result<usize> {
+        let previous_bytes = match &self.record_budget {
+            Some(_) => Some(self.persisted_state_bytes()?),
+            None => None,
+        };
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 self.docs.clear();
                 self.index.clear();
+                if let (Some(budget), Some(bytes)) = (&self.record_budget, previous_bytes) {
+                    budget.release(bytes);
+                }
                 return Ok(0);
             }
             Err(err) => return Err(err.into()),
@@ -1542,6 +1617,9 @@ impl KnowledgeStore {
         self.docs.clear();
         self.index.clear();
         self.protected_paths.clear();
+        if let (Some(budget), Some(bytes)) = (&self.record_budget, previous_bytes) {
+            budget.release(bytes);
+        }
         Ok(removed)
     }
 

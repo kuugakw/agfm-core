@@ -38,7 +38,7 @@ let hub = MemoryHub::with_config(config)?;
 | `retention_days` | `7` | 流水文件保留天数；`full_cleanup` 按文件修改时间清理过期文件（跳过当前活动文件） |
 | `conflict_threshold` | `0.6` | 同分类相似文本冲突阈值（Jaccard），`0` 关闭相似度拦截（完全同文仍去重） |
 | `hybrid_vector_weight` | `0.5` | hybrid RRF 中向量通道权重，`[0, 1]` |
-| `quotas` | `QuotaPolicy::default()` | 0.8 写侧配额：知识 / Episode 每命名空间计数、单条持久化字节、批量操作数；各项 `None` = 不限制，`Some(0)` 非法。语义见 [使用手册第 14 节](USAGE.md) |
+| `quotas` | `QuotaPolicy::default()` | 0.8 写侧配额：知识 / Episode 每命名空间计数、单条与合计持久化字节、批量操作数；各项 `None` = 不限制，`Some(0)` 非法。语义见 [使用手册第 14 节](USAGE.md) |
 
 `MemoryHub::with_config` 会先 `validate()`；非法配置返回 `MemoryError::Config`，不会创建半个 hub 或残留锁。
 
@@ -103,9 +103,11 @@ my_workspace/
   构建全部新 Store、写分支注册表和 `committed` 后才替换内存。普通失败回滚文件 / 注册表 / 旧内存；回滚也失败时 `MemoryHub` 被 poisoned
   （`poisoned_reason()`，后续变更被拒绝，必须 drop 后重新 open），下次 open 按事务状态完成回滚或清理。
   `checkpoints/` 纳入 `clear_all`；`access/` 保护域、`meta.json`、锁**不在**检查点内，恢复不会回滚命名空间 / 令牌 / 审计。
-- 写侧配额（0.8，未发布）在写入前检查：知识 / Episode 的每命名空间计数（新建时计数）、单条持久化 JSON 字节数（新建与更新）
-  与 `write_batch` 操作数。超限返回 `MemoryError::QuotaExceeded`，不写盘、不改内存；已有超限状态仍可打开、读取、检索与删除。
-  配额只覆盖知识和 Episode，不是全局磁盘配额 / 速率限制；默认 `QuotaPolicy` 全为 `None`（不限制）。
+- 写侧配额（0.8，未发布）在写入前检查：知识 / Episode 的每命名空间计数（新建时计数）、单条持久化 JSON 字节数（新建与更新）、
+  两个 Store 合计持久化字节（`max_total_record_bytes`，共享账本按新建新增 / 更新差值 / 删除释放；批回滚、检查点恢复与
+  `clear_all` 后按重建的内存状态重算）与 `write_batch` 操作数。超限返回 `MemoryError::QuotaExceeded`，不写盘、不改内存；
+  已有超限状态仍可打开、读取、检索与删除（更新仅在结果不超限时接受）。配额只覆盖知识和 Episode，
+  合计字节不是全局磁盘配额 / 速率限制；默认 `QuotaPolicy` 全为 `None`（不限制）。
 - 批量写（0.8，未发布）`MemoryHub::write_batch` 只接受知识写入与 Episode 记录：批前把 `knowledge/` 与 `episodes/` 完整复制到
   `.agfm-batch-tx/<id>/backup`，写 `preparing` 清单后再改 live；全部成功写 `committed` 并清备份，任一条失败则恢复两个目录并重建
   这两个 Store，返回原错误且不暴露部分写入。进程中途退出时，下次 `open` 在加载 Store 前回滚 `preparing` 或清理 `committed`；
@@ -196,7 +198,7 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **216** 项测试：core 211 项（54 个单元测试 + 156 个集成测试 + 1 个文档测试）
+当前 workspace 共 **220** 项测试：core 215 项（54 个单元测试 + 160 个集成测试 + 1 个文档测试）
 加独立协议 crate 5 项集成测试。各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
 [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)。

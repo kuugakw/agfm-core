@@ -597,17 +597,24 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 
 ### 3.16 写侧配额、批量写事务与 poisoned 加固（0.8，`main` 上未发布）
 
-- **显式配额**：`QuotaPolicy`（`Config.quotas`，`with_quota_policy`）默认四个字段全为 `None`（不限制），
+- **显式配额**：`QuotaPolicy`（`Config.quotas`，`with_quota_policy`）默认五个字段全为 `None`（不限制），
   `Some(0)` 被 `Config::validate` 拒绝。`max_knowledge_docs_per_namespace` / `max_episodes_per_namespace` 在**新建**
   知识 / Episode 时统计同命名空间已保存记录数（含软归档 / 已撤回 / 已被更正的旧事件）；更新已有记录不增加计数。
   `max_record_bytes` 限制单条知识或 Episode 的持久化 JSON 文件字节数（pretty JSON + 换行，与 `write_json_atomic`
-  写出内容一致），新建与更新都检查；`max_batch_operations` 限制一次 `write_batch` 的输入数。超限在写入前返回
+  写出内容一致），新建与更新都检查；`max_total_record_bytes` 限制**知识 Store + Episode Store 的合计**持久化 JSON 字节数
+  （两个 Store 共享账本，不是其他 store 或整个磁盘的配额）；`max_batch_operations` 限制一次 `write_batch` 的输入数。超限在写入前返回
   `MemoryError::QuotaExceeded`，不写盘、不改内存。已有超限状态仍可打开、读取、检索、导出 / 删除；配额是写边界，
   不是全局 workspace 磁盘 / 速率 / 租户配额，也不覆盖 staging、archival、snapshots、graph、workflow、上下文、checkpoint 或访问日志。
 - **执行位置**：`KnowledgeStore::upsert_doc` 与 `EpisodeStore::upsert_episode` 在 `write_json_atomic` 前检查单条
   字节上限；新记录另检查命名空间计数。所有知识 / Episode 写（包括确认更新、元数据更新、更正产生的替代事件）都
   经过这两个 upsert；Store 在加载时从 `Config.quotas` 获得限额，已有文件不因新限额被迁移或拒绝加载。
   因此配额拒绝与正常写盘在同一处顺序执行，不存在“先写后查再删”的窗口。
+- **聚合字节账本**：`max_total_record_bytes` 对应 `quota::RecordBudget`，两个 Store 共用一个内部原子计数；
+  加载时按所有已加载记录重新序列化的规范字节求和（损坏 / 受保护文件不计入），upsert 前以“旧记录大小 → 新记录大小”
+  检查、写盘成功后才提交差值；`remove` 释放对应字节。`clear_all` 成功后把共享账本归零；检查点恢复重建 `LoadedStores`
+  以及 `write_batch` 失败回滚后重建两个 Store 时，都按重建后的知识 + Episode 重新计算。`load` 在内部重载时也按
+  旧 / 新内存状态校正账本。账本只由这两个 Store 修改，仍受 `&mut self` 单写者约束；它不覆盖其他 Store、检查点副本、
+  `.agfm-batch-tx` 备份、访问日志或整个 workspace 的磁盘占用。
 - **批量写**：`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`；`BatchWrite::{Remember, RecordEpisode}`，
   逐条调用同一核心语义（命名空间、冲突闸门、因果校验、配额），`BatchOutcome` 与输入同序。`max_batch_operations`
   在准备事务前检查；空批返回空报告且不落盘；`needs_confirmation` / `unchanged` 等业务状态是成功结果。
@@ -629,6 +636,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **测试**：新增 9 项——`quota` 单元 1、`batch` 单元 2（preparing / committed 中断恢复）、`tests/quota_batch.rs` 6 项
   （命名空间计数与隔离、超限旧数据可读可删、单条字节上限与更新拒绝、批成功与失败回滚、批长度 / 配额回滚与继续使用、
   doctor 批事务报告）；`hub::poison_tests` 同时扩展到 `close` / `clear_all` / `write_batch`。
+  后续补齐聚合字节上限时追加 `tests/quota_aggregate.rs` 4 项：跨知识 / Episode 共享计数与删除释放、更新在超限时拒绝
+  并在释放额度后成功、检查点恢复与 `clear_all` 后重算、批内超限整体回滚并重载共享账本。
 
 ## 4. 不变量
 
@@ -681,9 +690,9 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 29. 依赖方向固定为 `agfm-core-protocol → agfm-core`；根包不依赖协议 crate，协议不拥有 Store、不新增磁盘格式。
     协议包版本、`PROTOCOL_VERSION`、核心包版本与磁盘 `SCHEMA_VERSION` 各自独立。
 30. 协议句柄是宿主全权入口，不是安全沙箱；协议没有能力令牌作用域，也不声称 C ABI / 线程安全 / 完整 API 覆盖。
-31. 配额在写入前检查：新知识 / Episode 的命名空间计数、单条持久化 JSON 字节、批量操作数超限均为
+31. 配额在写入前检查：新知识 / Episode 的命名空间计数、单条与知识 + Episode 合计持久化 JSON 字节、批量操作数超限均为
     `MemoryError::QuotaExceeded` 且不改写磁盘 / 内存；默认 `QuotaPolicy` 全为 `None`，`Some(0)` 是非法配置。
-32. 配额不回写历史：已有超限 workspace 仍可打开、读取、检索、导出和删除；只有产生新记录或更新后大小超限的写入会被拒绝。
+32. 配额不回写历史：已有超限 workspace 仍可打开、读取、检索、导出和删除；只有产生新记录或更新后的大小超限的写入会被拒绝。
     配额只覆盖知识 / Episode，不等于全局磁盘 / 速率 / 租户配额。
 33. `write_batch` 的全部成功结果只在整批提交后返回；任一失败必须恢复 `knowledge/` 与 `episodes/` 及这两个 Store，
     不留下部分写入；成功后的结果和最终持久状态与逐次执行通过核心校验的同一批操作一致。
@@ -691,6 +700,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     `doctor` 报告残留。回滚 / 重建失败必须 poisoned；poisoned 时 `close()` 也拒绝，必须 drop 后重新 open。
 35. 协议 v2 在 v1 的 18 个命令上增加 `write_batch` 与 `quota_exceeded`（共 19 个命令），并提升 `PROTOCOL_VERSION` 到 2；
     v1 请求被拒绝。协议句柄用 `open_with_config` 打开时同样执行核心配额。
+36. 聚合字节账本的 `used` 必须等于当前知识 + Episode 已加载记录的规范持久化字节总和：upsert 写入成功后才提交差值，
+    删除释放；`clear_all` 归零，检查点恢复、批量回滚 / Store 重载与内部 `load` 后重新计算。该上限不是全局磁盘配额。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -719,7 +730,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 单元测试贴着实现（54）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（156）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（160）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -762,6 +773,9 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
   每命名空间知识 / Episode 计数与隔离、达标后更新仍可用、超限旧数据可读可删、单条持久化字节上限与更新拒绝、
   批成功结果与失败整批回滚（含批内配额失败）、`max_batch_operations` 预检、回滚/重载后继续使用、preparing / committed
   批事务恢复、doctor 报告 `.agfm-batch-tx` 残留、poisoned 后 `close` / `clear_all` / `write_batch` 也被拒绝。
+- 聚合状态字节上限（0.8 补齐，未发布；新增 4 项）：`tests/quota_aggregate.rs` 4 项——知识与 Episode 共享上限、
+  已有超限状态可读可删与删除释放额度、更新增长拒绝与释放后成功、检查点恢复 / `clear_all` 重算账本、
+  批内第二项超限时整批回滚并重建共享账本。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
 - 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README / USAGE 里的较长代码块目前由人工检查，
   没有接进 `cargo test`。
@@ -772,4 +786,4 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 2. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 216 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 220 项测试 / demo；macOS 未验证。

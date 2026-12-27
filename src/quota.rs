@@ -3,6 +3,9 @@
 //! 默认 [`QuotaPolicy::default`] 全部为 `None`（不设上限），保持旧行为。
 //! 配额在写入前检查；超限返回 [`MemoryError::QuotaExceeded`]，不修改磁盘或内存。
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::{MemoryError, Result};
@@ -19,6 +22,8 @@ pub struct QuotaPolicy {
     pub max_episodes_per_namespace: Option<usize>,
     /// 单条知识文档或 Episode 的持久化 JSON 字节数上限（不含这些额度以外的 store）。
     pub max_record_bytes: Option<usize>,
+    /// 知识文档 + Episode 的**合计**持久化 JSON 字节上限（不含其他 store、检查点备份与临时事务目录）。
+    pub max_total_record_bytes: Option<u64>,
     /// 单次 [`crate::MemoryHub::write_batch`] 最多接受的操作数。
     pub max_batch_operations: Option<usize>,
 }
@@ -47,6 +52,12 @@ impl QuotaPolicy {
         self
     }
 
+    /// 设置知识 + Episode 合计持久化 JSON 字节上限。
+    pub fn with_max_total_record_bytes(mut self, limit: u64) -> Self {
+        self.max_total_record_bytes = Some(limit);
+        self
+    }
+
     /// 设置单次批量写操作数上限。
     pub fn with_max_batch_operations(mut self, limit: usize) -> Self {
         self.max_batch_operations = Some(limit);
@@ -72,7 +83,80 @@ impl QuotaPolicy {
                 )));
             }
         }
+        if self.max_total_record_bytes == Some(0) {
+            return Err(MemoryError::Config(
+                "max_total_record_bytes 必须大于 0（None 表示不限制）".into(),
+            ));
+        }
         Ok(())
+    }
+}
+
+/// 一条知识或 Episode 按实际落盘格式（pretty JSON + 换行）编码后的字节数。
+pub(crate) fn persisted_json_len<T: Serialize>(value: &T) -> Result<u64> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    Ok(bytes.len() as u64)
+}
+
+/// 知识 Store 与 Episode Store 共享的聚合字节账本。
+///
+/// 所有 Store 写都要求 `&mut self`（且 `MemoryHub` 只有单写者），所以“检查后写盘、成功再提交”
+/// 不会与其他写交错。使用原子整数只是为了让两个 Store 持有同一份内部可变账本。
+#[derive(Debug)]
+pub(crate) struct RecordBudget {
+    limit: u64,
+    used: AtomicU64,
+}
+
+impl RecordBudget {
+    pub(crate) fn new(limit: u64, used: u64) -> Arc<Self> {
+        Arc::new(Self {
+            limit,
+            used: AtomicU64::new(used),
+        })
+    }
+
+    /// 检查把一条已存在记录（或新记录 `old = 0`）变成 `new` 字节后是否仍在上限内。
+    pub(crate) fn check_replace(&self, old: u64, new: u64) -> Result<()> {
+        let current = self.used.load(Ordering::SeqCst);
+        let next = current
+            .saturating_sub(old)
+            .checked_add(new)
+            .ok_or_else(|| MemoryError::QuotaExceeded("知识 / Episode 合计字节数溢出".into()))?;
+        if next > self.limit {
+            return Err(MemoryError::QuotaExceeded(format!(
+                "知识 / Episode 合计持久化状态将达 {next} 字节，超过 max_total_record_bytes={}",
+                self.limit
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn commit_replace(&self, old: u64, new: u64) {
+        self.update_used(|current| current.saturating_sub(old).saturating_add(new));
+    }
+
+    pub(crate) fn release(&self, bytes: u64) {
+        self.update_used(|current| current.saturating_sub(bytes));
+    }
+
+    pub(crate) fn reset(&self) {
+        self.used.store(0, Ordering::SeqCst);
+    }
+
+    fn update_used(&self, update: impl Fn(u64) -> u64) {
+        let mut current = self.used.load(Ordering::SeqCst);
+        loop {
+            let next = update(current);
+            match self
+                .used
+                .compare_exchange(current, next, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => return,
+                Err(actual) => current = actual,
+            }
+        }
     }
 }
 
@@ -87,6 +171,7 @@ mod tests {
             .with_max_knowledge_docs_per_namespace(1)
             .with_max_episodes_per_namespace(2)
             .with_max_record_bytes(3)
+            .with_max_total_record_bytes(5)
             .with_max_batch_operations(4)
             .validate()
             .is_ok());
@@ -94,6 +179,7 @@ mod tests {
             QuotaPolicy::new().with_max_knowledge_docs_per_namespace(0),
             QuotaPolicy::new().with_max_episodes_per_namespace(0),
             QuotaPolicy::new().with_max_record_bytes(0),
+            QuotaPolicy::new().with_max_total_record_bytes(0),
             QuotaPolicy::new().with_max_batch_operations(0),
         ] {
             assert!(matches!(policy.validate(), Err(MemoryError::Config(_))));

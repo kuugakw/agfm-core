@@ -90,8 +90,8 @@ core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）
 - `config.rs` 的默认值调参（游戏线把 `context_max_tokens` 调成 60_000、`conflict_threshold` 0.55、`hybrid_vector_weight` 0.1，
   来自与插件的对照）**没有跟进**：它会改变 0.2.0 用户的检索 / 上下文默认行为，留作单独的调参决定。
 - 游戏线的 `poisoned` 状态机在 0.6 的全量检查点恢复事务中按 core 的需要落地：回滚失败后拒绝后续变更，必须 drop 后重新 open；
-  清空事务回滚失败也进入同一保护。0.8 预览按 core 的方式补齐：写侧 `QuotaPolicy`（知识 / Episode 每命名空间计数与
-  单条持久化字节）、`write_batch` 的 `.agfm-batch-tx` 批事务，并把 `close` 纳入 poisoned 检查。
+  清空事务回滚失败也进入同一保护。0.8 预览按 core 的方式补齐：写侧 `QuotaPolicy`（知识 / Episode 每命名空间计数、
+  单条与合计持久化字节）、`write_batch` 的 `.agfm-batch-tx` 批事务，并把 `close` 纳入 poisoned 检查。
   这些不是游戏线 `GameMemory` 的 32 MiB 整状态 / pending 1024 / 单批 256 预算，也不限制其它 Store 或全局磁盘。
 - 游戏线的 `chrono → jiff` 迁移没有做：`util::now_local()` 的公开返回类型会变，属于后续破坏性变更候选（0.3 生命周期未包含）
   （游戏线给出的动因是 chrono 不再维护，RUSTSEC-2026-0543 为 INFO，不是漏洞）。

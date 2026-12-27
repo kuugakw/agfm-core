@@ -4,6 +4,41 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 0.8 配额补齐：知识 + Episode 合计状态字节上限
+
+来源：0.8 配额覆盖审计——此前只有每命名空间计数与单条字节上限，没有“状态体积”的合计约束。
+本次补上 `QuotaPolicy::max_total_record_bytes`，仍只提交、不发版。
+
+### 新增
+
+- `QuotaPolicy.max_total_record_bytes: Option<u64>`（builder `with_max_total_record_bytes`，默认 `None` 不限制；
+  `Some(0)` 被 `Config::validate` 拒绝）：限制**知识文档 + Episode** 的合计持久化 JSON 字节数
+  （实际落盘格式 pretty JSON + 换行，与单条 / 文件内容一致）。
+- `quota::RecordBudget` 共享账本：知识 Store 与 Episode Store 共用一个内部原子计数。加载时按已加载记录重新序列化的
+  字节求和；两个 upsert 在写盘前以“旧记录大小 → 新记录大小”检查，写盘成功才提交差值；`remove` 释放对应字节。
+  批量回滚后的两个 Store 重建、检查点恢复重建 `LoadedStores`、`clear_all` 后的内存重置，以及 `load` 内部重载，
+  都按当前知识 + Episode 重新计算账本，不沿用陈旧计数。
+- 配额超限仍统一返回 `MemoryError::QuotaExceeded`；已有超限状态可 `open` / 读取 / 检索 / 导出 / 删除，
+  只有写入后结果不超过对应上限才接受（更新也按更新后的完整记录与合计字节检查）。
+- 范围仍是知识 + Episode：`max_total_record_bytes` 不是全局 workspace 磁盘配额，不计 `access/`、事务备份、
+  检查点副本、staging、archival、snapshots、graph、workflow、上下文、日志或外部向量。
+
+### 兼容性 / 迁移
+
+- 不改变磁盘格式（`SCHEMA_VERSION` 仍为 **6**）、核心 Cargo 版本仍为 **0.2.1**、协议仍为 **v2 / 0.2.0**。
+  `Config` 增加公开字段 `quotas.max_total_record_bytes`（Rust struct literal 下游需补字段）；默认不限制，旧行为不变。
+  协议没有配额配置命令：`EngineMemory::open_with_config` 传入的 `Config.quotas` 同样包含新字段，
+  超限由现有 v2 `quota_exceeded` 错误码返回；没有新增命令或线字段，因此不提升 `PROTOCOL_VERSION`。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**220** 项（core 215 项：54 单元 + 160 集成 + 1 文档；协议 crate 5 项集成）。
+  本次新增 4 项 [`tests/quota_aggregate.rs`](tests/quota_aggregate.rs)：跨两个 Store 计数与删除释放、更新拒绝与释放后成功、
+  检查点恢复 / `clear_all` 后重算账本、批量写中第二项触发聚合上限时整批回滚并重载预算；
+  `quota` 单元测试补充 `max_total_record_bytes=0` 的配置拒绝。
+
 ## 未发布 · 协议 v2：批量写与 quota_exceeded（协议包 0.2.0，未发版）
 
 来源：0.8 完成后的覆盖审计——协议 v1 只有 18 个命令，既不能调用 `write_batch`，又把核心配额拒绝藏在

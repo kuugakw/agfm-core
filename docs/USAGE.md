@@ -590,6 +590,7 @@ let quotas = QuotaPolicy::new()
     .with_max_knowledge_docs_per_namespace(10_000)
     .with_max_episodes_per_namespace(50_000)
     .with_max_record_bytes(64 * 1024)
+    .with_max_total_record_bytes(32 * 1024 * 1024)
     .with_max_batch_operations(256);
 let mut hub = MemoryHub::with_config(Config::new("project_memory").with_quota_policy(quotas))?;
 
@@ -606,14 +607,17 @@ let report = hub.write_batch(vec![
 | `max_knowledge_docs_per_namespace` | 每个命名空间最多保存的知识文档数（含软归档）；只在**新建文档**时计数，达到上限拒绝新文档；更新 / 确认覆盖已有文档不增加计数 |
 | `max_episodes_per_namespace` | 每个命名空间最多保存的 Episode 数（含已撤回 / 已被更正的旧事件）；新建事件（含更正产生的替代事件）计数，更新已有事件不增加计数 |
 | `max_record_bytes` | 单条知识或 Episode 的**持久化 JSON 文件字节数**上限（与 `write_json_atomic` 写出内容一致）；新建与更新都检查 |
+| `max_total_record_bytes` | **知识 + Episode 的合计**持久化 JSON 字节上限。两个 Store 共用同一账本，新建按新增字节、更新按新旧差值、删除释放额度；写盘成功后记账。检查点恢复 / 清空 / 批回滚重建 Store 时按新状态重新计算；默认不限制 |
 | `max_batch_operations` | 单次 `write_batch` 的操作数上限；在准备工作前检查 |
 
 - 上限为 `Some(0)` 是 `Config` 错误；`None` 表示不限制。**超限返回 `MemoryError::QuotaExceeded`**（展示为“超出配额: …”），
   在写入前拒绝，内存与磁盘都不改变。配额是写边界：已有 workspace 即使超过新配置的上限仍可 `open`、读取、检索、导出、
-  删除与缩小；只有新的写入 / 更新后的大小超限才拒绝。查询 / 检索 / 删除 / 确认等不产生新记录的操作不消耗计数。
-- **范围边界**：配额只覆盖知识文档与 Episode 的上述四项；不是整个 workspace 的磁盘配额 / 速率限制 / 租户计费，
-  也不限制 staging、archival、snapshots、graph、workflow、上下文、checkpoint、访问日志或外部向量。已有检查点 / 旧数据
-  不会因新配额被迁移或删除。CLI 没有配额参数；用 Rust `Config`（或 `EngineMemory::open_with_config`）设置。
+  和删除；写入（含更新）只有在结果不超过对应上限时才接受，删除记录会释放额度。查询 / 检索 / 删除 / 确认等
+  不产生新记录的操作不消耗计数（确认等更新仍检查更新后的记录 / 合计字节）。
+- **范围边界**：配额只覆盖知识文档与 Episode 的上述五项；`max_total_record_bytes` 是这两个 Store 的合计上限，
+  不是整个 workspace 的磁盘配额 / 速率限制 / 租户计费，不计 `access/`、`.agfm-*` 事务备份、检查点副本、staging、
+  archival、snapshots、graph、workflow、上下文、访问日志或外部向量。已有检查点 / 旧数据不会因新配额被迁移或删除。
+  CLI 没有配额参数；用 Rust `Config`（或 `EngineMemory::open_with_config`）设置。
   当前协议 v2 把核心 `QuotaExceeded` 映射为独立错误码 `quota_exceeded`（v1 曾在 `invalid_input` 中承载配额拒绝；v1 请求现已明确拒绝）。
 - **`MemoryHub::write_batch(Vec<BatchWrite>) -> Result<BatchReport>`**（0.8）：
   `BatchWrite::{Remember(RememberRequest), RecordEpisode(EpisodeRequest)}`，批内按顺序执行，结果 `BatchReport.outcomes`

@@ -30,7 +30,7 @@
   它不是核心 crate 的依赖，也不改变磁盘 schema。v2 在 v1 的 18 个命令上加 `write_batch` 与 `quota_exceeded`；
   见 [协议参考](PROTOCOL.md)。
 - **0.8 预览：写侧配额、批量写事务与 poisoned 加固**：显式 `QuotaPolicy`（知识 / Episode 每命名空间计数、
-  单条持久化 JSON 字节、批量操作数）、`write_batch` 的 `.agfm-batch-tx` 原子事务、poisoned 后 `close` 也拒绝。
+  单条与合计持久化 JSON 字节、批量操作数）、`write_batch` 的 `.agfm-batch-tx` 原子事务、poisoned 后 `close` 也拒绝。
   不改变磁盘 schema（仍为 6）。见 [使用手册第 14 节](USAGE.md)。
 
 因此：从 crates.io 或 `agfm-core-v0.2.1` 标签安装时，不会得到标有“预览 / 未发布”的功能。

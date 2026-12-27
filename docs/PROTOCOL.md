@@ -202,7 +202,7 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 | `json` | 核心 JSON 错误 |
 | `config` | 核心配置不合法 |
 | `invalid_input` | 核心语义校验失败（空正文、非法权重、删除受保护检查点等） |
-| `quota_exceeded` | 0.8 的核心写侧配额超限（v2 新增；知识 / Episode 每命名空间计数、单条持久化字节或批量长度）；整批写时仍整批回滚 |
+| `quota_exceeded` | 0.8 的核心写侧配额超限（v2 新增；知识 / Episode 每命名空间计数、单条 / 合计持久化状态字节或批量长度）；整批写时仍整批回滚 |
 | `locked` | workspace 已被另一个 `EngineMemory` / `MemoryHub` 实例独占锁定 |
 | `not_found` | 找不到目标对象、检查点或分支目标 |
 | `permission_denied` | 核心权限不足（全量 `EngineMemory` 通常不会返回；令牌 API 使用原生接口） |

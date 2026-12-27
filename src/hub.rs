@@ -59,6 +59,7 @@ use crate::lock::WorkspaceLock;
 use crate::model::{
     ArchiveCategory, BehaviorStatus, CoarseType, RiskLevel, SearchMode, VerifyStatus,
 };
+use crate::quota::RecordBudget;
 use crate::snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
 use crate::staging::{StageOptions, StagingLog, StagingRecord, StagingScan};
 use crate::text;
@@ -345,23 +346,30 @@ struct LoadedStores {
 
 impl LoadedStores {
     fn load(config: &Config, workspace: &Path) -> Result<Self> {
+        let mut knowledge = KnowledgeStore::new(
+            workspace,
+            config.rag_top_k,
+            config.conflict_threshold,
+            config.hybrid_vector_weight,
+            config.quotas.max_knowledge_docs_per_namespace,
+            config.quotas.max_record_bytes,
+        )?;
+        let mut episodes = EpisodeStore::new(
+            workspace,
+            config.quotas.max_episodes_per_namespace,
+            config.quotas.max_record_bytes,
+        )?;
+        attach_record_budget(
+            config.quotas.max_total_record_bytes,
+            &mut knowledge,
+            &mut episodes,
+        )?;
         Ok(Self {
             staging: StagingLog::new(workspace, config.staging_roll_hours)?,
             archival: ArchivalStore::new(workspace)?,
             snapshots: SnapshotStore::new(workspace)?,
-            knowledge: KnowledgeStore::new(
-                workspace,
-                config.rag_top_k,
-                config.conflict_threshold,
-                config.hybrid_vector_weight,
-                config.quotas.max_knowledge_docs_per_namespace,
-                config.quotas.max_record_bytes,
-            )?,
-            episodes: EpisodeStore::new(
-                workspace,
-                config.quotas.max_episodes_per_namespace,
-                config.quotas.max_record_bytes,
-            )?,
+            knowledge,
+            episodes,
             graph: GraphStore::new(workspace)?,
             decisions: DecisionStore::new(workspace, config.review_high_risk_only)?,
             behaviors: BehaviorStore::new(workspace)?,
@@ -372,6 +380,24 @@ impl LoadedStores {
             )?,
         })
     }
+}
+
+fn attach_record_budget(
+    limit: Option<u64>,
+    knowledge: &mut KnowledgeStore,
+    episodes: &mut EpisodeStore,
+) -> Result<()> {
+    let Some(limit) = limit else {
+        return Ok(());
+    };
+    let used = knowledge
+        .persisted_state_bytes()?
+        .checked_add(episodes.persisted_state_bytes()?)
+        .ok_or_else(|| MemoryError::QuotaExceeded("知识 / Episode 合计字节数溢出".into()))?;
+    let budget = RecordBudget::new(limit, used);
+    knowledge.attach_record_budget(budget.clone());
+    episodes.attach_record_budget(budget);
+    Ok(())
 }
 
 impl MemoryHub {
@@ -1396,7 +1422,7 @@ impl MemoryHub {
 
     fn reload_write_batch_stores(&mut self) -> Result<()> {
         let quotas = &self.config.quotas;
-        let knowledge = KnowledgeStore::new(
+        let mut knowledge = KnowledgeStore::new(
             &self.workspace,
             self.config.rag_top_k,
             self.config.conflict_threshold,
@@ -1404,11 +1430,12 @@ impl MemoryHub {
             quotas.max_knowledge_docs_per_namespace,
             quotas.max_record_bytes,
         )?;
-        let episodes = EpisodeStore::new(
+        let mut episodes = EpisodeStore::new(
             &self.workspace,
             quotas.max_episodes_per_namespace,
             quotas.max_record_bytes,
         )?;
+        attach_record_budget(quotas.max_total_record_bytes, &mut knowledge, &mut episodes)?;
         self.knowledge = knowledge;
         self.episodes = episodes;
         Ok(())
@@ -1750,6 +1777,7 @@ impl MemoryHub {
         self.archival.reset_after_clear();
         self.knowledge.reset_after_clear();
         self.episodes.reset_after_clear();
+        self.knowledge.reset_record_budget();
         self.graph.reset_after_clear();
         self.checkpoints.reset_after_clear();
         self.behaviors.reset_after_clear();

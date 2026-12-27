@@ -13,6 +13,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,6 +22,7 @@ use crate::access::{validate_namespace_name, DEFAULT_NAMESPACE};
 use crate::error::{MemoryError, Result};
 use crate::knowledge::Evidence;
 use crate::lifecycle::validate_importance;
+use crate::quota::{persisted_json_len, RecordBudget};
 use crate::text;
 use crate::util;
 
@@ -504,6 +506,7 @@ pub struct EpisodeStore {
     dir: PathBuf,
     max_docs_per_namespace: Option<usize>,
     max_record_bytes: Option<usize>,
+    record_budget: Option<Arc<RecordBudget>>,
     episodes: BTreeMap<String, Episode>,
     index: HashMap<String, EpisodeIndex>,
     /// 已存在但不能当作正常事件加载的文件（JSON 损坏、episode_id / 文件名不匹配、重复 ID）。
@@ -524,6 +527,7 @@ impl EpisodeStore {
             dir,
             max_docs_per_namespace,
             max_record_bytes,
+            record_budget: None,
             episodes: BTreeMap::new(),
             index: HashMap::new(),
             protected_paths: HashSet::new(),
@@ -543,6 +547,19 @@ impl EpisodeStore {
     }
 
     fn load(&mut self) -> Result<()> {
+        let old_bytes = match &self.record_budget {
+            Some(_) => Some(self.persisted_state_bytes()?),
+            None => None,
+        };
+        let result = self.load_inner();
+        if let (Some(budget), Some(old_bytes)) = (&self.record_budget, old_bytes) {
+            let new_bytes = self.persisted_state_bytes()?;
+            budget.commit_replace(old_bytes, new_bytes);
+        }
+        result
+    }
+
+    fn load_inner(&mut self) -> Result<()> {
         self.episodes.clear();
         self.index.clear();
         self.protected_paths.clear();
@@ -588,18 +605,50 @@ impl EpisodeStore {
         }
     }
 
+    /// 当前已加载 Episode 按实际持久化 JSON 格式序列化后的字节总数。
+    pub(crate) fn persisted_state_bytes(&self) -> Result<u64> {
+        let mut total = 0u64;
+        for episode in self.episodes.values() {
+            total = total
+                .checked_add(persisted_json_len(episode)?)
+                .ok_or_else(|| {
+                    MemoryError::QuotaExceeded("知识 / Episode 合计字节数溢出".into())
+                })?;
+        }
+        Ok(total)
+    }
+
+    pub(crate) fn attach_record_budget(&mut self, budget: Arc<RecordBudget>) {
+        self.record_budget = Some(budget);
+    }
+
     fn upsert_episode(&mut self, episode: Episode) -> Result<()> {
-        if let Some(limit) = self.max_record_bytes {
-            let mut bytes = serde_json::to_vec_pretty(&episode)?;
-            bytes.push(b'\n');
-            let bytes = bytes.len();
-            if bytes > limit {
+        let new_bytes = if self.max_record_bytes.is_some() || self.record_budget.is_some() {
+            Some(persisted_json_len(&episode)?)
+        } else {
+            None
+        };
+        if let (Some(limit), Some(bytes)) = (self.max_record_bytes, new_bytes) {
+            if bytes > limit as u64 {
                 return Err(MemoryError::QuotaExceeded(format!(
                     "Episode `{}` 的持久化 JSON 为 {bytes} 字节，超过 max_record_bytes={limit}",
                     episode.episode_id
                 )));
             }
         }
+        let budget_change = if let Some(budget) = self.record_budget.clone() {
+            let new_bytes = new_bytes.expect("有聚合预算时一定计算了新字节数");
+            let old_bytes = self
+                .episodes
+                .get(&episode.episode_id)
+                .map(persisted_json_len)
+                .transpose()?
+                .unwrap_or(0);
+            budget.check_replace(old_bytes, new_bytes)?;
+            Some((budget, old_bytes, new_bytes))
+        } else {
+            None
+        };
         if !self.episodes.contains_key(&episode.episode_id) {
             if let Some(limit) = self.max_docs_per_namespace {
                 let count = self
@@ -632,6 +681,9 @@ impl EpisodeStore {
         self.index
             .insert(episode.episode_id.clone(), build_index(&episode));
         self.episodes.insert(episode.episode_id.clone(), episode);
+        if let Some((budget, old_bytes, new_bytes)) = budget_change {
+            budget.commit_replace(old_bytes, new_bytes);
+        }
         Ok(())
     }
 
@@ -910,6 +962,15 @@ impl EpisodeStore {
                 "Episode `{episode_id}` 的规范路径是损坏或错绑的受保护文件，不能只删这一个路径；请备份后手动修复"
             )));
         }
+        let old_bytes = if self.record_budget.is_some() {
+            self.episodes
+                .get(episode_id)
+                .map(persisted_json_len)
+                .transpose()?
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let file_existed = match fs::remove_file(&path) {
             Ok(()) => true,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
@@ -917,6 +978,11 @@ impl EpisodeStore {
         };
         let was_loaded = self.episodes.remove(episode_id).is_some();
         self.index.remove(episode_id);
+        if was_loaded {
+            if let Some(budget) = &self.record_budget {
+                budget.release(old_bytes);
+            }
+        }
         Ok(was_loaded || file_existed)
     }
 
