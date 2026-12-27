@@ -58,7 +58,7 @@ MemoryHub（Rust 库 / agfm CLI）
 协议当前为 **v5**（crate 0.5.0）：v2 增加 `write_batch` 与 `quota_exceeded`；v3 增加 `get_quota` / `set_quota_policy`；
 v4 增加 `get_workspace_usage`；v5 为 `write_batch` 增加 `remove_knowledge` / `remove_episode`（仍 22 个命令；旧版本请求被明确拒绝）。
 0.8 预览增加显式写侧配额（知识 / Episode 计数、单条持久化大小、批量长度）、`write_batch` 原子批量写 / 删事务、
-workspace 实际占用观测与检索语料统计缓存（全语料 df / total_len 不再每次查询全量扫描），
+workspace 实际占用观测与检索优化（全语料 df / total_len 增量缓存，BM25 / 哈希向量从 postings 取候选），
 并把 poisoned 隔离补到 `close` 等所有变更入口；见 [使用手册第 14 节](docs/USAGE.md)。
 
 ## 快速开始

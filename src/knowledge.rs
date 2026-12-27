@@ -739,6 +739,9 @@ pub struct KnowledgeStore {
     document_frequency: HashMap<String, usize>,
     /// 全语料索引长度之和，随索引增量维护，用于 O(1) 读取 avgdl。
     total_index_len: usize,
+    /// 倒排候选表：token → 含该 token 的 doc_id 集合，随索引增量维护。
+    /// 只用于缩小 BM25 / 哈希向量检索的候选；评分仍读取每篇文档的 `DocIndex`。
+    postings: HashMap<String, BTreeSet<String>>,
     /// 已存在但不能当作正常文档加载的文件（JSON 损坏、doc_id / 文件名不匹配、重复 ID）。
     /// 规范化后的路径身份集合；写入时命中这些路径必须拒绝覆盖，保护现场供取证。
     protected_paths: HashSet<String>,
@@ -781,6 +784,7 @@ impl KnowledgeStore {
             index: HashMap::new(),
             document_frequency: HashMap::new(),
             total_index_len: 0,
+            postings: HashMap::new(),
             protected_paths: HashSet::new(),
         };
         store.load()?;
@@ -840,7 +844,7 @@ impl KnowledgeStore {
                 continue;
             }
             let index = build_index(&doc);
-            self.add_index_stats(&index);
+            self.add_index_stats(&doc.doc_id, &index);
             self.index.insert(doc.doc_id.clone(), index);
             self.docs.insert(doc.doc_id.clone(), doc);
         }
@@ -936,9 +940,9 @@ impl KnowledgeStore {
         util::write_json_atomic(&path, &doc)?;
         let index = build_index(&doc);
         if let Some(old) = self.index.remove(&doc.doc_id) {
-            self.remove_index_stats(&old);
+            self.remove_index_stats(&doc.doc_id, &old);
         }
-        self.add_index_stats(&index);
+        self.add_index_stats(&doc.doc_id, &index);
         self.index.insert(doc.doc_id.clone(), index);
         self.docs.insert(doc.doc_id.clone(), doc);
         if let Some((budget, old_bytes, new_bytes)) = budget_change {
@@ -1568,7 +1572,7 @@ impl KnowledgeStore {
         }
         self.docs.remove(doc_id);
         if let Some(index) = self.index.remove(doc_id) {
-            self.remove_index_stats(&index);
+            self.remove_index_stats(doc_id, &index);
         }
         if let Some(budget) = &self.record_budget {
             budget.release(old_bytes);
@@ -1665,22 +1669,33 @@ impl KnowledgeStore {
         self.index.clear();
         self.document_frequency.clear();
         self.total_index_len = 0;
+        self.postings.clear();
     }
 
-    fn add_index_stats(&mut self, index: &DocIndex) {
+    fn add_index_stats(&mut self, doc_id: &str, index: &DocIndex) {
         self.total_index_len = self.total_index_len.saturating_add(index.len);
         for token in index.tf.keys() {
             *self.document_frequency.entry(token.clone()).or_insert(0) += 1;
+            self.postings
+                .entry(token.clone())
+                .or_default()
+                .insert(doc_id.to_string());
         }
     }
 
-    fn remove_index_stats(&mut self, index: &DocIndex) {
+    fn remove_index_stats(&mut self, doc_id: &str, index: &DocIndex) {
         self.total_index_len = self.total_index_len.saturating_sub(index.len);
         for token in index.tf.keys() {
             if let Some(count) = self.document_frequency.get_mut(token) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
                     self.document_frequency.remove(token);
+                }
+            }
+            if let Some(postings) = self.postings.get_mut(token) {
+                postings.remove(doc_id);
+                if postings.is_empty() {
+                    self.postings.remove(token);
                 }
             }
         }
@@ -1727,22 +1742,40 @@ impl KnowledgeStore {
         if options.mode == SearchMode::Bm25 && self.docs.is_empty() {
             return Ok(empty(0));
         }
-        let candidates: Vec<&String> = self
-            .docs
-            .iter()
-            .filter(|(_, doc)| {
-                options
-                    .category
+        let matches_filters = |doc: &KnowledgeDoc| {
+            options
+                .category
+                .as_deref()
+                .is_none_or(|wanted| doc.category == wanted)
+                && options
+                    .namespace
                     .as_deref()
-                    .is_none_or(|wanted| doc.category == wanted)
-                    && options
-                        .namespace
-                        .as_deref()
-                        .is_none_or(|wanted| doc.namespace == wanted)
-                    && (options.include_archived || doc.status == LifecycleStatus::Active)
-            })
-            .map(|(id, _)| id)
-            .collect();
+                    .is_none_or(|wanted| doc.namespace == wanted)
+                && (options.include_archived || doc.status == LifecycleStatus::Active)
+        };
+        // BM25 与哈希向量只给“至少共享一个查询 token”的文档正分；从 postings 取候选并集，
+        // 不再扫描全部文档。外部 query_vector 可与任意文档的向量比较，仍保留全量候选。
+        let candidates: Vec<&String> =
+            if options.mode != SearchMode::Bm25 && options.query_vector.is_some() {
+                self.docs
+                    .iter()
+                    .filter(|(_, doc)| matches_filters(doc))
+                    .map(|(id, _)| id)
+                    .collect()
+            } else {
+                let mut ids: BTreeSet<&str> = BTreeSet::new();
+                for token in &query_tokens {
+                    if let Some(postings) = self.postings.get(token) {
+                        ids.extend(postings.iter().map(String::as_str));
+                    }
+                }
+                ids.into_iter()
+                    .filter_map(|id| {
+                        let (doc_id, doc) = self.docs.get_key_value(id)?;
+                        matches_filters(doc).then_some(doc_id)
+                    })
+                    .collect()
+            };
         if candidates.is_empty() {
             return Ok(empty(0));
         }
@@ -2187,6 +2220,16 @@ mod tests {
                 }
             }
             assert_eq!(store.document_frequency, expected);
+            let mut expected_postings: HashMap<String, BTreeSet<String>> = HashMap::new();
+            for (doc_id, index) in &store.index {
+                for token in index.tf.keys() {
+                    expected_postings
+                        .entry(token.clone())
+                        .or_default()
+                        .insert(doc_id.clone());
+                }
+            }
+            assert_eq!(store.postings, expected_postings);
         }
 
         let dir = tempfile::tempdir().unwrap();

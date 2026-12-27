@@ -4,6 +4,37 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 用倒排 postings 缩小 BM25 / 哈希向量候选集
+
+来源：上一步缓存了全语料 df / total_len，但检索仍遍历全部文档打分。DESIGN §7 的开放性能问题继续指向
+全量候选。本次为 `KnowledgeStore` 增加 token → doc_id 的倒排候选表，只读查询不再从全语料起步。
+
+### 改动
+
+- `KnowledgeStore` 新增 `postings: HashMap<String, BTreeSet<String>>`（token → 含该 token 的 doc_id），
+  与 `index` 同生命周期维护：加载时按文档建表；写入 / 替换先移除旧索引的 posting 再插入新 token；
+  删除移除对应 doc_id；`clear_all` / `reset_after_clear` / 重载清空重建。`BTreeSet` 保持 doc_id 稳定顺序。
+- `search_scoped` 的 BM25 与哈希向量路径：取全部查询 token 的 postings 并集，再应用 category / namespace /
+  include_archived 过滤后评分；不再遍历全部文档。不可读命名空间的隐藏计数仍按同一并集评分后统计，
+  df / avgdl 仍用全语料缓存，BM25 公式、RRF、排序与结果字段不变。
+- 外部 `query_vector` 路径仍保留全量候选（任意文档的外部向量都可能与查询向量相似，且维度校验需要遍历文档）；
+  BM25 模式即使带了 query_vector 也不使用向量通道，仍走 postings。
+- 原有单元测试 `corpus_stats_stay_in_sync_across_index_updates` 扩展为同时逐项核对 postings 与 `index`
+  重算值；现有检索 / 隐藏 / 排名测试回归覆盖结果一致性。无新增测试项（测试总数仍 246）。
+
+### 边界与兼容性
+
+- 仍是全量内存索引、每篇文档一个 tf 哈希、逐候选 BM25 / 向量打分；没有分块、LRU、近似向量索引或容量承诺。
+  改进的是 BM25 / 哈希向量查询的候选起点：不再扫描不含任何查询 token 的文档。
+- 不改公开 API、配置、磁盘格式、协议或检索结果；核心 `0.2.1`、schema `6`、协议 v5 / `0.5.0` 不变，未发版。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**246** 项（core 236 项：55 单元 + 171 集成 + 10 文档；协议 crate 10 项：
+  8 集成 + 2 文档）。
+
 ## 未发布 · 协议 v5：`write_batch` 暴露知识 / Episode 删除操作
 
 来源：核心 `write_batch` 已支持 `RemoveKnowledge` / `RemoveEpisode`，但协议 v4 的 `BatchWriteParams` 仍只接受

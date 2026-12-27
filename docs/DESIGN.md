@@ -244,8 +244,12 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **语料统计缓存**：`KnowledgeStore` 维护 `document_frequency`（token → 含该 token 的文档数）与 `total_index_len`
   （全语料索引长度之和），在加载、写入 / 替换、删除、清空与事务后重建时随 `index` 同步：
   替换同一 doc_id 先减旧索引统计再加新索引，删除 / 清空释放对应计数。检索直接用缓存的 df 与 avgdl，
-  不再为每个 query token 扫描全部 `DocIndex`，BM25 分值与排序口径不变。每文档 tf 哈希与全量候选打分仍保留，
-  倒排列表 / 分块 / LRU 未做（见 §7）。
+  不再为每个 query token 扫描全部 `DocIndex`，BM25 分值与排序口径不变。
+- **倒排候选表**：`KnowledgeStore` 另维护 `postings: token → BTreeSet<doc_id>`，与 `index` 同步增删（替换时先移除旧
+  token 的 posting 再插入新 token）。BM25 与哈希向量检索只对查询 token postings 并集的文档应用 category /
+  namespace / include_archived 过滤后评分，不再遍历全部文档；`BTreeSet` 保持 doc_id 稳定顺序。
+  外部 `query_vector` 可与任意文档向量比较（且维度校验依赖文档），因此该路径仍保留全量候选；候选评分仍读取
+  每篇文档的 `DocIndex`。分块 / LRU 未做（见 §7）。
 - **哈希向量**：128 维，`crc32(token) % 128` 累加 TF，L2 归一化。确定、跨进程稳定，**不是语义 embedding**。
   向量通道只给与查询共享至少一个 token 的哈希文档非零分，避免哈希碰撞把零共享词的文档拉进来。
 - **hybrid**：不再对分数做 min-max 线性混合（对分数量纲 / 离群值敏感），改为 RRF：
@@ -807,9 +811,9 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 - 共同底座回灌（0.2.1 新增 `tests/shared_core_regressions.rs` 12 项 + `util` / `staging` 单元 4 项）：损坏 / 错绑 / 碰撞文件拒绝覆盖、
   确认覆盖改自己的向量维度、检索选项先校验、超限上下文规范化、证据合并、doctor 的 ID↔文件名绑定与事务目录、只读锁文件、
   长文件名有界、快照绝对时间排序、改分类相似闸门。详见 [`SHARED_CORE.md`](SHARED_CORE.md)。
-- 检索语料统计缓存（0.8 补齐，未发布；新增 1 项单元测试）：`knowledge::tests::corpus_stats_stay_in_sync_across_index_updates`——
-  写入、替换同一 doc_id、删除、重载与 `clear_all` 后，缓存的 `document_frequency` / `total_index_len` 与
-  实际 `index` 逐一相等；替换 / 删除 / 清空必须移除旧 token 计数，BM25 分值口径不变。
+- 检索语料统计缓存与倒排候选（0.8 补齐，未发布；新增 1 项单元测试）：`knowledge::tests::corpus_stats_stay_in_sync_across_index_updates`——
+  写入、替换同一 doc_id、删除、重载与 `clear_all` 后，缓存的 `document_frequency` / `total_index_len` / `postings`
+  与实际 `index` 逐一相等；替换 / 删除 / 清空必须移除旧 token 计数与 posting，BM25 分值与排序口径不变。
 - 生命周期与回收（0.3，未发布；新增 18 项）：`tests/lifecycle.rs` 12 项、`tests/cli_lifecycle.rs` 2 项、`lifecycle` 单元 4 项——
   旧文档 / schema 缺省与 v2→v3 升级、importance / ttl 校验、衰减步数与封顶、预览不改盘 / 应用软归档不删除 / 重复应用幂等、
   阈值与 0 关闭、pinned 跳过自动但允许手动、TTL 到期与强化续期、强化 +1 / 封顶 / 拒绝锚点倒退、
@@ -871,6 +875,6 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 版本顺序、每版的职责与来源映射统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md)；本节只列尚未定案的设计问题：
 
 1. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
-2. **性能**：索引仍全量内存、候选仍全量打分；全语料 df / total_len 已增量缓存（0.8 补齐），
-   到万级 / 十万级文档时的倒排 / 分块 / LRU 策略仍未做；
+2. **性能**：索引仍全量内存；全语料 df / total_len 已增量缓存，BM25 / 哈希向量候选已由 postings 缩小（0.8 补齐），
+   但外部向量仍全量候选、每个候选仍逐篇打分；分块 / LRU / 万级与十万级吞吐压测仍未做；
 3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 246 项测试 / demo；macOS 未验证。
