@@ -4,6 +4,26 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 相似冲突检测由 postings 收窄候选
+
+来源：正文 token 集合索引去掉了重复分词，但阈值 > 0 时每次 remember / 分类迁移仍遍历全部文档比较 Jaccard。
+Jaccard ≥ 正阈值必然至少共享一个正文 token，而现有 `postings` 已包含所有正文 token（另含 tag / category）。
+
+### 优化
+
+- 新增 `KnowledgeStore::best_similar_doc`：对阈值 > 0 的相似冲突检测，先从新正文 token 集合的 postings 并集取
+  候选（BTreeSet，按 `doc_id` 排序），再过滤同 namespace / category、排除自身，并用候选 `DocIndex.body_tokens`
+  计算正文 Jaccard、取第一个最高分。`remember` 与 `update_metadata` 分类迁移共用它。
+- `postings` 的 tag / category token 只会让候选成为超集，不会改变正文 Jaccard 或阈值；未命中任何 postings 的
+  文档没有正文 token 重叠，Jaccard 为 0，不可能达到正的 `conflict_threshold`。阈值 0 分支仍不跑相似检测。
+- 候选用 BTreeSet 按 `doc_id` 顺序遍历，仍只在相似度严格更高时替换最高分，与旧逐篇扫描的选文和同分规则一致；
+  相同阈值下每条写入仍需比较多篇候选的集合，但不必扫描全库。`update_metadata` 的更高相似度优先规则不变。
+- 基准示例新增可选第 4 参数 `conflict_threshold`（默认 0.0）；阈值 > 0 时语料额外带四个仅本篇出现的字母 token，
+  避免默认冲突闸门让多数合成写入变成 `needs_confirmation`，所以阈值 > 0 的建库观测不与默认 0.0 语料直接比较。
+  一次 `2000 100 10 0.6`：2000 条均建成，setup 17.63s；查询 BM25 mean 2.93ms / p95 3.22ms、向量 3.56 / 4.37ms、
+  hybrid 4.12 / 4.29ms（主机负载有波动，只作观测）。
+- 不改变 API / 协议 / 版本 / 测试数（251）；`knowledge_search` 16 项与全量测试通过。
+
 ## 未发布 · 新增 `agfm recover`：显式完成中断事务恢复并重新体检
 
 来源：`open` 已会自动恢复 `.agfm-restore-tx` / `.agfm-clear-tx` / `.agfm-batch-tx`，`doctor` 会报告残留，

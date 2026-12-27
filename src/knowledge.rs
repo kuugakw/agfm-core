@@ -1096,29 +1096,10 @@ impl KnowledgeStore {
         // 2) 同分类相似文本检测
         if self.conflict_threshold > 0.0 {
             let new_set = text::token_set(&text);
-            let mut best: Option<(String, f64)> = None;
-            for doc in self.docs.values() {
-                if doc.namespace != req.namespace || doc.category != category {
-                    continue;
-                }
-                let Some(index) = self.index.get(&doc.doc_id) else {
-                    continue;
-                };
-                let similarity = text::jaccard(&new_set, &index.body_tokens);
-                if similarity >= self.conflict_threshold
-                    && best
-                        .as_ref()
-                        .is_none_or(|(_, best_sim)| similarity > *best_sim)
-                {
-                    best = Some((doc.doc_id.clone(), similarity));
-                }
-            }
-            if let Some((existing_id, similarity)) = best {
-                let existing = self
-                    .docs
-                    .get(&existing_id)
-                    .cloned()
-                    .expect("相似检测来源一定存在");
+            if let Some((existing, similarity)) =
+                self.best_similar_doc(&req.namespace, &category, &new_set, None)
+            {
+                let existing = existing.clone();
                 if !req.confirm {
                     return Ok(RememberResult {
                         status: RememberStatus::NeedsConfirmation,
@@ -1309,30 +1290,17 @@ impl KnowledgeStore {
                     // 只改分类也可能绕过相似冲突闸门：移入目标分类前在该命名空间内再做一次
                     // 同文相似度检查（完全同文已被上面的检查拒绝）。
                     let tokens = text::token_set(&existing.text);
-                    let similar = self
-                        .docs
-                        .values()
-                        .filter_map(|other| {
-                            if other.doc_id == existing.doc_id
-                                || other.namespace != existing.namespace
-                                || other.category != category
-                            {
-                                return None;
-                            }
-                            let index = self.index.get(&other.doc_id)?;
-                            Some((
-                                other.doc_id.as_str(),
-                                text::jaccard(&tokens, &index.body_tokens),
-                            ))
-                        })
-                        .filter(|(_, similarity)| *similarity >= self.conflict_threshold)
-                        .max_by(|left, right| {
-                            left.1.total_cmp(&right.1).then_with(|| right.0.cmp(left.0))
-                        });
-                    if let Some((other_id, similarity)) = similar {
+                    let similar = self.best_similar_doc(
+                        &existing.namespace,
+                        category,
+                        &tokens,
+                        Some(&existing.doc_id),
+                    );
+                    if let Some((other, similarity)) = similar {
                         return Err(MemoryError::InvalidInput(format!(
-                            "目标分类 {category} 已有相似知识 {other_id}（Jaccard {similarity:.3} ≥ 阈值 {:.3}）；元数据移动不能绕过相似冲突确认，请先显式合并或删除另一条",
-                            self.conflict_threshold
+                            "目标分类 {category} 已有相似知识 {other_id}（Jaccard {similarity:.3} ≥ 阈值 {threshold:.3}）；元数据移动不能绕过相似冲突确认，请先显式合并或删除另一条",
+                            other_id = other.doc_id.as_str(),
+                            threshold = self.conflict_threshold
                         )));
                     }
                 }
@@ -1737,6 +1705,45 @@ impl KnowledgeStore {
                 self.docs.get(doc_id)
             }
         })
+    }
+
+    /// 在阈值 > 0 时用全文 token postings 取候选（只是超集，仍按正文 `body_tokens` 计算 Jaccard），
+    /// 再按 doc_id 顺序选出第一个达到阈值的最高相似文档；与逐篇扫描的候选结果和同分规则一致。
+    fn best_similar_doc(
+        &self,
+        namespace: &str,
+        category: &str,
+        tokens: &HashSet<String>,
+        exclude_doc_id: Option<&str>,
+    ) -> Option<(&KnowledgeDoc, f64)> {
+        let mut candidates: BTreeSet<&str> = BTreeSet::new();
+        for token in tokens {
+            if let Some(postings) = self.postings.get(token) {
+                candidates.extend(postings.iter().map(String::as_str));
+            }
+        }
+        let mut best: Option<(&KnowledgeDoc, f64)> = None;
+        for doc_id in candidates {
+            if Some(doc_id) == exclude_doc_id {
+                continue;
+            }
+            let Some(doc) = self.docs.get(doc_id) else {
+                continue;
+            };
+            if doc.namespace != namespace || doc.category != category {
+                continue;
+            }
+            let Some(index) = self.index.get(doc_id) else {
+                continue;
+            };
+            let similarity = text::jaccard(tokens, &index.body_tokens);
+            if similarity >= self.conflict_threshold
+                && best.is_none_or(|(_, best_sim)| similarity > best_sim)
+            {
+                best = Some((doc, similarity));
+            }
+        }
+        best
     }
 
     fn add_index_stats(&mut self, doc_id: &str, index: &DocIndex) {

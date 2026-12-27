@@ -228,10 +228,10 @@ cargo run --example demo
 
 [`examples/retrieval_bench.rs`](../examples/retrieval_bench.rs) 在临时 workspace 生成确定性合成语料，
 分别计时 BM25 / 向量 / hybrid 查询延迟并打印 `mean / p50 / p95`。参数依次为
-`docs`（默认 2000）/ `queries`（100）/ `top_k`（10）：
+`docs`（默认 2000）/ `queries`（100）/ `top_k`（10）/ `conflict_threshold`（默认 0.0）：
 
 ```bash
-cargo run --release --example retrieval_bench -- [docs] [queries] [top_k]
+cargo run --release --example retrieval_bench -- [docs] [queries] [top_k] [conflict_threshold]
 ```
 
 写入耗时单独打印，不计入查询延迟；结束后删除临时 workspace。它不是 CI 性能断言，也不是生产 SLA。
@@ -252,6 +252,12 @@ hybrid 30.98 / 30.39 / 36.39ms，空结果为 0。建库耗时随文档数明显
 2k 建库一次 14.54s、随后主机负载下复测 20.05s；10k 建库一次 200.16s（此前 359.53s）。
 建库受磁盘与主机负载影响大，只作观测而非固定提速承诺；该次 10k 查询延迟也随负载上升，不用于与上段比较。
 默认 `conflict_threshold > 0` 时相似检测仍逐候选比较集合。
+
+阈值相关的冲突检测现在先用查询正文 token 的 `postings` 并集取候选，再在这些候选的 `body_tokens` 上计算
+Jaccard；阈值 0 仍跳过相似检测。基准第 4 参数可传 `0.6` 跑默认策略的规模观测；为免合成语料互相触发
+`needs_confirmation`，阈值 > 0 时每篇额外带四个仅本篇出现的字母 token，因此不能直接与默认 0.0 语料比较。
+一次 `2000 100 10 0.6`：2000 条建成、setup 17.63s；查询 BM25 mean 2.93ms / p95 3.22ms、向量 3.56 / 4.37ms、
+hybrid 4.12 / 4.29ms。主机负载会造成波动，只作观测。
 
 ---
 

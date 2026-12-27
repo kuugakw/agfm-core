@@ -1,10 +1,12 @@
 //! 可重复的检索冒烟基准（不是 CI 性能断言）。
 //!
 //! 用法：
-//! `cargo run --release --example retrieval_bench -- [docs=2000] [queries=100] [top_k=10]`
+//! `cargo run --release --example retrieval_bench -- [docs=2000] [queries=100] [top_k=10] [conflict_threshold=0.0]`
 //!
 //! 使用临时 workspace 生成确定性的合成语料，计时 BM25 / 向量 / hybrid 的查询延迟并打印
 //! p50 / p95。写入耗时单独打印，不计入查询延迟。结束后删除临时 workspace。
+//! `conflict_threshold` 缺省 0.0（不启用相似冲突闸门）；传 0.6 可测默认策略，
+//! 此时每篇会额外带四个仅本篇出现的字母 token，避免合成语料互相要求 confirm。
 
 use std::env;
 use std::fs;
@@ -28,16 +30,16 @@ impl Drop for TempWorkspace {
 }
 
 fn usage() -> &'static str {
-    "用法: cargo run --release --example retrieval_bench -- [docs=2000] [queries=100] [top_k=10]"
+    "用法: cargo run --release --example retrieval_bench -- [docs=2000] [queries=100] [top_k=10] [conflict_threshold=0.0]"
 }
 
-fn parse_args() -> Result<(usize, usize, usize), String> {
+fn parse_args() -> Result<(usize, usize, usize, f64), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
         println!("{}", usage());
         process::exit(0);
     }
-    if args.len() > 3 {
+    if args.len() > 4 {
         return Err(usage().to_string());
     }
     let mut values = [2000usize, 100, 10];
@@ -49,7 +51,19 @@ fn parse_args() -> Result<(usize, usize, usize), String> {
             return Err(format!("参数必须大于 0: {raw}\n{}", usage()));
         }
     }
-    Ok((values[0], values[1], values[2]))
+    let conflict_threshold = match args.get(3) {
+        Some(raw) => raw
+            .parse::<f64>()
+            .map_err(|_| format!("不是有效阈值: {raw}\n{}", usage()))?,
+        None => 0.0,
+    };
+    if !(conflict_threshold.is_finite() && (0.0..=1.0).contains(&conflict_threshold)) {
+        return Err(format!(
+            "conflict_threshold 必须在 [0.0, 1.0] 范围内: {conflict_threshold}\n{}",
+            usage()
+        ));
+    }
+    Ok((values[0], values[1], values[2], conflict_threshold))
 }
 
 fn query_for(index: usize) -> String {
@@ -59,6 +73,17 @@ fn query_for(index: usize) -> String {
         index % BETA_MOD,
         (index * 7) % GROUP_MOD
     )
+}
+
+fn unique_tag(index: usize) -> String {
+    let mut value = index;
+    let mut tag = String::new();
+    for _ in 0..4 {
+        // 'a'..='z' 足够 26^4 篇；超出范围只影响合成语料的唯一性，不影响调用方。
+        tag.push((b'a' + (value % 26) as u8) as char);
+        value /= 26;
+    }
+    tag
 }
 
 fn percentile(sorted: &[Duration], percent: usize) -> Duration {
@@ -105,7 +130,7 @@ fn bench_mode(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (docs, queries, top_k) = parse_args().map_err(|message| {
+    let (docs, queries, top_k, conflict_threshold) = parse_args().map_err(|message| {
         eprintln!("{message}");
         std::io::Error::new(std::io::ErrorKind::InvalidInput, message)
     })?;
@@ -113,13 +138,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = TempWorkspace(
         env::temp_dir().join(format!("agfm-retrieval-bench-{}-{stamp}", process::id())),
     );
-    let config = Config::new(&workspace.0).with_conflict_threshold(0.0);
+    let config = Config::new(&workspace.0).with_conflict_threshold(conflict_threshold);
 
     let setup_started = Instant::now();
     let mut hub = MemoryHub::with_config(config)?;
     for index in 0..docs {
+        let unique = if conflict_threshold > 0.0 {
+            let tag = unique_tag(index);
+            format!(" unique{tag} token{tag} marker{tag} extra{tag}")
+        } else {
+            String::new()
+        };
         let text = format!(
-            "synthetic memory record {} alpha{} beta{} group{} shared signal common memory graph architecture vocabulary",
+            "synthetic memory record {} alpha{} beta{} group{} shared signal common memory graph architecture vocabulary{unique}",
             index,
             index % ALPHA_MOD,
             index % BETA_MOD,
@@ -132,12 +163,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("预期 {docs} 条知识，实际 {counted} 条").into());
     }
     println!(
-        "workspace={} docs={} setup={:.2}s queries={} top_k={}",
+        "workspace={} docs={} setup={:.2}s queries={} top_k={} conflict_threshold={}",
         workspace.0.display(),
         docs,
         setup_started.elapsed().as_secs_f64(),
         queries,
-        top_k
+        top_k,
+        conflict_threshold
     );
 
     for mode in [SearchMode::Bm25, SearchMode::Vector, SearchMode::Hybrid] {
