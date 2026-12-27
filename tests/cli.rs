@@ -395,6 +395,21 @@ fn cli_doctor_is_read_only_and_machine_readable() {
         .unwrap()
         .iter()
         .any(|issue| issue["layer"] == "transactions"));
+    let out = agfm(&[
+        "-w",
+        &w,
+        "--json",
+        "doctor",
+        "--stale-transactions-after",
+        "0",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let report = stdout_json(&out);
+    assert!(report["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|issue| issue["layer"] == "transactions" && issue["stale"] == true));
     let out = agfm(&["-w", &w, "--json", "recover"]);
     assert_eq!(out.status.code(), Some(0), "stderr={}", stderr_text(&out));
     let report = stdout_json(&out);

@@ -365,15 +365,27 @@ fn doctor_reports_interrupted_transaction_directories_as_unhealthy() {
     fs::create_dir_all(&tx).unwrap();
     fs::write(
         tx.join("manifest.json"),
-        br#"{"format":"agfm-clear-transaction","version":1,"state":"preparing","entries":[],"created_at":"now"}"#,
+        br#"{"format":"agfm-clear-transaction","version":1,"state":"preparing","entries":[],"created_at":"2020-01-01T00:00:00Z"}"#,
     )
     .unwrap();
     let report = agfm_core::diagnose_workspace(dir.path());
     assert!(!report.healthy);
-    assert!(report
+    let issue = report
         .issues
         .iter()
-        .any(|issue| issue.layer == "transactions" && issue.message.contains("preparing")));
+        .find(|issue| issue.layer == "transactions")
+        .unwrap();
+    assert!(issue.message.contains("preparing"));
+    assert!(issue.age_seconds.unwrap() >= 3600);
+    assert!(issue.stale);
+    let below_threshold =
+        agfm_core::diagnose_workspace_with_transaction_alert_after(dir.path(), u64::MAX);
+    let issue = below_threshold
+        .issues
+        .iter()
+        .find(|issue| issue.layer == "transactions")
+        .unwrap();
+    assert!(!issue.stale);
     // 重新打开会完成恢复并清理事务目录；之后体检恢复健康。
     let reopened = open_hub(&dir);
     assert!(reopened.doctor().unwrap().healthy);

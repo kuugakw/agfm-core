@@ -197,7 +197,15 @@ enum Command {
     /// 按区域查看 workspace 实际磁盘占用（只读；不是配额）
     Usage,
     /// 数据体检（发现坏行 / 坏文件时退出码为 2）
-    Doctor,
+    Doctor {
+        /// 未恢复事务目录年龄达到该秒数时标为 stale（只影响告警，不自动清理）
+        #[arg(
+            long,
+            default_value_t = agfm_core::DEFAULT_TRANSACTION_RESIDUE_ALERT_AFTER_SECONDS,
+            value_name = "SECONDS"
+        )]
+        stale_transactions_after: u64,
+    },
     /// 打开已初始化的 workspace 完成中断事务恢复后重新体检（会修改数据；不接受令牌）
     Recover,
     /// 清空全部业务数据（必须显式加 --yes）
@@ -914,13 +922,19 @@ fn run(cli: Cli) -> CliResult {
 
     // doctor 必须在构造 MemoryHub 之前分派：否则不存在的 workspace 会被创建，
     // 而损坏的 meta/context 会让 open 直接失败，诊断报告反而无法产生。
-    if matches!(&command, Command::Doctor) {
+    if let Command::Doctor {
+        stale_transactions_after,
+    } = &command
+    {
         if token.is_some() {
             return Err(Box::new(MemoryError::PermissionDenied(
                 "doctor 是宿主命令，不接受能力令牌".into(),
             )));
         }
-        let report = agfm_core::diagnose_workspace(&workspace);
+        let report = agfm_core::diagnose_workspace_with_transaction_alert_after(
+            &workspace,
+            *stale_transactions_after,
+        );
         return health_report(&report, as_json);
     }
 
@@ -1860,7 +1874,7 @@ fn run(cli: Cli) -> CliResult {
             }
             health_report(&report, as_json)
         }
-        Command::Doctor => unreachable!("doctor is handled before opening MemoryHub"),
+        Command::Doctor { .. } => unreachable!("doctor is handled before opening MemoryHub"),
         Command::ClearAll { yes } => {
             if !yes {
                 if as_json {

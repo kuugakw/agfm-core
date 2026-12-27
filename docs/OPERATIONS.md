@@ -154,8 +154,11 @@ agfm -w project_001_memory doctor
 
 `diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
 knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、episodes（`episode_id` ↔ 文件名绑定、重复 ID、越界 `importance` / 非法 `namespace`）、access（命名空间 / 能力 / 审计）、graph（概念键 / 名称 / namespace、规范 relation_id、权重、端点存在与同命名空间）、memory_checkpoints（分支注册表、manifest、每个副本的大小 / SHA-256）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
-`DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
+`DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message / age_seconds / stale`。
 `.agfm-restore-tx`、`.agfm-clear-tx` 与 `.agfm-batch-tx` 中尚未完成的恢复 / 清理 / 批写事务会作为 `transactions` 问题报告；
+事务年龄优先取清单的 RFC 3339 `created_at`，否则取目录 mtime；默认 3600 秒及以上标 `stale=true`（message 也带年龄与阈值），
+`diagnose_workspace_with_transaction_alert_after` / `agfm doctor --stale-transactions-after` 可覆盖阈值。`stale` 只是告警，
+所有残留仍 unhealthy，doctor 仍不清理；没有后台定时清理或通知投递。
 `access/namespaces.json` 或 `access/capabilities.json` 语义非法 / 损坏时 `MemoryHub::open` fail-closed 返回 `Corrupt`。
 诊断不构造 `MemoryHub`、不创建目录或文件，也不会写文件内容，因此在 `meta.json` 或 `context_state.json` 已损坏时
 仍能给出报告；目录枚举失败也会成为 issue。发现损坏时 CLI 退出码为 2。

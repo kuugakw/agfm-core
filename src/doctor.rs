@@ -10,7 +10,9 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
+use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -28,6 +30,9 @@ use crate::snapshot::Snapshot;
 use crate::staging::StagingRecord;
 use crate::usage::WorkspaceUsage;
 
+/// 默认的中断事务残留告警阈值：3600 秒（1 小时）。
+pub const DEFAULT_TRANSACTION_RESIDUE_ALERT_AFTER_SECONDS: u64 = 3600;
+
 /// 一条体检问题。
 #[derive(Debug, Clone, Serialize)]
 pub struct HealthIssue {
@@ -39,6 +44,11 @@ pub struct HealthIssue {
     pub line: Option<usize>,
     /// 错误描述。
     pub message: String,
+    /// 仅 `transactions` 问题可能带：事务目录年龄（秒）。优先取清单 `created_at`，否则取目录修改时间；
+    /// 时间无法解析 / 读取时为 `None`。
+    pub age_seconds: Option<u64>,
+    /// 仅 `transactions` 问题可能为 `true`：年龄达到本次诊断的残留告警阈值。
+    pub stale: bool,
 }
 
 /// 体检报告。
@@ -79,6 +89,8 @@ fn push_issue(
         path: relative(root, path),
         line,
         message,
+        age_seconds: None,
+        stale: false,
     });
 }
 
@@ -227,8 +239,33 @@ fn check_bound_json_files<T: DeserializeOwned>(
     }
 }
 
+/// 优先用清单里的 RFC 3339 `created_at` 计算年龄；旧清单没有该字段或无法解析时退回目录 mtime。
+fn transaction_residue_age_seconds(path: &Path, manifest: Option<&Value>) -> Option<u64> {
+    if let Some(created_at) = manifest
+        .and_then(|value| value.get("created_at"))
+        .and_then(Value::as_str)
+    {
+        if let Ok(created) = DateTime::parse_from_rfc3339(created_at) {
+            let seconds = Utc::now()
+                .signed_duration_since(created.with_timezone(&Utc))
+                .num_seconds();
+            return Some(seconds.max(0) as u64);
+        }
+    }
+    let modified = fs::metadata(path).and_then(|meta| meta.modified()).ok()?;
+    SystemTime::now()
+        .duration_since(modified)
+        .ok()
+        .map(|duration| duration.as_secs())
+}
+
 /// 报告尚未被 `open` 恢复 / 清理的事务目录（只读诊断不会动它们）。
-fn check_transactions(root: &Path, checked: &mut usize, issues: &mut Vec<HealthIssue>) {
+fn check_transactions(
+    root: &Path,
+    checked: &mut usize,
+    issues: &mut Vec<HealthIssue>,
+    alert_after_seconds: u64,
+) {
     for dir_name in [".agfm-restore-tx", ".agfm-clear-tx", ".agfm-batch-tx"] {
         let tx_root = root.join(dir_name);
         let entries = match fs::read_dir(&tx_root) {
@@ -255,21 +292,40 @@ fn check_transactions(root: &Path, checked: &mut usize, issues: &mut Vec<HealthI
                     }
                     *checked += 1;
                     let manifest_path = path.join("manifest.json");
-                    let message = match fs::read(&manifest_path)
+                    let manifest = fs::read(&manifest_path)
                         .ok()
-                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                        .and_then(|value| {
-                            value
-                                .get("state")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                        }) {
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+                    let state = manifest
+                        .as_ref()
+                        .and_then(|value| value.get("state"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    let age_seconds = transaction_residue_age_seconds(&path, manifest.as_ref());
+                    let stale = age_seconds.is_some_and(|age| age >= alert_after_seconds);
+                    let age_note = match age_seconds {
+                        Some(age) if stale => {
+                            format!("；已残留约 {age} 秒，达到告警阈值 {alert_after_seconds} 秒")
+                        }
+                        Some(age) => {
+                            format!("；已残留约 {age} 秒（告警阈值 {alert_after_seconds} 秒）")
+                        }
+                        None => format!("；无法确定残留年龄（告警阈值 {alert_after_seconds} 秒）"),
+                    };
+                    let message = match state {
                         Some(state) => format!(
                             "发现尚未恢复 / 清理的事务（state={state}）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它"
-                        ),
-                        None => "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查".to_string(),
+                        ) + &age_note,
+                        None => {
+                            "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查"
+                                .to_string()
+                                + &age_note
+                        }
                     };
                     push_issue(issues, root, "transactions", &path, None, message);
+                    if let Some(issue) = issues.last_mut() {
+                        issue.age_seconds = age_seconds;
+                        issue.stale = stale;
+                    }
                 }
                 Err(err) => push_issue(
                     issues,
@@ -543,6 +599,8 @@ fn busy_report() -> DoctorReport {
             path: ".".to_string(),
             line: None,
             message: "workspace 正被活跃写者占用，本次未扫描；请在写者关闭后重试".to_string(),
+            age_seconds: None,
+            stale: false,
         }],
         workspace_usage: None,
     }
@@ -642,6 +700,20 @@ fn check_access_files(root: &Path, checked: &mut usize, issues: &mut Vec<HealthI
 /// 该窗口可能看到追加中的尾行，写者稳定后应重新诊断。
 /// 不存在、不是目录、元数据不合法、任一数据目录不可读都会作为 issue 报告。
 pub fn diagnose_workspace(workspace: impl AsRef<Path>) -> DoctorReport {
+    diagnose_workspace_with_transaction_alert_after(
+        workspace,
+        DEFAULT_TRANSACTION_RESIDUE_ALERT_AFTER_SECONDS,
+    )
+}
+
+/// 与 [`diagnose_workspace`] 相同，但可指定未恢复事务目录的残留告警阈值（秒）。
+///
+/// `transactions` 问题的 `stale` 在可确定年龄且 `age_seconds >= alert_after_seconds` 时为 `true`；
+/// 所有残留仍照常使 `healthy=false`。该阈值只影响告警标记与描述，不触发自动清理或修改数据。
+pub fn diagnose_workspace_with_transaction_alert_after(
+    workspace: impl AsRef<Path>,
+    alert_after_seconds: u64,
+) -> DoctorReport {
     let root = workspace.as_ref();
     let _guard = match try_shared_for_diagnostics(root) {
         Ok(DiagnosticLock::WriterActive) => return busy_report(),
@@ -657,15 +729,20 @@ pub fn diagnose_workspace(workspace: impl AsRef<Path>) -> DoctorReport {
                     path: ".".to_string(),
                     line: None,
                     message: format!("无法探测 workspace 锁，未执行扫描: {err}"),
+                    age_seconds: None,
+                    stale: false,
                 }],
                 workspace_usage: None,
             };
         }
     };
-    diagnose_workspace_unlocked(root)
+    diagnose_workspace_unlocked(root, alert_after_seconds)
 }
 
-fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
+fn diagnose_workspace_unlocked(
+    workspace: impl AsRef<Path>,
+    alert_after_seconds: u64,
+) -> DoctorReport {
     let root = workspace.as_ref();
     let mut issues = Vec::new();
     let mut checked = 0usize;
@@ -844,7 +921,7 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
         }
     }
 
-    check_transactions(root, &mut checked, &mut issues);
+    check_transactions(root, &mut checked, &mut issues, alert_after_seconds);
     check_access_files(root, &mut checked, &mut issues);
     let workspace_usage = match crate::usage::measure(root) {
         Ok(usage) => Some(usage),
@@ -872,5 +949,8 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
 
 /// `MemoryHub::doctor()` 的实现；转调只读诊断入口。
 pub(crate) fn check(workspace: &Path) -> Result<DoctorReport> {
-    Ok(diagnose_workspace_unlocked(workspace))
+    Ok(diagnose_workspace_unlocked(
+        workspace,
+        DEFAULT_TRANSACTION_RESIDUE_ALERT_AFTER_SECONDS,
+    ))
 }

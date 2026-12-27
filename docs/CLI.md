@@ -74,7 +74,7 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态 |
 | `context add\|info\|show\|clear` | 有上界的上下文窗口；`clear` 默认先快照 |
 | `cleanup` | 归档 + 清理过期流水 + 统计 |
-| `stats` / `doctor` | 总览统计 / 只读体检（有损坏或 workspace 忙时退出码 2） |
+| `stats` / `doctor [--stale-transactions-after SECONDS]` | 总览统计 / 只读体检（有损坏或 workspace 忙时退出码 2）；doctor 默认对残留 ≥3600 秒的中断事务标 `stale`，该选项只改告警阈值 |
 | `clear-all --yes` | 清空全部业务数据（不加 `--yes` 拒绝执行） |
 | `namespace create <name>` / `namespace list` | 创建 / 列出命名空间；`default` 总是存在，列表带各命名空间的文档数（含归档） |
 | `capability grant --label L --right read\|write\|confirm... --namespace NS... [--expires-at RFC3339]` | 签发能力令牌（明文只显示这一次；`list` 不回显 secret） |
@@ -186,6 +186,9 @@ agfm -w project_001_memory checkpoint delete <checkpoint_id>
 `doctor` 的成功扫描报告也带同一 `workspace_usage` 快照：`doctor --json` 的 `DoctorReport.workspace_usage` 为
 `{"total_bytes":...,"by_area":{...}}`，默认输出在健康 / 问题列表之后追加一行 `workspace 实际占用: <total_bytes> 字节`。
 活跃写者（`busy: true`）、锁探测失败或 workspace 不是可读目录时该字段为 `null`；占用统计失败会进入 `issues`。
+`issues` 每条带 `layer / path / line / message / age_seconds / stale`；只有 `transactions` 问题会填年龄与 `stale`。
+年龄优先取事务清单的 RFC 3339 `created_at`，否则取事务目录 mtime；`stale=true` 表示年龄达到阈值（默认 3600 秒，
+`doctor --stale-transactions-after 0` 可让有可读年龄的残留立即标 stale）。它只是告警标记，不清理、不改变健康判定。
 
 `recover` 是显式的事务恢复入口：`doctor` 只报告 `.agfm-restore-tx` / `.agfm-clear-tx` / `.agfm-batch-tx` 残留；
 `recover` 用当前版本正常打开并关闭 workspace（与任何其它会打开 workspace 的命令相同，会完成恢复并可能升级
@@ -197,7 +200,7 @@ schema），再重新体检。它要求 workspace 已初始化，未初始化时
 ```json
 {
   "recovered_transactions": [
-    { "layer": "transactions", "path": ".agfm-batch-tx/...", "line": null, "message": "..." }
+    { "layer": "transactions", "path": ".agfm-batch-tx/...", "line": null, "message": "...", "age_seconds": 42, "stale": false }
   ],
   "report": { "healthy": true, "busy": false, "checked_files": 0, "issues": [], "workspace_usage": null }
 }

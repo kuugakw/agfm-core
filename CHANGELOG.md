@@ -4,6 +4,25 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 中断事务残留年龄与阈值告警
+
+来源：`doctor` 能报告未恢复的 `.agfm-restore-tx` / `.agfm-clear-tx` / `.agfm-batch-tx`，但此前所有残留
+只有同一条提示、没有年龄与“长期未处理”标记。本次加入阈值告警元数据，只读、不改变恢复策略。
+
+### 新增
+
+- `HealthIssue` 新增 `age_seconds: Option<u64>` 与 `stale: bool`。非事务问题分别为 `None` / `false`；
+  `transactions` 问题优先用清单 `created_at`（RFC 3339）计算年龄，缺失或不能解析时退回事务目录修改时间；
+  年龄无法确定则 `age_seconds=None, stale=false`。同一份报告中的 `stale` 在 `age_seconds >= 告警阈值` 时为 `true`。
+- 默认阈值 `DEFAULT_TRANSACTION_RESIDUE_ALERT_AFTER_SECONDS = 3600`；新增
+  `diagnose_workspace_with_transaction_alert_after(workspace, seconds)` 可指定阈值，`diagnose_workspace` 与
+  `MemoryHub::doctor()` 用默认值。CLI `agfm doctor --stale-transactions-after SECONDS`（默认 3600）透传该阈值。
+- 阈值**只影响 `stale` 标记与 `message` 中的年龄 / 阈值提示**：任何残留仍使 `healthy=false` 且退出码 2，
+  `doctor` 仍只读不清理；`recover` 仍正常打开完成全部恢复。未实现定时后台清理 / 自动删除 / 外部告警投递。
+- 协议、FFI、命令数、核心版本、schema 均未变；仅 Rust 诊断 API 与 CLI doctor 选项扩展。测试数仍 253：
+  扩展现有体检用例（旧 `created_at` 的残留 `age_seconds >= 3600, stale=true`，阈值 `u64::MAX` 时 false）与
+  CLI 用例（`--stale-transactions-after 0` 将无清单孤儿目录标为 stale，仍退出 2；随后 `recover` 清理）。
+
 ## 未发布 · 知识检索结果增加有界 LRU 缓存
 
 来源：重复的完全相同 `recall`（尤其 hybrid 对候选全量评分 + 构造命中）每次都重算；前几轮已把单次查询降到

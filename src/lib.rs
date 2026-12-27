@@ -92,7 +92,10 @@ pub use consolidation::{
 };
 pub use context::{ContextEntry, ContextInfo, ContextState, ContextWindow};
 pub use decision::{DecisionAudit, DecisionGate, DecisionRequest, DecisionReview, DecisionStore};
-pub use doctor::{diagnose_workspace, DoctorReport, HealthIssue};
+pub use doctor::{
+    diagnose_workspace, diagnose_workspace_with_transaction_alert_after, DoctorReport, HealthIssue,
+    DEFAULT_TRANSACTION_RESIDUE_ALERT_AFTER_SECONDS,
+};
 pub use episode::{
     Episode, EpisodeCorrection, EpisodeHit, EpisodeParticipantRole, EpisodeRequest, EpisodeRole,
     EpisodeSearchOptions, EpisodeSearchOutcome, EpisodeStatus, EpisodeStore,
