@@ -3,7 +3,7 @@
 > 面向使用者。本文是 `agfm` 命令行在 `main` 上的完整参考；功能语义与边界见 [使用手册](USAGE.md)，
 > 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)。文档总索引见 [docs/README](README.md)。
 
-**状态约定**：未标注的命令和参数属于已发布的 **0.2.1**；标有 **0.3 / 0.4 / 0.5 预览**的内容只在 `main` 上，
+**状态约定**：未标注的命令和参数属于已发布的 **0.2.1**；标有 **0.3 / 0.4 / 0.5 / 0.6 预览**的内容只在 `main` 上，
 未随 crates.io 0.2.1 或 GitHub Release `agfm-core-v0.2.1` 发布。
 
 ## 安装
@@ -26,7 +26,7 @@ agfm -w project_001_memory remember "项目默认端口是 8080" --category proj
 agfm -w project_001_memory recall "默认端口" --top-k 3
 agfm -w project_001_memory decide "删除全部项目数据" --risk high \
   --thesis "释放空间" --antithesis "可能丢失未备份的用户内容" --irreversible false --recoverable-via "从快照回滚"
-agfm -w project_001_memory snapshot create checkpoint --state '{"theme":"dark"}' --include-context
+agfm -w project_001_memory snapshot create before_change --state '{"theme":"dark"}' --include-context
 agfm -w project_001_memory snapshot list
 agfm -w project_001_memory stats
 agfm -w project_001_memory doctor
@@ -82,7 +82,7 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 
 ## `main` 预览扩展（未发布）
 
-以下命令、参数与权限扩展来自 `main` 上的 0.3 / 0.4 / 0.5 开发内容，不在已发布的 0.2.1 内。
+以下命令、参数与权限扩展来自 `main` 上的 0.3 / 0.4 / 0.5 / 0.6 开发内容，不在已发布的 0.2.1 内。
 
 ### 0.3 生命周期与回收
 
@@ -141,6 +141,33 @@ agfm -w project_001_memory graph associate "deploy" --max-hops 2 --top-k 5  # �
 - `remember` 新增 `--concept ID`（可重复）；`knowledge update` 新增 `--concept / --clear-concepts`。
 - `graph concept … / graph relation … / graph associate` 同样受 `--token` / `AGFM_TOKEN` 约束（见下）。
 
+### 0.6 全量记忆检查点与时间线分支
+
+```bash
+# 全量检查点不是普通 snapshot：它保存 / 恢复全部业务层（不含 access/ 保护域）
+agfm -w project_001_memory checkpoint create before_deploy --message "部署前基线"
+agfm -w project_001_memory checkpoint list
+agfm -w project_001_memory checkpoint branches
+
+# 默认先自动保存当前状态，再回到目标所属分支 / 检查点
+agfm -w project_001_memory checkpoint restore before_deploy
+# 从目标状态创建并切换到新分支；--no-save 关闭自动保护检查点
+agfm -w project_001_memory checkpoint restore before_deploy --branch what-if --no-save
+agfm -w project_001_memory checkpoint delete <checkpoint_id>
+```
+
+| 命令 | 作用 |
+|---|---|
+| `checkpoint list` | 按创建序号列出全量检查点（`--json` 输出完整 `MemoryCheckpoint` 数组） |
+| `checkpoint create <name> [--message M]` | 保存当前全部业务层；`name` 可重复，按名称查找取最新 |
+| `checkpoint restore <target> [--branch NEW] [--no-save]` | 恢复全部业务层并重建内存索引；`--branch` 从目标状态创建并切换到新分支；默认先保存 `before-restore-<目标名称>` 保护检查点，`--no-save` 关闭 |
+| `checkpoint branches` | 列出时间线分支、当前活动分支与各分支头（`--json` 输出 `{active_branch, branches}`） |
+| `checkpoint delete <checkpoint_id>` | 删除精确 ID；仍是分支头或其它检查点父节点时拒绝 |
+
+`checkpoint` 是**宿主命令**：`--token` / `AGFM_TOKEN` 不能授权它。`stats` 输出新增
+`memory_checkpoints / memory_branches / memory_branch`；`doctor` 会检查
+`memory_checkpoints` 层和 `.agfm-restore-tx` 残留。
+
 ## 令牌与命名空间
 
 全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让命令以令牌身份运行。
@@ -150,7 +177,7 @@ agfm -w project_001_memory graph associate "deploy" --max-hops 2 --top-k 5  # �
 - **`main` 预览新增**：`knowledge reinforce` 与 Episode / 概念图命令也接受令牌；
   `episode get|list|search|record|retract|correct|remove` 按事件命名空间校验；`graph concept … / graph relation … / graph associate`
   按概念 / 关系自身命名空间校验。
-- 宿主批量命令 `episode consolidate` 与 `lifecycle` 带令牌会被拒绝；其它非知识命令带令牌也会被拒绝
+- 宿主命令 `episode consolidate`、`lifecycle` 与 `checkpoint` 带令牌会被拒绝；其它非知识命令带令牌也会被拒绝
   （`PermissionDenied`，退出码 1）——staging / 快照 / 上下文等仍是宿主私有。
 - 带令牌的 `recall --json` 输出 `{"hits":[...],"hidden":N}`；不带令牌仍是原来的命中数组。`hidden` 是在未授权命名空间里
   按同一检索模式本应命中的条数，只给数量、不泄露正文。

@@ -11,9 +11,9 @@ use agfm_core::{
     AccessRight, ArchiveCategory, AssociationOptions, BehaviorStatus, CoarseType, ConceptRequest,
     ConsolidationPolicy, DecisionRequest, EpisodeParticipantRole, EpisodeRequest, EpisodeRole,
     EpisodeSearchOptions, EpisodeStatus, GrantRequest, KnowledgeUpdate, LifecycleArchiveReason,
-    LifecyclePolicy, LifecycleStatus, MemoryError, MemoryHub, Provenance, RelationRequest,
-    RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions, StageOptions,
-    VerifyStatus,
+    LifecyclePolicy, LifecycleStatus, MemoryError, MemoryHub, MemoryRestoreOptions, Provenance,
+    RelationRequest, RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions,
+    StageOptions, VerifyStatus,
 };
 
 #[derive(Parser, Debug)]
@@ -38,7 +38,7 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
 
-    /// 能力令牌：只允许以令牌身份访问知识层（remember / recall / knowledge）
+    /// 能力令牌：只允许访问知识层、Episode 与概念图（checkpoint 等宿主命令拒绝）
     #[arg(long, global = true, env = "AGFM_TOKEN", hide_env_values = true)]
     token: Option<String>,
 
@@ -82,6 +82,11 @@ enum Command {
     Snapshot {
         #[command(subcommand)]
         command: SnapshotCommand,
+    },
+    /// 全量记忆检查点与时间线分支（与只恢复状态快照的 snapshot 不同）
+    Checkpoint {
+        #[command(subcommand)]
+        command: CheckpointCommand,
     },
     /// 写入一条知识（默认是未确认的模型自述，相似内容会要求确认）
     Remember {
@@ -260,6 +265,35 @@ enum SnapshotCommand {
     },
     /// 按精确 snapshot_id 删除快照
     Delete { snapshot_id: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum CheckpointCommand {
+    /// 列出全量记忆检查点
+    List,
+    /// 保存当前全部业务记忆层
+    Create {
+        /// 检查点名称；可重复，查找同名时取最新
+        name: String,
+        /// 备注
+        #[arg(long)]
+        message: Option<String>,
+    },
+    /// 恢复全部业务记忆层，并重建内存索引
+    Restore {
+        /// 检查点 ID，或精确名称（取最新）
+        target: String,
+        /// 从目标状态创建并切换到新分支（不指定则回到目标所属分支）
+        #[arg(long)]
+        branch: Option<String>,
+        /// 不自动保存恢复前的当前状态
+        #[arg(long)]
+        no_save: bool,
+    },
+    /// 列出时间线分支及其头检查点
+    Branches,
+    /// 删除未被分支头或父链引用的精确检查点 ID
+    Delete { checkpoint_id: String },
 }
 
 #[derive(Args, Debug)]
@@ -1046,6 +1080,107 @@ fn run(cli: Cli) -> CliResult {
                 Ok(0)
             }
         },
+        Command::Checkpoint { command } => match command {
+            CheckpointCommand::List => {
+                let checkpoints = hub.list_memory_checkpoints();
+                if as_json {
+                    return emit_json(&checkpoints);
+                }
+                if checkpoints.is_empty() {
+                    println!("（没有全量记忆检查点）");
+                    return Ok(0);
+                }
+                for checkpoint in checkpoints {
+                    println!(
+                        "{}  branch={}  seq={}  name={}  files={}  bytes={}",
+                        checkpoint.checkpoint_id,
+                        checkpoint.branch,
+                        checkpoint.sequence,
+                        checkpoint.name,
+                        checkpoint.file_count,
+                        checkpoint.total_bytes
+                    );
+                }
+                Ok(0)
+            }
+            CheckpointCommand::Create { name, message } => {
+                let checkpoint = hub.create_memory_checkpoint(&name, message.as_deref())?;
+                if as_json {
+                    return emit_json(&checkpoint);
+                }
+                println!(
+                    "已创建全量记忆检查点 {}：{}（分支 {}，{} 个文件，{} 字节）",
+                    checkpoint.checkpoint_id,
+                    checkpoint.name,
+                    checkpoint.branch,
+                    checkpoint.file_count,
+                    checkpoint.total_bytes
+                );
+                Ok(0)
+            }
+            CheckpointCommand::Restore {
+                target,
+                branch,
+                no_save,
+            } => {
+                let mut options = MemoryRestoreOptions::new().save_current(!no_save);
+                if let Some(branch) = branch {
+                    options = options.branch(branch);
+                }
+                let report = hub.restore_memory_checkpoint(&target, options)?;
+                if as_json {
+                    return emit_json(&report);
+                }
+                println!(
+                    "已从检查点 {} 恢复 {} 个业务文件（{} 字节）",
+                    report.checkpoint_id, report.files_restored, report.bytes_restored
+                );
+                println!("分支：{} → {}", report.previous_branch, report.branch);
+                if let Some(safety) = report.safety_checkpoint {
+                    println!(
+                        "恢复前状态已保存为 {}（{}）",
+                        safety.checkpoint_id, safety.name
+                    );
+                }
+                Ok(0)
+            }
+            CheckpointCommand::Branches => {
+                let active_branch = hub.current_memory_branch().to_string();
+                let branches = hub.list_memory_branches();
+                if as_json {
+                    return emit_json(&json!({
+                        "active_branch": active_branch,
+                        "branches": branches,
+                    }));
+                }
+                for branch in branches {
+                    println!(
+                        "{}  {}  head={}  forked_from={:?}",
+                        branch.name,
+                        if branch.active { "（当前）" } else { "" },
+                        branch.head_checkpoint_id.as_deref().unwrap_or("（无）"),
+                        branch.forked_from_checkpoint_id.as_deref()
+                    );
+                }
+                Ok(0)
+            }
+            CheckpointCommand::Delete { checkpoint_id } => {
+                let removed = hub.delete_memory_checkpoint(&checkpoint_id)?;
+                if !removed {
+                    return Err(Box::new(MemoryError::NotFound(format!(
+                        "找不到记忆检查点: {checkpoint_id}"
+                    ))));
+                }
+                if as_json {
+                    return emit_json(&json!({
+                        "deleted": true,
+                        "checkpoint_id": checkpoint_id,
+                    }));
+                }
+                println!("已删除记忆检查点 {checkpoint_id}");
+                Ok(0)
+            }
+        },
         Command::Remember {
             text,
             category,
@@ -1608,6 +1743,7 @@ fn run(cli: Cli) -> CliResult {
                 report.context_info.max_tokens,
                 report.snapshots
             );
+            println!("全量记忆检查点: {}", report.memory_checkpoints);
             Ok(code)
         }
         Command::Stats => {
@@ -1619,6 +1755,10 @@ fn run(cli: Cli) -> CliResult {
             println!("临时流水: {}", stats.staging_records);
             println!("归档分类: {:?}", stats.archived_by_category);
             println!("快照: {}", stats.snapshots);
+            println!(
+                "全量记忆检查点: {}；分支: {}（当前 {}）",
+                stats.memory_checkpoints, stats.memory_branches, stats.memory_branch
+            );
             println!(
                 "知识文档: {} {:?}",
                 stats.knowledge_docs, stats.knowledge_by_category

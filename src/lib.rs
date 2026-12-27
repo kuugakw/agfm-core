@@ -13,6 +13,8 @@
 //!   显式巩固为知识（见 [`episode`] / [`consolidation`]）；
 //! - 0.5 起加入**概念关系图**：[`Concept`] / [`Relation`] / [`AssociationOptions`] 的有界多跳联想，
 //!   知识文档用 `concepts` 引用概念（见 [`graph`]）；
+//! - 0.6 起加入**全量记忆检查点与时间线分支**：保存 / 恢复全部业务层，命名分支保留独立检查点头
+//!   （见 [`checkpoint`]；不包含 `access/` 保护域、`meta.json` 与锁）；
 //! - 文档总索引见 `docs/README.md`；使用手册 `docs/USAGE.md`，CLI `docs/CLI.md`，设计说明 `docs/DESIGN.md`。
 //!
 //! ```
@@ -46,6 +48,7 @@
 pub mod access;
 pub mod archival;
 pub mod behavior;
+pub mod checkpoint;
 pub mod config;
 pub mod consolidation;
 pub mod context;
@@ -71,6 +74,10 @@ pub use access::{
 };
 pub use archival::{ArchivalStats, ArchivalStore};
 pub use behavior::{Behavior, BehaviorStore, BehaviorTransition};
+pub use checkpoint::{
+    MemoryBranch, MemoryCheckpoint, MemoryCheckpointStore, MemoryRestoreOptions,
+    MemoryRestoreReport,
+};
 pub use config::Config;
 pub use consolidation::{
     ConsolidationItem, ConsolidationOutcome, ConsolidationPolicy, ConsolidationReport,

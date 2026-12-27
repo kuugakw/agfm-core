@@ -18,10 +18,10 @@
 |---|---|---|
 | 仍基本同源 | `archival.rs`（完全一致）、`text.rs`（仅测试措辞不同）、`error.rs` / `model.rs`（core 只多了 `PermissionDenied` 与 lint 标注） | 无需动作 |
 | 分叉，但游戏线含**通用**修复 | `util.rs`、`lock.rs`、`staging.rs`、`context.rs`、`snapshot.rs`、`behavior.rs`、`decision.rs`、`doctor.rs`、`knowledge.rs`、`hub.rs` | **0.2.1 已回灌通用部分**（见 §2） |
-| 游戏线率先实现、**通用机制待通用化** | `checkpoint.rs` | 不是“游戏专属”：检查点同样是 OS 所需的通用结构（持久化快照），排在 0.6。`lifecycle.rs` 已在 0.3、`episode.rs` / `consolidation.rs` 已在 0.4、`graph.rs` 已在 0.5 通用化（均未发布：`src/lifecycle.rs`、`src/episode.rs`、`src/consolidation.rs`、`src/graph.rs`；概念 / 关系带命名空间，知识 `concepts` 引用，有界加权多跳带路径） |
+| 游戏线率先实现、已通用化到 core（**均未发布**） | `checkpoint.rs`、`lifecycle.rs`、`episode.rs` / `consolidation.rs`、`graph.rs` | 0.6 已把 `checkpoint.rs` 通用化为全量记忆检查点 + 时间线分支 + 恢复事务（`src/checkpoint.rs`；不搬游戏回合 / 存档绑定，不含 `access/` 保护域）。`lifecycle.rs` 在 0.3、`episode.rs` / `consolidation.rs` 在 0.4、`graph.rs` 在 0.5 通用化；概念 / 关系带命名空间，知识 `concepts` 引用，有界加权多跳带路径 |
 | 游戏领域接入层（不进内核） | `game/*`、`bridge/` 的游戏适配部分 | 具体 NPC 人设、阵营声望、地点图数据、回合存档整合等是游戏宿主的领域层；独立仓库保留。若其中的机制对其它宿主有用，同样按通用路线图吸收 |
 
-core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）、Episode / 显式巩固（0.4）与概念关系图（0.5）目前不在游戏线里——它们是**通用的 OS 方向能力**，不是 core 专属；是否 / 何时对齐到游戏线按需求与成熟度决定。
+core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）、Episode / 显式巩固（0.4）、概念关系图（0.5）与检查点分支（0.6）目前不在游戏线里——它们是**通用的 OS 方向能力**，不是 core 专属；是否 / 何时对齐到游戏线按需求与成熟度决定。
 
 ## 2. 0.2.1 从游戏线回灌的通用修复
 
@@ -88,14 +88,15 @@ core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）
 - `archival.rs` 完全同源，未改。
 - `config.rs` 的默认值调参（游戏线把 `context_max_tokens` 调成 60_000、`conflict_threshold` 0.55、`hybrid_vector_weight` 0.1，
   来自与插件的对照）**没有跟进**：它会改变 0.2.0 用户的检索 / 上下文默认行为，留作单独的调参决定。
-- 游戏线的 `poisoned` 状态机（回滚失败后拒绝后续写入直到重开）没有回灌：它牵涉每个写 API 的前置检查，按路线图 0.8 的
-  “配额 / 批量事务 / poisoned 隔离”整体设计；本轮只吸收了失败不再被静默吞掉的恢复路径修复。
+- 游戏线的 `poisoned` 状态机在 0.6 的全量检查点恢复事务中按 core 的需要落地：回滚失败后拒绝后续变更，必须 drop 后重新 open；
+  清空事务回滚失败也进入同一保护。游戏线完整的配额 / 批量事务等其它 0.8 机制仍在路线图上。
 - 游戏线的 `chrono → jiff` 迁移没有做：`util::now_local()` 的公开返回类型会变，属于后续破坏性变更候选（0.3 生命周期未包含）
   （游戏线给出的动因是 chrono 不再维护，RUSTSEC-2026-0543 为 INFO，不是漏洞）。
-- `scope / holder / perspective / uncertainty / valid_from / valid_until`、`checkpoint`、`GameMemory` **尚未通用化**（不是判定它们只属于游戏）：
-  检查点等正是 OS 路线图 0.6 的通用结构，只是要先设计通用形态（通用时间 / 作用域 / 可见性），不能直接照搬游戏字段。
-  `lifecycle` 已在 0.3、`episode.rs` 与 `consolidation.rs` 已在 0.4、`graph.rs` 已在 0.5 通用化（均未发布：`src/lifecycle.rs`、`src/episode.rs`、`src/consolidation.rs`、`src/graph.rs`）；
-  已规划顺序见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6（0.3 生命周期已落地 → 0.4 Episode 已落地 → 0.5 关系图已落地 → 0.6 检查点 → 0.7 协议 → 0.8 配额 / poisoned）；
+- `scope / holder / perspective / uncertainty / valid_from / valid_until`、`GameMemory` **尚未通用化**（不是判定它们只属于游戏）：
+  这些结构需要先设计通用时间 / 作用域 / 可见性，不能直接照搬游戏字段。
+- `lifecycle` 已在 0.3、`episode.rs` 与 `consolidation.rs` 已在 0.4、`graph.rs` 已在 0.5、`checkpoint.rs` 已在 0.6 通用化
+  （均未发布：`src/lifecycle.rs`、`src/episode.rs`、`src/consolidation.rs`、`src/graph.rs`、`src/checkpoint.rs`）；
+  顺序见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6（0.3–0.6 已落地于 `main` → 0.7 协议 → 0.8 配额 / poisoned）；
   `GameMemory` 等具体游戏接入形态留在游戏线。
 
 ## 3. 回灌约定（以后怎么保持同步）

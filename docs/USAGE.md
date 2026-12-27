@@ -6,7 +6,7 @@
 ## 版本范围
 
 - **0.2.1（已发布）**：crates.io 与 GitHub Release `agfm-core-v0.2.1`（发布提交 `d2b3ee0`，磁盘 schema 2）。见第 1–9 节。
-- **`main` 预览（未发布）**：0.3 生命周期、0.4 Episode、0.5 概念关系图（schema 5）。见第 10–12 节。
+- **`main` 预览（未发布）**：0.3 生命周期、0.4 Episode、0.5 概念关系图、0.6 全量记忆检查点与时间线分支（schema 6）。见第 10–13 节。
   它们**不在 crates.io 0.2.1 / 该 GitHub Release 内**，Cargo 版本只是为了开发仍保持 0.2.1。
 
 | 能力 | 状态 | 章节 |
@@ -15,6 +15,7 @@
 | 生命周期与回收 | 0.3，`main` 预览，未发布 | 第 10 节 |
 | 通用事件记忆 Episode 与显式巩固 | 0.4，`main` 预览，未发布 | 第 11 节 |
 | 概念关系图与有界多跳联想 | 0.5，`main` 预览，未发布 | 第 12 节 |
+| 全量记忆检查点与时间线分支 | 0.6，`main` 预览，未发布 | 第 13 节 |
 
 **目录**：已发布（0.2.1）— [1 临时流水](#1-临时流水-staging) · [2 分类归档](#2-分类归档-archival) ·
 [3 精确快照](#3-精确快照-snapshot) · [4 知识库与来源治理](#4-知识库与来源治理) · [5 本地检索](#5-本地检索) ·
@@ -23,7 +24,8 @@
 
 `main` 预览（未发布）— [10 生命周期与回收](#10-生命周期与回收03main-上未发布) ·
 [11 通用事件记忆](#11-通用事件记忆-episode-与显式巩固04main-上未发布) ·
-[12 概念关系图](#12-概念关系图与有界多跳联想05main-上未发布)
+[12 概念关系图](#12-概念关系图与有界多跳联想05main-上未发布) ·
+[13 检查点与分支](#13-全量记忆检查点与时间线分支06main-上未发布)
 
 ---
 
@@ -507,9 +509,67 @@ for item in &result.knowledge {
 - **存储 / 体检 / schema**：图存 `graph/graph.json`（`format = "agfm-concept-graph"`、`version = 1`），单文件原子写；
   `open` 时格式 / 版本 / 键与内嵌 ID / 派生 relation_id / 端点存在与同命名空间等任一不合法 → `Corrupt`（fail-closed）；
   `doctor` 的 `graph` 层只读报告同一套校验。`clear_all` 把 `graph/` 纳入同一 rename 事务并在提交后清空；`hub.stats()` 新增
-  `concepts / relations / concepts_by_namespace`。**磁盘 schema 升为 5**（旧 workspace 打开自动升 meta，0.5 之前的二进制拒绝 v5）。
+  `concepts / relations / concepts_by_namespace`。**磁盘 schema 升为 5**（旧 workspace 打开自动升 meta，0.5 之前的二进制拒绝 v5）；
+  0.6 再升到 6，见 §13。
 - **边界**：不做自动实体抽取 / LLM 抽关系 / 图嵌入；不是图数据库（整图内存 + 单 JSON，适用于中小规模知识图，不是百万节点压测过的引擎）；
   只做最多 8 跳的加权联想，不提供通用图查询 / 最短路径算法 / 传递闭包；`top_k` 只限制知识，不限制到达的概念数量；
   删除概念不会清理知识里的引用（变不可达）；没有专门的关系生命周期或版本历史（更新关系只改 weight / note，删除不保留旧边）。
+
+### 13. 全量记忆检查点与时间线分支（0.6，`main` 上未发布）
+
+普通 `snapshot` 只保存调用方 JSON state 与可选上下文；**全量记忆检查点**复制全部业务记忆层的文件。
+为了避免破坏已发布的快照 API / `snapshots/` 目录，本层使用独立的 `checkpoints/` 目录与
+`create_memory_checkpoint` / `restore_memory_checkpoint` 等名称。
+
+```rust
+use agfm_core::{MemoryHub, MemoryRestoreOptions};
+
+// hub: &mut MemoryHub
+let base = hub.create_memory_checkpoint("before_deploy", Some("部署前基线"))?;
+let checkpoints = hub.list_memory_checkpoints(); // 按创建序号升序
+let current = hub.get_memory_checkpoint(&base.checkpoint_id); // 精确 ID 或精确名称（同名取最新）
+let branches = hub.list_memory_branches();
+
+// 默认先自动保存当前状态，再回到目标所属分支 / 检查点
+let report = hub.restore_memory_checkpoint(&base.checkpoint_id, MemoryRestoreOptions::new())?;
+// 从目标状态创建并切换到一个新分支（不自动保存当前状态）
+let fork = hub.restore_memory_checkpoint(
+    "before_deploy",
+    MemoryRestoreOptions::new().branch("what-if").save_current(false),
+)?;
+
+hub.delete_memory_checkpoint(&base.checkpoint_id)?; // 分支头或其它检查点的父节点会被拒绝
+```
+
+- **完整边界**：包含 staging、archival、snapshots、knowledge、episodes、graph、workflow/behaviors、
+  workflow/reviews、workflow/transitions.log 与 `context_state.json`。**不包含** `checkpoints/` 自己、
+  `access/` 保护域（命名空间 / 能力令牌 / 审计）、`meta.json`、锁、clear / restore 事务目录。
+  恢复不会回滚权限、令牌吊销或审计；检查点也不跨 workspace 迁移权限。
+- **不可变完整副本**：每个检查点保存一份完整副本 + `manifest.json`；不做增量去重、压缩或选择性层恢复。
+  文件名仍受固定业务路径约束，复制拒绝符号链接逃逸；副本与源数据同样是明文，空间成本与源数据同量级。
+- **`MemoryCheckpoint`**：`checkpoint_id`（`ckpt_<8位序号>_<16hex>`）、`name`（可重复；查找同名取最新）、
+  `branch`、`parent_checkpoint_id`（该分支上一头，首点为 `None`）、全局 `sequence`、`created_at`、`message`、
+  `file_count`、`total_bytes`。`MemoryBranch` 给出 `name / active / head_checkpoint_id /
+  forked_from_checkpoint_id / created_at`。
+- **分支**：默认分支 `main`。注册表 `checkpoints/registry.json` 保存 `active_branch`、`next_sequence`、各分支头与分叉起点。
+  创建检查点会把它接到当前分支头并推进该分支头。恢复 `branch=None` 把目标所属分支的头设回目标并切到该分支；
+  `branch=Some(new_name)` 只接受尚不存在的新名字，以目标为分叉起点创建新头。其它分支的检查点保持不动。
+  没有合并 / rebase / cherry-pick；删除会拒绝仍是分支头或其它检查点父节点的 ID。
+- **自动保护**：`MemoryRestoreOptions::new()` 默认 `save_current(true)`，先在**当前分支**创建
+  `before-restore-<目标名称>` 检查点再恢复。恢复同分支旧点时，这个保护点会成为非头节点，分支头回退到目标。
+  `.save_current(false)` 可关闭，但库不再保留本次回退副本。目标 / 分支计划在校验通过前不会先产生保护点。
+- **恢复事务**：`prepare` 先校验 manifest 中每个文件的大小与 SHA-256，复制到 `.agfm-restore-tx/<id>/incoming`；
+  `install` 把 live 业务路径 rename 到 `backup/`，再把 incoming rename 到 live；然后在局部变量中构建全部新 Store
+  （不先破坏旧内存），写计划好的分支注册表、写事务 `committed`，最后才替换 `MemoryHub` 字段并清理备份。
+  普通失败会恢复旧文件 / 旧注册表 / 旧内存；若回滚也失败，`MemoryHub` 进入 **poisoned** 状态：
+  `poisoned_reason()` 给出原因，后续改变状态的调用返回错误，必须 drop 后重新 `open` 完成恢复。
+- **中断恢复**：每次 `open` 在加载 Store 前先处理 `.agfm-restore-tx`：`preparing` 恢复旧文件和旧注册表，
+  `committed` 保留新状态并清理备份。旧的 `.agfm-clear-tx` 恢复仍然独立有效。
+- **体检 / schema / 清空 / 统计**：`doctor` 的 `memory_checkpoints` 层核对注册表、manifest 与每个副本的大小 / SHA-256，
+  以及 `.agfm-restore-tx` 残留；损坏检查点不会阻塞正常 workspace 打开，但恢复会在移动 live 数据前返回 `Corrupt`。
+  磁盘 schema 升为 **6**。`clear_all` 将 `checkpoints/` 也纳入 rename 事务并在提交后把内存注册表恢复为空 `main`；
+  `hub.stats()` 新增 `memory_checkpoints / memory_branches / memory_branch`，`full_cleanup` 报告新增 `memory_checkpoints`。
+- **边界**：单 workspace 内使用，不是迁移包或备份压缩格式；全量恢复替换活动状态，没有跨分支合并或真实并发。
+  CLI 用法见 [CLI 参考](CLI.md)。
 
 ---

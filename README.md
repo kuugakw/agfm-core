@@ -18,10 +18,10 @@
 | 通道 | 版本 | 内容 |
 |---|---|---|
 | **已发布** | **0.2.1**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.2.1) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1) · 发布提交 `d2b3ee0` · 磁盘 schema **2**。包含保护域（0.2.0）与共同底座加固（0.2.1）。 |
-| **`main` 预览** | 0.3 / 0.4 / 0.5（**未发布**） | 生命周期、Episode 事件记忆、概念关系图；磁盘 schema **5**。Cargo 版本仍保持 0.2.1，但**不在 crates.io 0.2.1 或上述 GitHub Release 内**。 |
+| **`main` 预览** | 0.3 / 0.4 / 0.5 / 0.6（**未发布**） | 生命周期、Episode 事件记忆、概念关系图、全量记忆检查点与时间线分支；磁盘 schema **6**。Cargo 版本仍保持 0.2.1，但**不在 crates.io 0.2.1 或上述 GitHub Release 内**。 |
 
 从 crates.io 或 `agfm-core-v0.2.1` 标签安装得到的是 0.2.1；只有从 `main` / 本地源码使用才会包含标有“预览 / 未发布”的能力。
-0.2.x 二进制不能读写 schema 5 workspace；升级前请备份。迁移细节见 [运行与数据](docs/OPERATIONS.md)。
+0.2.x 二进制不能读写 schema 6 workspace；升级前请备份。迁移细节见 [运行与数据](docs/OPERATIONS.md)。
 
 ## 这是什么
 
@@ -41,7 +41,8 @@ MemoryHub（Rust 库 / agfm CLI）
    ├── context   上下文窗口：有 token 上界，清空前自动快照
    ├── access    保护域：命名空间 + 能力令牌 + 访问审计（0.2.0）
    ├── episodes  Episode 事件记忆（0.4 预览）：谁 / 何时 / 发生了什么 / 直接因果
-   └── graph     概念关系图（0.5 预览）：概念、加权有向关系、有界多跳联想
+   ├── graph     概念关系图（0.5 预览）：概念、加权有向关系、有界多跳联想
+   └── checkpoints 全量记忆检查点（0.6 预览）：完整副本、恢复事务、时间线分支
 ```
 
 它**不是** DSH 插件、聊天记录收藏夹、向量数据库或托管服务，也不是生产级分布式存储或安全边界。它和另外两条线的关系：
@@ -87,7 +88,7 @@ fn main() -> Result<(), agfm_core::MemoryError> {
 ```
 
 - 完整可运行示例：`cargo run --example demo`
-- 各层字段、完整的 Rust API 与边界：[使用手册](docs/USAGE.md)（0.2.1 对应第 1–9 节；main 预览见第 10–12 节）
+- 各层字段、完整的 Rust API 与边界：[使用手册](docs/USAGE.md)（0.2.1 对应第 1–9 节；main 预览见第 10–13 节）
 
 ### 作为命令行工具使用
 
@@ -98,7 +99,7 @@ agfm -w project_001_memory stage action "打开设置页" --source app_loop
 agfm -w project_001_memory archive
 agfm -w project_001_memory remember "项目默认端口是 8080" --category project_facts --source dialogue
 agfm -w project_001_memory recall "默认端口" --top-k 3
-agfm -w project_001_memory snapshot create checkpoint --state '{"theme":"dark"}' --include-context
+agfm -w project_001_memory snapshot create before_change --state '{"theme":"dark"}' --include-context
 agfm -w project_001_memory doctor
 ```
 
@@ -109,7 +110,8 @@ agfm -w project_001_memory doctor
 | 能力 | 提供什么 | 状态 / 详见 |
 |---|---|---|
 | 临时流水 · 归档 | 按小时滚动追加过程；按粗分类幂等归档 | 0.2.1 · [使用手册](docs/USAGE.md) 第 1–2 节 |
-| 快照 · 上下文 | 全量状态与上下文精确恢复；有上界的窗口与自动淘汰 | 0.2.1 · 第 3、8 节 |
+| 快照 · 上下文 | 调用方 JSON state 与上下文精确恢复；有上界的窗口与自动淘汰 | 0.2.1 · 第 3、8 节 |
+| 全量记忆检查点 | 保存 / 恢复全部业务层的完整副本；命名分支保留独立时间线；不包含 `access/` 保护域 | **0.6 预览，未发布** · [第 13 节](docs/USAGE.md) |
 | 知识库与本地检索 | 来源 / 置信度治理、冲突闸门、证据与版本；BM25 + 哈希向量 RRF | 0.2.1 · 第 4–5 节 |
 | 决策审查 · 行为三态 | 结构闸门（不可逆一律拒绝）；`in_progress / done / retired` | 0.2.1 · 第 6–7 节 |
 | 保护域 | 命名空间、能力令牌、受限会话、访问审计 | 0.2.0 引入，0.2.1 已发布 · 第 9 节 |
@@ -149,7 +151,7 @@ cargo test
 cargo run --example demo
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 `main` 有 189 项测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 `main` 有 202 项测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

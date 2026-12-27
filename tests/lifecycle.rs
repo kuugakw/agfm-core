@@ -55,7 +55,7 @@ fn legacy_documents_and_schema_default_to_active_lifecycle() {
     fs::write(&meta_path, serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
 
     let mut hub = open_hub(&dir);
-    assert_eq!(agfm_core::SCHEMA_VERSION, 5);
+    assert_eq!(agfm_core::SCHEMA_VERSION, 6);
     let doc = hub.get_knowledge("legacy").unwrap();
     assert_eq!(doc.importance, 3);
     assert_eq!(doc.status, LifecycleStatus::Active);

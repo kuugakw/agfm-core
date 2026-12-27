@@ -4,6 +4,53 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 0.6 全量记忆检查点与时间线分支（`main` 预览，未随 0.2.1 发布）
+
+来源：游戏线 `checkpoint.rs` 的通用化（路线图 0.6）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.14，
+使用说明见 [`docs/USAGE.md`](docs/USAGE.md) 第 13 节，命令见 [`docs/CLI.md`](docs/CLI.md)。
+
+### 新增
+
+- `src/checkpoint.rs`（公开模块）：`MemoryCheckpoint`、`MemoryBranch`、`MemoryRestoreOptions`、`MemoryRestoreReport`、
+  `MemoryCheckpointStore`；`lib.rs` 重新导出这些类型。
+- 全量检查点包含 staging、archival、普通 snapshots、knowledge、episodes、graph、workflow/behaviors、
+  workflow/reviews、workflow/transitions.log 与 `context_state.json`；**不包含** `checkpoints/` 自己、
+  `access/` 保护域、`meta.json`、锁和 clear / restore 事务目录。每个检查点保存完整副本，不做增量去重或压缩。
+- `checkpoints/<id>/manifest.json` 记录格式 / 版本 / `MemoryCheckpoint` 元数据与每个文件的相对路径、大小、
+  SHA-256；非 UTF-8 路径保留原生编码。复制只允许固定业务路径的普通相对路径并拒绝符号链接逃逸。
+- 分支注册表 `checkpoints/registry.json`：`active_branch`（默认 `main`）、`next_sequence`、各分支头与分叉起点。
+  检查点记录所属分支、父检查点与全局序列；`MemoryRestoreOptions::branch(new)` 从目标状态创建并切换到尚不存在的新分支；
+  `branch=None` 恢复目标所属分支并把该分支头设回目标；其它分支检查点保持不动。删除拒绝仍是分支头或父节点的 ID。
+- `MemoryHub` API：`create_memory_checkpoint`、`list_memory_checkpoints`、`get_memory_checkpoint`、
+  `list_memory_branches`、`current_memory_branch`、`delete_memory_checkpoint`、`restore_memory_checkpoint`。
+  默认 `save_current=true` 先自动保存当前状态为 `before-restore-<目标名>`；`.save_current(false)` 关闭。
+- 恢复事务（`.agfm-restore-tx`）：先校验 manifest 中每个文件的大小 / SHA-256，再备份旧 live、安装 incoming、
+  在局部变量构建全部新 Store、写计划注册表与 `committed`，最后替换内存并清备份。普通失败回滚旧文件、旧注册表和原内存；
+  回滚也失败时 `MemoryHub` 进入 poisoned（`poisoned_reason()`），所有变更 API 拒绝直到 drop 后重新 open。
+  下次 open 会自动恢复 `preparing` 或清理 `committed` 事务；旧的 clear 事务恢复仍独立生效。
+- `SCHEMA_VERSION` 5 → **6**；`meta.json` 打开旧 schema 自动升级到 6，0.6 之前的二进制拒绝打开 v6。
+  `clear_all` 把 `checkpoints/` 纳入 rename 事务并在提交后重置为仅 `main` / 空头；
+  `doctor` 新增 `memory_checkpoints` 层并检查 `.agfm-restore-tx` / `.agfm-clear-tx`；
+  `HubStats` 新增 `memory_checkpoints / memory_branches / memory_branch`，`CleanupReport` 新增 `memory_checkpoints`。
+- CLI 新增 `checkpoint create|list|restore|branches|delete`（`restore` 支持 `--branch` / `--no-save`）；
+  作为宿主命令拒绝 `--token` / `AGFM_TOKEN`。CLI `stats` / `cleanup` 人类输出同步新增检查点摘要。
+- `access/` 保护域不进入检查点：恢复不会回滚命名空间、能力令牌或审计；检查点不是安全配置的备份。
+
+### 兼容性 / 迁移
+
+- **磁盘 schema 5 → 6**：workspace 新增 `checkpoints/` 目录；旧业务文件形状不变，`open` 自动升级 meta。
+  升级前备份整个 workspace，升级和回退都先关闭所有 `MemoryHub` 实例；0.6 之前的二进制不能打开 v6。
+- 新增公开字段（`HubStats`、`CleanupReport`）会破坏下游的 struct literal 构造；builder 用法与已有方法不变。
+- Cargo 版本仍是 `0.2.1`（`main` 预览；不单独发版、不打 tag、不写发布说明；不包含在 0.2.1 发布内）。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo run --example demo` 通过（Windows + Rust 1.100.1）。
+- `cargo test --locked`：**202** 项（51 单元 + 150 集成 + 1 文档）；本轮新增 13 项：
+  `tests/memory_checkpoints.rs` 7 + `tests/cli_checkpoint.rs` 2 + `checkpoint` 单元 3 + `hub::poison_tests` 1。
+- 覆盖全层恢复与索引重建、默认自动保护、分支切换 / 独立 / 删除保护、损坏副本与损坏 manifest、
+  schema 5→6、prepare / committed 中断事务恢复、非 UTF-8 manifest 路径、poisoned hub 与 CLI 端到端。
+
 ## 未发布 · 0.5 概念关系图（`main` 预览，未随 0.2.1 发布）
 
 来源：游戏线 `graph.rs` 与插件关系图经验的通用化（路线图 0.5）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.13，
@@ -228,7 +275,7 @@
 
 ## agfm-core 0.2.1 — 2026-12-27 · 共同底座对齐：从游戏线回灌通用加固
 
-> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.5 开发内容不包含在本发布内。
+> **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.6 开发内容不包含在本发布内。
 
 `agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块。本轮逐文件对账游戏线 `df075b2`（0.8.1 之后）
 与 core 0.2.0 的共享模块，把**不带游戏语义**的通用修复回灌 core。共享模块清单、回灌约定与未跟进差异见

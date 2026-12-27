@@ -225,7 +225,7 @@ fn check_bound_json_files<T: DeserializeOwned>(
 
 /// 报告尚未被 `open` 恢复 / 清理的事务目录（只读诊断不会动它们）。
 fn check_transactions(root: &Path, checked: &mut usize, issues: &mut Vec<HealthIssue>) {
-    for dir_name in [".agfm-clear-tx"] {
+    for dir_name in [".agfm-restore-tx", ".agfm-clear-tx"] {
         let tx_root = root.join(dir_name);
         let entries = match fs::read_dir(&tx_root) {
             Ok(entries) => entries,
@@ -783,6 +783,18 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
     checked += graph_checked;
     for (path, message) in graph_issues {
         push_issue(&mut issues, root, "graph", &path, None, message);
+    }
+    let (checkpoint_checked, checkpoint_issues) = crate::checkpoint::diagnose(root);
+    checked += checkpoint_checked;
+    for (path, message) in checkpoint_issues {
+        push_issue(
+            &mut issues,
+            root,
+            "memory_checkpoints",
+            &path,
+            None,
+            message,
+        );
     }
     let behaviors_dir = root.join("workflow").join("behaviors");
     let behavior_paths = list_files(root, &behaviors_dir, "json", "behaviors", &mut issues);

@@ -4,7 +4,7 @@
 > 功能语义见 [使用手册](USAGE.md)，命令见 [CLI 参考](CLI.md)，设计取舍见 [DESIGN](DESIGN.md)。
 > 文档总索引见 [docs/README](README.md)。
 
-**版本范围**：0.2.1 已发布（schema 2）。以下包含 `main` 上未发布的 0.3–0.5 预览字段与 schema 5；
+**版本范围**：0.2.1 已发布（schema 2）。以下包含 `main` 上未发布的 0.3–0.6 预览字段与 schema 6；
 它们不在 crates.io 0.2.1 内。
 
 ## 1. 配置
@@ -42,11 +42,11 @@ let hub = MemoryHub::with_config(config)?;
 
 ## 2. 数据目录与持久化
 
-下面的布局以 `main`（schema 5）为准。已发布的 **0.2.1** 没有 `episodes/`、`graph/` 与知识生命周期字段。
+下面的布局以 `main`（schema 6）为准。已发布的 **0.2.1** 没有 `episodes/`、`graph/`、`checkpoints/` 与知识生命周期字段。
 
 ```text
 my_workspace/
-├── meta.json                    # {"format":"agfm-core","schema_version":5,...}
+├── meta.json                    # {"format":"agfm-core","schema_version":6,...}
 ├── .agfm.lock                   # 独占锁文件（内容无意义，不要删）
 ├── context_state.json           # 结构化上下文状态
 ├── access/                      # 保护域（0.2.0 起）：clear_all 不清
@@ -66,6 +66,11 @@ my_workspace/
 │   └── ep_0123456789abcdef_<hash>.json
 ├── graph/                       # 0.5（未发布）概念关系图（整图一个原子写 JSON）
 │   └── graph.json
+├── checkpoints/                 # 0.6（未发布）全量记忆检查点与时间线分支
+│   ├── registry.json            # 活动分支、下一序号、各分支头 / 分叉起点
+│   └── ckpt_<seq>_<hex>/
+│       ├── manifest.json        # 检查点元数据 + 每个业务文件的大小 / SHA-256
+│       └── data/                # 完整业务副本；不含 access/、meta 与锁
 └── workflow/
     ├── behaviors/<stem>_<hash>.json
     ├── reviews/decision_<16hex>.json
@@ -87,7 +92,12 @@ my_workspace/
 - 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
 - 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
 - `full_cleanup()` 先归档；本次归档有 `failed` 条目（包括无法解析的坏行）时跳过过期文件清理；当前正在写的文件永不清理；
-- `clear_all()` 是跨全部 Store 的 rename 事务：先把 staging、archival、snapshots、knowledge、episodes、graph、workflow 数据与 `context_state.json` 原子移入 workspace 下的 `.agfm-clear-tx/` 备份并写 `preparing` 清单，全部移走后才写 `committed`；移动或提交前失败会全部移回原处，内存状态不变。成功提交后重置各 Store、创建空目录并清理备份；进程中途退出时，下次打开会自动回滚未提交事务或完成已提交事务的清理。`meta.json`、锁与空目录结构保留，hub 可继续使用。
+- `clear_all()` 是跨全部 Store 的 rename 事务：先把 staging、archival、snapshots、knowledge、episodes、graph、checkpoints、workflow 数据与 `context_state.json` 原子移入 workspace 下的 `.agfm-clear-tx/` 备份并写 `preparing` 清单，全部移走后才写 `committed`；移动或提交前失败会全部移回原处，内存状态不变。成功提交后重置各 Store（检查点注册表回到空 `main`）、创建空目录并清理备份；进程中途退出时，下次打开会自动回滚未提交事务或完成已提交事务的清理。`meta.json`、锁与空目录结构保留，hub 可继续使用。
+- 全量检查点（0.6，未发布）是不可变完整副本 + `manifest.json`：每个文件记录相对路径、大小与 SHA-256，复制只允许固定业务路径并拒绝符号链接逃逸。
+  恢复在移动 live 数据前逐一校验副本；旧业务路径先 rename 到 `.agfm-restore-tx/<id>/backup`，再安装已校验的 incoming，
+  构建全部新 Store、写分支注册表和 `committed` 后才替换内存。普通失败回滚文件 / 注册表 / 旧内存；回滚也失败时 `MemoryHub` 被 poisoned
+  （`poisoned_reason()`，后续变更被拒绝，必须 drop 后重新 open），下次 open 按事务状态完成回滚或清理。
+  `checkpoints/` 纳入 `clear_all`；`access/` 保护域、`meta.json`、锁**不在**检查点内，恢复不会回滚命名空间 / 令牌 / 审计。
 
 ### 不保证
 
@@ -104,8 +114,9 @@ agfm -w project_001_memory doctor
 ```
 
 `diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
-knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、episodes（`episode_id` ↔ 文件名绑定、重复 ID、越界 `importance` / 非法 `namespace`）、access（命名空间 / 能力 / 审计）、graph（概念键 / 名称 / namespace、规范 relation_id、权重、端点存在与同命名空间）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
+knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、episodes（`episode_id` ↔ 文件名绑定、重复 ID、越界 `importance` / 非法 `namespace`）、access（命名空间 / 能力 / 审计）、graph（概念键 / 名称 / namespace、规范 relation_id、权重、端点存在与同命名空间）、memory_checkpoints（分支注册表、manifest、每个副本的大小 / SHA-256）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
 `DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
+`.agfm-restore-tx` 与 `.agfm-clear-tx` 中尚未完成的恢复 / 清理事务会作为 `transactions` 问题报告；
 `access/namespaces.json` 或 `access/capabilities.json` 语义非法 / 损坏时 `MemoryHub::open` fail-closed 返回 `Corrupt`。
 诊断不构造 `MemoryHub`、不创建目录或文件，也不会写文件内容，因此在 `meta.json` 或 `context_state.json` 已损坏时
 仍能给出报告；目录枚举失败也会成为 issue。发现损坏时 CLI 退出码为 2。
@@ -118,7 +129,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 ## 3. 与 `ai-game-for-memory` 并行及数据兼容
 
-`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.5（未发布）起 core 的 schema 为 5**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
+`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.6（未发布）起 core 的 schema 为 6**，游戏线独立演进，两边不再保证互相回退读取：
 
 - **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.1"`，代码里的 `use ai_game_for_memory::...` 改为
   `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
@@ -138,6 +149,9 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
   打开 v3 workspace 自动把 `meta.json` 的 `schema_version` 写为 4；0.4 之前的二进制（0.2.x / 0.3.x）会拒绝 schema v4，避免旧版本忽略事件目录或新字段。
 - **schema v4 → v5（0.5，未发布）**：workspace 新增 `graph/` 目录（概念关系图），知识文档新增默认空的 `concepts` 字段（旧知识读作无概念引用，无需手工迁移）。
   打开 v4 workspace 自动把 `meta.json` 的 `schema_version` 写为 5；0.5 之前的二进制会拒绝 schema v5，避免忽略图或写回时丢掉知识的概念引用。
+- **schema v5 → v6（0.6，未发布）**：workspace 新增 `checkpoints/` 目录（全量记忆检查点与时间线分支）；
+  旧数据目录与知识字段不变。打开 v5 workspace 自动把 `meta.json` 的 `schema_version` 写为 6；0.6 之前的二进制会拒绝 schema v6，
+  避免旧版本的 `clear_all` / 恢复流程忽略新目录。检查点只含业务数据，不含 `access/`、`meta.json` 与锁。
 - **其它磁盘内容**：staging、archival、snapshots、workflow 与 `context_state.json` 的格式未变。
 
 原包 `ai-game-for-memory` 继续独立开发；其 0.1.0–0.1.2 发布记录作为 `agfm-core` 的共同历史来源保留。
@@ -166,7 +180,7 @@ cargo test
 cargo run --example demo
 ```
 
-当前 `main` 共 **189** 项测试：47 个单元测试 + 141 个集成测试 + 1 个文档测试。
+当前 `main` 共 **202** 项测试：51 个单元测试 + 150 个集成测试 + 1 个文档测试。
 各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
 [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)。
@@ -193,10 +207,12 @@ cargo run --example demo
 10. 概念关系图是宿主显式维护的中小规模图（整图一个 JSON、内存索引）：不自动抽实体 / LLM 发现关系，不做图数据库的通用查询 / 最短路径 / 传递闭包；
     文本种子是词面匹配；`top_k` 只限制知识不限制到达的概念数量；删除概念不清理知识里的引用；关系无生命周期 / 版本历史；
     受限 `associate` 不报告 hidden 计数（只返回可见内容）。
+11. 全量记忆检查点是**明文完整副本**，不是加密备份或迁移包；不包含 `access/` 保护域、`meta.json` 与锁。
+    恢复替换全部业务层，不提供按层选择性恢复、增量去重 / 压缩、跨分支合并或真实并发写；回滚也失败时 hub 必须 drop 后重新 open。
 
 **后续方向**统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md#6-路线图与落地状态)（OS 职责顺序与来源）与
 [DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。0.2.0–0.2.1 已发布；
-0.3–0.5 已落地于 `main` 但未发布；0.6 之后仍为路线图。
+0.3–0.6 已落地于 `main` 但未发布；0.7 之后仍为路线图。
 
 相关文档：[使用手册](USAGE.md) · [CLI 参考](CLI.md) · [设计说明](DESIGN.md) · [共同底座](SHARED_CORE.md) ·
 [更新记录](../CHANGELOG.md) · [文档索引](README.md)。
