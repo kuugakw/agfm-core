@@ -902,6 +902,11 @@ fn run(cli: Cli) -> CliResult {
                 }
             }
         }
+        if !as_json {
+            if let Some(usage) = &report.workspace_usage {
+                println!("workspace 实际占用: {} 字节", usage.total_bytes);
+            }
+        }
         return Ok(if report.healthy { 0 } else { EXIT_ATTENTION });
     }
 

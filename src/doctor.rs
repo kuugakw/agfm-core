@@ -26,6 +26,7 @@ use crate::knowledge::KnowledgeDoc;
 use crate::lock::{try_shared_for_diagnostics, DiagnosticLock};
 use crate::snapshot::Snapshot;
 use crate::staging::StagingRecord;
+use crate::usage::WorkspaceUsage;
 
 /// 一条体检问题。
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +52,9 @@ pub struct DoctorReport {
     pub checked_files: usize,
     /// 发现的问题列表。
     pub issues: Vec<HealthIssue>,
+    /// 成功扫描后的整个 workspace 实际占用快照（与 [`crate::MemoryHub::workspace_usage`] 同口径）。
+    /// busy、锁探测失败或 workspace 不是可读目录时为 `None`；占用统计失败本身会进入 `issues`。
+    pub workspace_usage: Option<WorkspaceUsage>,
 }
 
 fn relative(root: &Path, path: &Path) -> String {
@@ -540,6 +544,7 @@ fn busy_report() -> DoctorReport {
             line: None,
             message: "workspace 正被活跃写者占用，本次未扫描；请在写者关闭后重试".to_string(),
         }],
+        workspace_usage: None,
     }
 }
 
@@ -653,6 +658,7 @@ pub fn diagnose_workspace(workspace: impl AsRef<Path>) -> DoctorReport {
                     line: None,
                     message: format!("无法探测 workspace 锁，未执行扫描: {err}"),
                 }],
+                workspace_usage: None,
             };
         }
     };
@@ -680,6 +686,7 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
                 busy: false,
                 checked_files: checked,
                 issues,
+                workspace_usage: None,
             };
         }
         Err(err) => {
@@ -696,6 +703,7 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
                 busy: false,
                 checked_files: checked,
                 issues,
+                workspace_usage: None,
             };
         }
     }
@@ -838,12 +846,27 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
 
     check_transactions(root, &mut checked, &mut issues);
     check_access_files(root, &mut checked, &mut issues);
+    let workspace_usage = match crate::usage::measure(root) {
+        Ok(usage) => Some(usage),
+        Err(err) => {
+            push_issue(
+                &mut issues,
+                root,
+                "usage",
+                root,
+                None,
+                format!("无法统计 workspace 实际占用: {err}"),
+            );
+            None
+        }
+    };
 
     DoctorReport {
         healthy: issues.is_empty(),
         busy: false,
         checked_files: checked,
         issues,
+        workspace_usage,
     }
 }
 

@@ -182,6 +182,10 @@ agfm -w project_001_memory checkpoint delete <checkpoint_id>
 与 `stats` 不同：`stats` 是业务记录数量，`usage` 是实际文件字节。`usage` 是**宿主命令**，带 `--token` / `AGFM_TOKEN`
 会被拒绝；它会在不存在的 workspace 上创建空目录结构（与 `stats` 相同）。
 
+`doctor` 的成功扫描报告也带同一 `workspace_usage` 快照：`doctor --json` 的 `DoctorReport.workspace_usage` 为
+`{"total_bytes":...,"by_area":{...}}`，默认输出在健康 / 问题列表之后追加一行 `workspace 实际占用: <total_bytes> 字节`。
+活跃写者（`busy: true`）、锁探测失败或 workspace 不是可读目录时该字段为 `null`；占用统计失败会进入 `issues`。
+
 ## 令牌与命名空间
 
 全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让命令以令牌身份运行。

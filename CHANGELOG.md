@@ -4,6 +4,38 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · `doctor` 报告内嵌 workspace 实际占用快照
+
+来源：占用观测此前有 `workspace_usage()` / 协议 v4 / `agfm usage`，但 `doctor` 只报告健康问题；
+排查坏 workspace（可能无法 `open` 取 Hub）时还要额外跑一条命令。本次让成功扫描的体检报告顺带携带同一只读快照。
+
+### 改动
+
+- `DoctorReport` 新增公开字段 **`workspace_usage: Option<WorkspaceUsage>`**（JSON 键 `workspace_usage`）：
+  - 正常扫描完成后为 `Some`，统计发生在已持有共享锁（独立诊断）或 Hub 独占锁（`MemoryHub::doctor()`）下；
+    口径就是 `MemoryHub::workspace_usage()`：13 个固定区域、逻辑文件长度、含检查点 / 事务残留 / 日志，不跟随符号链接。
+  - 活跃写者 `busy=true`、锁探测失败、workspace 不是目录或不可读时为 `None`（没有可交付的一致快照）。
+  - 占用统计本身出错时增加 `usage` 层 `HealthIssue`、字段为 `None`，报告不再是健康；
+    不会把统计失败静默当成成功或零占用。
+- `agfm doctor --json` 自动包含该字段；默认中文输出在健康 / 问题列表之后追加
+  `workspace 实际占用: <total_bytes> 字节`（仅有快照时）。退出码语义不变（健康 0、问题或 busy 2）。
+- 占用快照仍只是**只读观测，不是全局配额**，不会拒绝写入、不修改文件；`doctor` 仍不构造 Hub、不创建 workspace。
+  额外开销是一次元数据遍历（不读文件正文）。
+- `tests/cli_usage.rs` 新增 `cli_doctor_includes_workspace_usage_when_scan_succeeds`：成功扫描的 JSON 含
+  13 个区域、`knowledge > 0`、总计等于各区之和，人类输出带同一总字节；活跃 Hub 持锁时 `busy: true` 且字段为 JSON `null`。
+
+### 兼容性
+
+- 纯新增公开字段与 doctor 输出行；`DoctorReport` 的既有字段、退出码、扫描范围与错误报告不变。
+  不改磁盘格式、协议、配置或核心 / 协议版本（核心 `0.2.1`、schema `6`、协议 v4 / `0.4.0`）；未发版。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo run --example demo --locked` 通过（Windows + Rust 1.100.1）。
+- `cargo test --workspace --locked`：**243** 项（core 234 项：55 单元 + 169 集成 + 10 文档；协议 crate 9 项：
+  7 集成 + 2 文档）。
+
 ## 未发布 · 缓存 BM25 全语料 df / total_len，消除查询侧全量统计扫描
 
 来源：DESIGN §7 的开放性能问题明确指出“全量扫描查 df”。此前每次 `search_scoped` 都为每个 query token
