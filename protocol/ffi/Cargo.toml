@@ -1,0 +1,19 @@
+[package]
+name = "agfm-core-ffi"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85.1"
+description = "Optional C ABI preview over the agfm-core JSON protocol."
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+agfm-core-protocol = { path = ".." }
+serde_json = "1"
+
+[dev-dependencies]
+agfm-core = { path = "../.." }
+tempfile = "3"

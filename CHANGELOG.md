@@ -4,6 +4,33 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · 可选 C ABI 预览 `agfm-core-ffi`
+
+来源：协议 crate 提供 Rust 类型化 / JSON 入口，但非 Rust 宿主仍需自己写 `extern "C"` 适配。新增一个可选的
+独立 workspace crate `protocol/ffi`（包名 `agfm-core-ffi`，`publish = false`，版本 `0.1.0`）把 JSON 信封
+封成最小的 C ABI；核心与协议语义不变，仍只提交、未发布。
+
+### 新增
+
+- `crate-type = ["rlib", "cdylib", "staticlib"]`；头文件
+  [`protocol/ffi/include/agfm_core_ffi.h`](protocol/ffi/include/agfm_core_ffi.h) 导出六个函数：
+  `agfm_protocol_version`、`agfm_engine_open(path, out_error)`、
+  `agfm_scoped_engine_open(path, token, out_error)`、`agfm_engine_execute_json(engine, request, out_len)`、
+  `agfm_engine_free`、`agfm_string_free`。句柄对 C 是不透明指针，内部包装 `EngineMemory` /
+  `ScopedEngineMemory`；协议版本仍 v6、22 个命令不变。
+- 所有字符串为 NUL 结尾 UTF-8；`out_len` 不含 NUL。执行成功或协议失败都返回分配的 JSON，用
+  `agfm_string_free` 释放；打开失败返回 NULL 并通过 `out_error` 给出分配的 UTF-8 错误（`out_error` 可空）。
+  FFI 误用（空句柄 / 请求、非法 UTF-8）返回 `{"ok":false,"error":"..."}`；边界 panic 被捕获为 JSON / 错误。
+  同一句柄不可并发调用；这不是操作系统沙箱 / 进程隔离，也没有 ABI 版本协商或回调泵。
+- 新增 `protocol/ffi/README.md` 说明所有权、错误、线程、安全边界、构建产物和 C 示例；同步协议 / 设计 /
+  运行 / README 的边界说明与测试总数。
+- 新增 2 项 FFI 集成测试：全权句柄验证版本 6、`status`、非法 JSON、空句柄 JSON 错误、同一 workspace 第二句柄
+  打开失败并返回错误字符串、空路径 / 空指针释放；受限句柄验证读令牌下 `list_knowledge` 成功、`status` 返回
+  `permission_denied`、坏令牌打开失败。测试总数 251 → **253**（core 239 + protocol 12 + ffi 2）。
+- 验证 `cargo build -p agfm-core-ffi --locked`（Windows 生成 cdylib / staticlib）、FFI 两项集成测试、
+  workspace 全量测试、fmt、clippy、docs 链接与 demo。仅 Rust 调用的 ABI 测试与 Windows 构建被验证；
+  未在真实 C 编译器 / 其它平台联调，macOS 仍未验证。
+
 ## 未发布 · `agfm recover` 报告本次清理的中断事务残留
 
 来源：`recover` 打开后直接输出恢复后的体检报告；如果确实清掉了残留，报告只显示健康，操作员无法从命令结果

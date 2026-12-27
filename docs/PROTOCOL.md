@@ -27,10 +27,11 @@ MemoryHub（agfm-core）→ 原有 JSON / JSONL workspace
 ```
 
 - 依赖方向只有 `agfm-core-protocol → agfm-core`；核心 crate 不依赖、也不导出本包。根包用
-  `exclude = ["protocol"]` 把协议源码排除在核心发布物之外，workspace 的 `default-members` 含两个包，
+  `exclude = ["protocol"]` 把协议源码排除在核心发布物之外，workspace 的 `default-members` 含三个包（含 FFI 预览），
   根目录 `cargo test` / `cargo clippy` 会一起验证。
 - 没有第二套存储、没有复制业务校验；检查点恢复、冲突闸门、命名空间保护、poisoned 等行为全部来自核心。
-- **不是 C ABI / cdylib / 异步消息泵**。宿主语言桥把 JSON 交给 [`EngineMemory::execute_json`] 即可；
+- **`EngineMemory` 本身不是 C ABI / cdylib / 异步消息泵**。宿主语言桥把 JSON 交给 [`EngineMemory::execute_json`]
+  即可；需要直接链接时另有可选的 [`agfm-core-ffi`](../protocol/ffi/README.md) C ABI 预览（薄包装同一 JSON 协议），
   协议不提供线程安全保证，句柄方法要求 `&mut self`，互斥 / 线程调度由宿主负责。
 - **`EngineMemory` 不是安全沙箱**。它持有宿主全权 `MemoryHub`，`hub()` 可只读访问全部数据；不要把整个句柄暴露给
   只应拿到某张令牌 / 某个命名空间的不可信模型。仅持能力令牌时改用下文 [`ScopedEngineMemory`](#受限令牌句柄-scopedenginememoryrust-api)：
@@ -113,7 +114,8 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
 `.agfm-batch-tx` 回滚 / 恢复约束，outcome 与全权 `write_batch` 相同。`write` 权利包含删除，不需要 `confirm`；
 批次覆盖知识、Episode 与概念图三个 Store。受限句柄不新增线字段或命令；v6 的图 batch 与全权句柄使用同一套 op / outcome。
 `execute_json` / `encode_command` 的版本、信封与错误规则和 `EngineMemory` 相同。该边界不阻止宿主的其它代码或
-同一进程内其它 API 持有完整 `MemoryHub`，也不提供操作系统沙箱 / 线程安全 / C ABI。
+同一进程内其它 API 持有完整 `MemoryHub`，`ScopedEngineMemory` 本身也不提供操作系统沙箱 / 线程安全 / C ABI
+（可选 C ABI 预览见下文）。
 
 ## 线协议信封
 
@@ -276,6 +278,27 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 
 错误信封本身总是可解析的合法 JSON；`execute_json` 不 panic、不退出进程。成功信封的 `result` 也可能表示“没有写入”
 （`remembered.result.status = "needs_confirmation"` / `"unchanged"`），宿主必须检查业务状态，不能只看 `ok`。
+
+## 可选 C ABI 预览 `agfm-core-ffi`
+
+[`protocol/ffi`](../protocol/ffi/README.md) 是独立、`publish = false` 的 `agfm-core-ffi` 0.1.0 crate，
+把同一套 JSON 请求 / 响应薄封为 C ABI（`rlib` / `cdylib` / `staticlib`）。它不新增命令、线字段或存储，
+协议版本仍是 v6；C ABI 版本与协议版本分开。
+
+六个导出函数：
+
+- `agfm_protocol_version()`：返回协议版本 `6`。
+- `agfm_engine_open(path, out_error)` / `agfm_scoped_engine_open(path, token, out_error)`：打开全权或
+  令牌作用域句柄；失败返回 NULL 并用 `out_error` 给出分配的 UTF-8 错误（可传 NULL）。
+- `agfm_engine_execute_json(engine, request, out_len)`：提交一个 JSON 请求，返回分配的 NUL 结尾 JSON；
+  成功与协议失败都返回字符串，`out_len` 为不含 NUL 的字节数。FFI 误用（空句柄 / 请求、非法 UTF-8）返回
+  简单 `{"ok":false,"error":"..."}`，不是协议信封。
+- `agfm_engine_free(engine)` / `agfm_string_free(text)`：释放；NULL 无操作。
+
+错误字符串、响应字符串均由调用方释放一次；同一句柄不可并发使用。它不是新沙箱、不是独立进程隔离，也没有
+ABI 版本协商 / 异步泵；升级 ABI 需重新对接。头文件与 C 示例在
+[`protocol/ffi/include/agfm_core_ffi.h`](../protocol/ffi/include/agfm_core_ffi.h) 与
+[`protocol/ffi/README.md`](../protocol/ffi/README.md)。
 
 ## 版本与兼容约定
 

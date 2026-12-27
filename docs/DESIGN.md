@@ -587,7 +587,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 
 - **为什么独立包**：非 Rust 宿主需要一个稳定 ABI，但核心不应为适配层增加依赖。新 workspace 成员
   `protocol/`（`agfm-core-protocol` 0.8.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
-  `exclude = ["protocol"]` 隔离发布物，workspace 默认成员包含两个包以便一起测试。没有第二套存储或业务校验。
+`exclude = ["protocol"]` 隔离发布物，workspace 默认成员包含三个包（核心、协议、可选 FFI 预览）以便一起测试。没有第二套存储或业务校验。
 - **句柄**：`EngineMemory` 拥有 `MemoryHub` 与 workspace 独占锁；`open` / `open_with_config` 建立句柄，`hub()` 只读访问底层
   Hub。`execute(EngineCommand) -> Result<EngineReply, EngineError>` 是类型化入口；`execute_json` / `encode_command`
   是 JSON 线入口，`parse_envelope` 严格解包响应。`execute` 需要 `&mut self`，没有内部锁 / 异步 / 线程安全承诺。
@@ -642,7 +642,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   是只读的整个 workspace 实际占用快照（13 个固定区域、逻辑长度、不跟随符号链接），不是全局配额、不拒绝写入；
   v3 的 `get_quota` 仍只返回知识 + Episode 的 `QuotaUsage`。
   概念图联想 / 单条管理、生命周期、决策、行为、普通快照、Episode 更正 / 撤回 / 巩固、能力令牌签发 / 撤销、doctor 等留给原生 Rust API；
-  后续扩协议按版本规则做新版本。`EngineMemory` 不是 C ABI / cdylib / 进程隔离，也不是安全沙箱：它有宿主全权、
+后续扩协议按版本规则做新版本。`EngineMemory` 本身不是 C ABI / cdylib / 进程隔离，也不是安全沙箱：它有宿主全权、
   没有令牌作用域，不应直接暴露给只持有某个命名空间令牌的不可信调用方；仅持令牌时用 `ScopedEngineMemory`，
   它仍只是同进程内的协议命令边界，不能阻止宿主的其它代码直接访问 `MemoryHub`。
 - **测试**：协议 crate 的 10 个集成测试覆盖类型化与 JSON 两条入口、全链路（写入 / 检索 / 上下文 / 检查点分支恢复 /
@@ -793,7 +793,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     协议包版本、`PROTOCOL_VERSION`、核心包版本与磁盘 `SCHEMA_VERSION` 各自独立。
 30. `EngineMemory` 是宿主全权入口，不是安全沙箱；仅持令牌时使用 `ScopedEngineMemory`，它不暴露 `MemoryHub`，
     只开放核心 `MemorySession` 已授权的知识、Episode 与概念图单条命令及逐项预检的 `write_batch`，管理命令一律拒绝。
-    二者都不声称 C ABI / 线程安全 / 完整 API 覆盖，均不是操作系统沙箱或进程隔离。
+二者本身都不声称 C ABI / 线程安全 / 完整 API 覆盖，均不是操作系统沙箱或进程隔离；可选的 `agfm-core-ffi`
+只是薄 C ABI 包装，不改变这些边界。
 31. 配额在写入前检查：新知识 / Episode 的命名空间计数、单条与知识 + Episode 合计持久化 JSON 字节、批量操作数超限均为
     `MemoryError::QuotaExceeded` 且不改写磁盘 / 内存；默认 `QuotaPolicy` 全为 `None`，`Some(0)` 是非法配置。
 32. 配额不回写历史：已有超限 workspace 仍可打开、读取、检索、导出和删除；只有产生新记录或更新后的大小超限的写入会被拒绝。
@@ -895,6 +896,10 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    v6 `write_batch` 的概念图 upsert / relate / 级联删除、缺失目标 `removed:false` 与同批依赖关系，
   以及 `ScopedEngineMemory` 的权限内读写、越权命名空间 / 文档拒绝、隐藏命中不泄露、权限内知识 / Episode / 概念图
   `write_batch` 与越权批次预检不产生部分写入、宿主管理命令拒绝。
+- 可选 C ABI 预览（未发布；FFI crate 2 项集成测试）：`protocol/ffi/tests/c_abi.rs` 直接调用导出符号——
+  全权句柄验证协议版本、`status`、非法 JSON、空句柄 JSON 错误、同一 workspace 第二句柄打开失败并给出错误字符串、
+  空路径 / 空指针释放；受限句柄验证读令牌下 `list_knowledge` 成功、`status` 返回 `permission_denied`、
+  坏令牌打开失败并释放错误字符串。
 - 配额 / 批事务 / poisoned（0.8，未发布；新增 11 项）：`quota` 单元 1 + `batch` 单元 3 + `tests/quota_batch.rs` 6 + `tests/batch_graph.rs` 1——
   每命名空间知识 / Episode 计数与隔离、达标后更新仍可用、超限旧数据可读可删、单条持久化字节上限与更新拒绝、
   批成功结果与失败整批回滚（含批内配额失败）、`max_batch_operations` 预检、回滚/重载后继续使用、preparing / committed
@@ -936,9 +941,10 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    50 查询的查询延迟冒烟（建库观测约 200–360s，随主机负载变化；BM25 平均约 22–37ms）；但外部向量仍全量候选、
    每个候选仍逐篇打分；逐条 remember 的冲突闸门已用 canonical key、`body_tokens` 与 `postings` 候选去掉重复
    规范化 / 分词并收窄范围，但阈值 > 0 时仍逐候选比较集合，建库成本仍随语料增长；分块 / LRU / 十万级与稳定吞吐压测仍未做；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 251 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 253 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；`workspace_usage` 只读，
    能真正拒绝写入的全局 workspace 磁盘配额仍未做。`.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
    也可用 `agfm recover` 显式打开恢复并重新体检；尚无定时的残留清理或阈值告警策略。
 5. **协议边界**：`ScopedEngineMemory` 目前只开放知识、Episode 与概念图单条命令及 `write_batch`，尚不支持其它层或
-   管理只读命令；没有 C ABI / 独立进程隔离 / 操作系统级安全沙箱。
+管理只读命令；已有可选 `agfm-core-ffi` 薄 C ABI 预览（Windows 构建 / Rust 调用测试，未用真实 C 编译器联调），
+仍无独立进程隔离 / 操作系统级安全沙箱。

@@ -13,8 +13,8 @@ categories = ["artificial-intelligence", "command-line-utilities"]
 exclude = ["protocol"]
 
 [workspace]
-members = ["protocol"]
-default-members = [".", "protocol"]
+members = ["protocol", "protocol/ffi"]
+default-members = [".", "protocol", "protocol/ffi"]
 resolver = "2"
 
 [lib]

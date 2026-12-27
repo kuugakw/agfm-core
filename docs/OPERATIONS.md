@@ -217,12 +217,16 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **251** 项测试：core 239 项（56 个单元测试 + 173 个集成测试 + 10 个文档编译测试）
-加独立协议 crate 12 项（10 个集成测试 + 2 个文档编译测试）。文档测试以 `no_run` 只编译不执行，
+当前 workspace 共 **253** 项测试：core 239 项（56 个单元测试 + 173 个集成测试 + 10 个文档编译测试）
+加独立协议 crate 12 项（10 个集成测试 + 2 个文档编译测试）与可选 FFI crate 2 项集成测试。文档测试以 `no_run` 只编译不执行，
 嵌入的是真实 README / 协议 / 使用手册 / 运行数据 Markdown，避免示例与 API 漂移。
 各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
 [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)。
+
+可选 C ABI 预览用 `cargo build -p agfm-core-ffi --locked` 构建，产物为 `cdylib` / `staticlib` / `rlib`；
+头文件与所有权 / 线程边界见 [`protocol/ffi/README.md`](../protocol/ffi/README.md)。FFI 集成测试在 Rust 中调用
+导出符号验证全权 / 令牌句柄与错误字符串；本轮只在 Windows 构建，未在真实 C 编译器或 macOS / Linux 联调。
 
 ### 可重复的检索冒烟基准
 

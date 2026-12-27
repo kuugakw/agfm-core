@@ -60,6 +60,9 @@ v4 增加 `get_workspace_usage`；v5 为 `write_batch` 增加知识 / Episode �
 （仍 22 个命令；旧版本请求被明确拒绝）。
 Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内的知识、Episode 与概念图单条命令及 `write_batch`，
 不暴露 `MemoryHub`，写 / 删批次逐项预检（含概念图）；宿主管理命令一律 `permission_denied`。
+需要非 Rust 宿主直接接入时，另有可选的 C ABI 预览 crate `agfm-core-ffi`（`protocol/ffi`，`publish = false`）：
+提供全权 / 受限打开、JSON 执行与释放函数及 C 头文件，仍基于同一 JSON 协议、不是安全沙箱；见
+[FFI 说明](protocol/ffi/README.md)。
 0.8 预览增加显式写侧配额（知识 / Episode 计数、单条持久化大小、批量长度）、`write_batch` 原子批量写 / 删事务、
 workspace 实际占用观测与检索优化（全语料 df / total_len 增量缓存，BM25 / 哈希向量从 postings 取候选），
 并把 poisoned 隔离补到 `close` 等所有变更入口；见 [使用手册第 14 节](docs/USAGE.md)。
@@ -166,7 +169,7 @@ cargo run --example demo
 cargo run --release --example retrieval_bench   # 可重复的检索冒烟基准，见运行说明
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 251 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 253 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

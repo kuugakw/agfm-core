@@ -113,7 +113,7 @@
 0.4 把“何时 / 谁 / 发生了什么 / 因何而起”做成可检索事件，撤回与更正保留历史，巩固是显式且不调用 LLM 的；
 0.5 把概念与关系做成宿主显式维护的图，支持带路径解释的有限跳数加权联想；
 0.6 把全部业务层做成不可变检查点，带分支注册表、恢复前自动保护和可恢复事务（不包含 `access/` 保护域）；
-0.7 把“写入 → 检索 → 检查点”的命令封成独立 `agfm-core-protocol` 的类型化 / JSON ABI（不是 C ABI、不是安全沙箱），
+0.7 把“写入 → 检索 → 检查点”的命令封成独立 `agfm-core-protocol` 的类型化 / JSON ABI（本身不是 C ABI、不是安全沙箱；另有可选 `agfm-core-ffi` C ABI 预览），
 后续协议 v2 在 v1 的 18 个命令上增加 `write_batch` 并提升为 19 个命令 / `protocol_version=2`；v3 再增加
 `get_quota` / `set_quota_policy`（21 个 / 3）；v4 再增加 `get_workspace_usage`，共 22 个命令 / 4；v5 为 `write_batch`
 增加 `remove_knowledge` / `remove_episode` 删除操作（命令数仍 22 个 / 5）；v6 再增加 `upsert_concept` / `relate` /
