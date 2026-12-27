@@ -4,6 +4,25 @@
 > 最新发布版本是 **0.2.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.2.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 · Episode 检索支持 required_tags 标签过滤
+
+来源：知识检索上一提交已有 `required_tags`，Episode 虽把 `tags` 纳入词面索引，`EpisodeSearchOptions` 仍不能要求
+命中的事件必须带指定标签。本次补齐同义过滤，复用同一语义。
+
+### 新增
+
+- `EpisodeSearchOptions.required_tags: Vec<String>`（默认空）+ `.require_tag(tag)` / `.require_tags(iter)`。
+  请求标签先 trim、排序去重；空白标签返回 `InvalidInput`。多个标签为 AND（全部精确匹配 Episode.tags，大小写敏感）。
+  过滤在词面评分 / 浏览候选前生效，可与 participants / roles / kind / importance / 时间 / namespace / 生命周期任意组合；
+  `hidden` 只统计同时满足全部过滤（含标签）的不可读命名空间候选。
+- Episode 检索缓存先用规范化后的选项构建 `EpisodeSearchCacheKey`，所以 `--tag " release "` 与 `"release"` 共享条目，
+  而未过滤 / 不同标签集合 / 缺失标签结果不会串用；缓存容量、失效与不持久化语义不变。
+- 协议 v6 `SearchEpisodesParams` 新增可选 `required_tags`（serde default，空数组省略序列化），旧请求省略同空；
+  CLI `agfm episode search --tag TAG` 可重复，多个 `--tag` 为 AND；线协议版本 / crate version / 命令数不变。
+- 扩展现有 `tests/episode.rs`、协议 `search_episodes` JSON 与 `tests/cli_episode.rs` 用例（总数仍 253）：单标签命中、
+  两标签 AND、缺失标签为空、标签与 namespace 组合、trim 规范化、空白标签 InvalidInput，以及 CLI 重复 flag 与协议映射。
+- USAGE / DESIGN / PROTOCOL / CLI / CHANGELOG 同步；fmt / clippy / 253 测试 / 文档测试 / demo / ctypes smoke 通过。
+
 ## 未发布 · 知识检索支持 required_tags 标签过滤
 
 来源：`KnowledgeDoc.tags` 已进入词面索引，也能用标签词检索，但调用方无法要求“命中文档必须带有某些标签”

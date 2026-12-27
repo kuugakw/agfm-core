@@ -431,7 +431,10 @@ Ok(())
   进程内相同选项重复检索也使用 `search_cache_entries` 的 Episode 独立 LRU；任何 record / retract / correct /
   remove / 重载或清空都会让它失效，连 `hidden` 也按可读命名空间集合隔离，不持久化且不改变返回结果。
   选项全部 AND：`top_k`（默认 10）、`namespace`、`participants`（必须全部出席）、`participant_roles`（必须全部匹配）、
-  `location`、`kind`、`from_occurred_at / to_occurred_at`（闭区间）、`min_importance`、`include_withdrawn`。
+  `location`、`kind`、`from_occurred_at / to_occurred_at`（闭区间）、`min_importance`、`include_withdrawn`、
+  `required_tags`（必须全部带有的标签，trim 后大小写敏感精确匹配，多个为 AND，空标签报 `InvalidInput`）。
+  标签过滤的 Rust builder 是 `.require_tag("deploy")` / `.require_tags(["deploy", "network"])`；CLI 为重复的
+  `episode search ... --tag deploy --tag network`，协议为 `search_episodes` 的可选 `required_tags`。
   空查询 `""` 是按 `occurred_at` 倒序的浏览（同时间看 importance / 记录时间 / ID）；非空查询做词面 BM25（摘要、kind、参与者、地点、标签），
   没有共同 token 的事件不返回；它不是语义检索。默认只返回 `active`；`include_withdrawn(true)` 才纳入已撤回 / 已更正的旧事件；
   `get_episode` / `list_episodes` 始终能取到旧事件与全文。`list_episodes(namespace)` 按发生时间升序。

@@ -54,6 +54,8 @@ fn cli_episode_record_search_retract_correct_and_consolidate() {
         "alice:actor",
         "--tag",
         "release",
+        "--tag",
+        "network",
         "--location",
         "roomA",
         "--source",
@@ -74,7 +76,7 @@ fn cli_episode_record_search_retract_correct_and_consolidate() {
     assert_eq!(episode["participants"], serde_json::json!(["alice"]));
     assert_eq!(episode["participant_roles"][0]["role"], "actor");
     assert_eq!(episode["location"], "roomA");
-    assert_eq!(episode["tags"], serde_json::json!(["release"]));
+    assert_eq!(episode["tags"], serde_json::json!(["release", "network"]));
     assert_eq!(episode["source"], "chat:1");
     assert_eq!(episode["details"], serde_json::json!({"turn": 1}));
 
@@ -124,6 +126,18 @@ fn cli_episode_record_search_retract_correct_and_consolidate() {
     assert_eq!(hits.as_array().unwrap().len(), 1);
     assert_eq!(hits[0]["episode"]["episode_id"], "e1");
     assert!(hits[0]["score"].as_f64().unwrap() > 0.0);
+    let out = agfm(&[
+        "-w", w, "--json", "episode", "search", "发布", "--tag", "release", "--tag", "network",
+    ]);
+    assert!(out.status.success(), "{}", stdout_text(&out));
+    let tagged_hits = stdout_json(&out);
+    assert_eq!(tagged_hits.as_array().unwrap().len(), 1);
+    assert_eq!(tagged_hits[0]["episode"]["episode_id"], "e1");
+    let out = agfm(&[
+        "-w", w, "--json", "episode", "search", "发布", "--tag", "release", "--tag", "missing",
+    ]);
+    assert!(out.status.success(), "{}", stdout_text(&out));
+    assert!(stdout_json(&out).as_array().unwrap().is_empty());
     let out = agfm(&["-w", w, "--json", "episode", "search", "", "--top-k", "10"]);
     let hits = stdout_json(&out);
     let ids: Vec<&str> = hits

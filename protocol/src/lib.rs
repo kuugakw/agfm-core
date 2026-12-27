@@ -678,6 +678,9 @@ pub struct SearchEpisodesParams {
     /// 是否包含已撤回 / 已更正的旧事件；默认 `false`。
     #[serde(default)]
     pub include_withdrawn: bool,
+    /// 必须全部出现的标签（trim 后精确比较；空标签返回 `invalid_input`）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_tags: Vec<String>,
 }
 
 impl SearchEpisodesParams {
@@ -693,6 +696,7 @@ impl SearchEpisodesParams {
             to_occurred_at: self.to_occurred_at,
             min_importance: self.min_importance,
             include_withdrawn: self.include_withdrawn,
+            required_tags: self.required_tags,
         };
         (self.query, options)
     }

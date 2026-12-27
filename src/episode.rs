@@ -392,6 +392,8 @@ pub struct EpisodeSearchOptions {
     pub min_importance: Option<u8>,
     /// 是否也检索已撤回 / 已更正的旧事件；默认 false。
     pub include_withdrawn: bool,
+    /// 必须全部出现的标签（去除首尾空白后精确比较；空标签报 `InvalidInput`）。
+    pub required_tags: Vec<String>,
 }
 
 impl EpisodeSearchOptions {
@@ -459,6 +461,22 @@ impl EpisodeSearchOptions {
     /// 是否包含已撤回 / 已更正的旧事件；默认不包含。
     pub fn include_withdrawn(mut self, include: bool) -> Self {
         self.include_withdrawn = include;
+        self
+    }
+
+    /// 追加一个必须出现的标签；多个标签之间是 AND。
+    pub fn require_tag(mut self, tag: impl Into<String>) -> Self {
+        self.required_tags.push(tag.into());
+        self
+    }
+
+    /// 追加多个必须出现的标签；重复标签会被规范化去重。
+    pub fn require_tags<I, S>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.required_tags.extend(tags.into_iter().map(Into::into));
         self
     }
 }
@@ -1100,7 +1118,23 @@ impl EpisodeStore {
         options: &EpisodeSearchOptions,
         readable: Option<&BTreeSet<String>>,
     ) -> Result<EpisodeSearchOutcome> {
-        let top_k = self.validate_search_options(options)?;
+        // 规范化后的标签集合同时用于过滤与缓存键，避免 trim / 重复造成等价条件重复计算。
+        let mut options = options.clone();
+        if options
+            .required_tags
+            .iter()
+            .any(|tag| tag.trim().is_empty())
+        {
+            return Err(MemoryError::InvalidInput(
+                "required_tags 不能包含空白标签".into(),
+            ));
+        }
+        for tag in &mut options.required_tags {
+            *tag = tag.trim().to_string();
+        }
+        options.required_tags.sort();
+        options.required_tags.dedup();
+        let top_k = self.validate_search_options(&options)?;
         let cache_key = EpisodeSearchCacheKey {
             query: query.to_string(),
             top_k,
@@ -1110,7 +1144,7 @@ impl EpisodeStore {
         if let Some(outcome) = self.search_cache.borrow_mut().get(&cache_key) {
             return Ok(outcome);
         }
-        let ranked = self.rank(query, options)?;
+        let ranked = self.rank(query, &options)?;
         let outcome = match readable {
             None => {
                 let mut hits = ranked;
@@ -1195,6 +1229,7 @@ impl EpisodeStore {
             .iter()
             .map(|participant| text::canonical_text(participant.trim()))
             .collect();
+        let filter_tags: Vec<&str> = options.required_tags.iter().map(String::as_str).collect();
         let filter_roles: Vec<(String, EpisodeRole)> = options
             .participant_roles
             .iter()
@@ -1235,6 +1270,9 @@ impl EpisodeStore {
                         .min_importance
                         .is_none_or(|min| episode.importance >= min)
                     && (options.include_withdrawn || episode.status == EpisodeStatus::Active)
+                    && filter_tags
+                        .iter()
+                        .all(|required| episode.tags.iter().any(|actual| actual == required))
                     && filter_participants.iter().all(|required| {
                         episode
                             .participants

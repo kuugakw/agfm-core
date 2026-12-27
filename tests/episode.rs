@@ -177,7 +177,8 @@ fn search_filters_roles_browse_and_validation() {
             .role("alice", EpisodeRole::Actor)
             .location("deploy")
             .importance(4)
-            .tag("release"),
+            .tag("release")
+            .tag("network"),
     );
     record(
         &mut hub,
@@ -268,6 +269,38 @@ fn search_filters_roles_browse_and_validation() {
             .unwrap()),
         vec!["e1"]
     );
+    // 标签过滤与其它条件 AND；规范化后的标签也进入 Episode 检索缓存键。
+    assert_eq!(
+        ids(hub
+            .search_episodes("", &EpisodeSearchOptions::default().require_tag("release"))
+            .unwrap()),
+        vec!["e1"]
+    );
+    assert_eq!(
+        ids(hub
+            .search_episodes(
+                "",
+                &EpisodeSearchOptions::default().require_tags([" release ", "network"])
+            )
+            .unwrap()),
+        vec!["e1"]
+    );
+    assert!(hub
+        .search_episodes(
+            "",
+            &EpisodeSearchOptions::default().require_tags(["release", "missing"])
+        )
+        .unwrap()
+        .is_empty());
+    assert!(hub
+        .search_episodes(
+            "",
+            &EpisodeSearchOptions::default()
+                .require_tag("release")
+                .namespace("default")
+        )
+        .unwrap()
+        .is_empty());
     assert_eq!(
         ids(hub
             .search_episodes("", &EpisodeSearchOptions::default().top_k(1))
@@ -348,6 +381,10 @@ fn search_filters_roles_browse_and_validation() {
     ));
     assert!(matches!(
         hub.search_episodes("", &EpisodeSearchOptions::default().namespace("Bad Name")),
+        Err(MemoryError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        hub.search_episodes("", &EpisodeSearchOptions::default().require_tag("  ")),
         Err(MemoryError::InvalidInput(_))
     ));
 }

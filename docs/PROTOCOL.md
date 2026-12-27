@@ -212,7 +212,9 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
   caused_by? / location? / tags? / source? / details?`。逻辑时钟由宿主定义单位；不自动摘要 / 巩固。
 - **`search_episodes`**：`query` 可省略（空串为按发生时间倒序浏览）；`top_k? / namespace? / participants? /
   participant_roles? / location? / kind? / from_occurred_at? / to_occurred_at? / min_importance? /
-  include_withdrawn?`（默认 `false`）。过滤条件全部 AND；检索是词面 BM25，不是语义检索。
+  include_withdrawn? / required_tags?`（默认空）。过滤条件全部 AND；`required_tags` 每个标签都必须出现在事件 tags 中
+  （trim 后精确匹配，空标签 `invalid_input`）。检索是词面 BM25，不是语义检索；`required_tags` 是 v6 内新增的
+  可选字段，旧请求省略等同空。
 - **`write_batch`**（v2 新增，v5 扩展删除，v6 扩展概念图）：`params.writes` 必填，按顺序执行（可为空数组，成功返回空 `outcomes` 且不落盘）。
   每一项是内部标签 `op` 的对象：`{"op":"remember","params":{...}}`（参数同 `remember`）、
   `{"op":"record_episode","params":{...}}`（参数同 `record_episode`），以及 v5 新增的

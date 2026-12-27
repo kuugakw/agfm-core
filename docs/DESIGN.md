@@ -455,10 +455,12 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **检索** `EpisodeSearchOptions`（全部 AND，derive Default）：`top_k: Option<usize>`（缺省 10，0 → InvalidInput）、
   `namespace`（精确；校验名字）、`participants: Vec<String>`（全部出席，canonical 等值）、`participant_roles`（全部匹配）、
   `location`、`kind`、`from_occurred_at / to_occurred_at`（闭区间，from>to → InvalidInput）、`min_importance`（1..=5）、
-  `include_withdrawn`（默认 false → 仅 `status == Active`；true 纳入 Retracted / Superseded）。空查询是浏览（按 occurred_at 倒序、
+  `include_withdrawn`（默认 false → 仅 `status == Active`；true 纳入 Retracted / Superseded）、`required_tags`（全部精确匹配，
+  请求 trim / 排序去重，空白 InvalidInput）。空查询是浏览（按 occurred_at 倒序、
   importance 降序、recorded_at、ID）；非空查询词面 BM25（k1=1.2, b=0.2；索引 summary / kind / participants / location / tags；
   语料 = 过滤后的候选；没有共同 token 不返回）；纯标点 / 空 token 返回空。`EpisodeHit { episode, score, snippet }`。
-  `search` 截断到 top_k；`search_scoped(query, options, readable: Option<&BTreeSet<String>>)` 是受限版本：先 rank 全量候选，
+  `search` 截断到 top_k；`search_scoped(query, options, readable: Option<&BTreeSet<String>>)` 是受限版本：先把
+  required_tags 规范化（作为过滤与缓存键）再 rank 全量候选，
   `hidden` = 不可读命名空间里本应命中的条数（截断前），`hits` 只含可读命名空间并截断到 top_k，返回 `EpisodeSearchOutcome { hits, hidden }`。
 - **访问控制**：`MemorySession::{record_episode, get_episode, list_episodes, search_episodes, retract_episode, correct_episode, remove_episode}`。
   `record_episode` 检查目标 namespace 的 `write` + 命名空间已存在；`get / retract / correct / remove` 先取已存事件再按其 `namespace`

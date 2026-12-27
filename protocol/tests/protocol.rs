@@ -198,6 +198,22 @@ fn json_handle_runs_memory_loop_and_checkpoints_across_restart() {
     assert_eq!(episodes["kind"], "episodes_searched");
     assert_eq!(episodes["hits"].as_array().unwrap().len(), 1);
     assert_eq!(episodes["hits"][0]["episode"]["episode_id"], "evt-1");
+    let tagged_episodes = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 6, "op": "search_episodes",
+            "params": {"query": "部署窗口", "required_tags": ["deploy"]}
+        }),
+    );
+    assert_eq!(tagged_episodes["hits"].as_array().unwrap().len(), 1);
+    let untagged_episodes = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": 6, "op": "search_episodes",
+            "params": {"query": "部署窗口", "required_tags": ["missing"]}
+        }),
+    );
+    assert!(untagged_episodes["hits"].as_array().unwrap().is_empty());
 
     let added = ok_result(
         &mut engine,

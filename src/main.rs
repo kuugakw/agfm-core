@@ -378,6 +378,9 @@ enum EpisodeCommand {
         kind: Option<String>,
         #[arg(long = "participant", value_name = "PARTICIPANT")]
         participants: Vec<String>,
+        /// 必须出现的标签（可重复；多个标签是 AND）
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
         #[arg(long = "role", value_name = "PARTICIPANT:ROLE")]
         roles: Vec<String>,
         #[arg(long)]
@@ -2147,6 +2150,7 @@ fn run(cli: Cli) -> CliResult {
                     namespace,
                     kind,
                     participants,
+                    tags,
                     roles,
                     location,
                     from,
@@ -2166,6 +2170,9 @@ fn run(cli: Cli) -> CliResult {
                     }
                     for participant in participants {
                         options = options.participant(participant);
+                    }
+                    if !tags.is_empty() {
+                        options = options.require_tags(tags);
                     }
                     for role in parse_episode_roles(&roles)? {
                         options = options.role(role.participant, role.role);
