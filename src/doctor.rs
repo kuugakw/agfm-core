@@ -279,6 +279,47 @@ fn check_transactions(root: &Path, checked: &mut usize, issues: &mut Vec<HealthI
     }
 }
 
+/// 报告知识文档里越界 / 无意义的手工生命周期字段（只读，不自动改写数据）。
+///
+/// 写 API 在写入前都会校验；这里兜底的是手动编辑、从旧版本拷贝或未知来源的数据，
+/// 让它们不会被静默当作“正常值”使用。
+fn check_knowledge_lifecycle_fields(root: &Path, paths: &[PathBuf], issues: &mut Vec<HealthIssue>) {
+    use crate::lifecycle::{MAX_MEMORY_IMPORTANCE, MIN_MEMORY_IMPORTANCE};
+    for path in paths {
+        let Ok(bytes) = fs::read(path) else {
+            continue;
+        };
+        let Ok(doc) = serde_json::from_slice::<KnowledgeDoc>(&bytes) else {
+            continue;
+        };
+        if !(MIN_MEMORY_IMPORTANCE..=MAX_MEMORY_IMPORTANCE).contains(&doc.importance) {
+            push_issue(
+                issues,
+                root,
+                "knowledge",
+                path,
+                None,
+                format!(
+                    "importance={} 超出 {MIN_MEMORY_IMPORTANCE}..={MAX_MEMORY_IMPORTANCE}；请用 knowledge update 修正",
+                    doc.importance
+                ),
+            );
+        }
+        if let Some(ttl) = doc.ttl {
+            if ttl <= 0 {
+                push_issue(
+                    issues,
+                    root,
+                    "knowledge",
+                    path,
+                    None,
+                    format!("ttl={ttl} 必须大于 0；非正 TTL 不会生效，建议用 knowledge update 修正或清除"),
+                );
+            }
+        }
+    }
+}
+
 fn check_jsonl_file<T: DeserializeOwned>(
     root: &Path,
     path: &Path,
@@ -688,6 +729,7 @@ fn diagnose_workspace_unlocked(workspace: impl AsRef<Path>) -> DoctorReport {
         &mut checked,
         &mut issues,
     );
+    check_knowledge_lifecycle_fields(root, &knowledge_paths, &mut issues);
     let behaviors_dir = root.join("workflow").join("behaviors");
     let behavior_paths = list_files(root, &behaviors_dir, "json", "behaviors", &mut issues);
     check_bound_json_files::<Behavior>(

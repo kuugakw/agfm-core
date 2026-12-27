@@ -15,7 +15,7 @@
 |---|---|---|
 | 仍基本同源 | `archival.rs`（完全一致）、`text.rs`（仅测试措辞不同）、`error.rs` / `model.rs`（core 只多了 `PermissionDenied` 与 lint 标注） | 无需动作 |
 | 分叉，但游戏线含**通用**修复 | `util.rs`、`lock.rs`、`staging.rs`、`context.rs`、`snapshot.rs`、`behavior.rs`、`decision.rs`、`doctor.rs`、`knowledge.rs`、`hub.rs` | **0.2.1 已回灌通用部分**（见 §2） |
-| 游戏语义 / 游戏接入 | `episode.rs`、`graph.rs`、`lifecycle.rs`、`checkpoint.rs`、`consolidation.rs`、`game/*`、`bridge/` | 不照搬；对应的通用化在路线图 0.3–0.7 |
+| 游戏语义 / 游戏接入 | `episode.rs`、`graph.rs`、`lifecycle.rs`、`checkpoint.rs`、`consolidation.rs`、`game/*`、`bridge/` | 不照搬；对应的通用化在路线图 0.3–0.7。**0.3（未发布）已把 `lifecycle` 通用化为 `src/lifecycle.rs` + 知识层字段**（去掉游戏时间 / 有效期 / Episode 语义，加入显式 TTL）；`episode.rs`、`graph.rs` 等仍待 0.4+ |
 
 core 独有的 `access.rs`（0.2.0 保护域）不在游戏线里；游戏线无需回灌它。
 
@@ -59,8 +59,8 @@ core 独有的 `access.rs`（0.2.0 保护域）不在游戏线里；游戏线无
 
 - **恢复后的超限窗口会规范化**：带更小 `max_tokens` 重开、旧窗口超限时，下一次 `add` 先把旧条目按当前上限淘汰 / 截断，
   保证调用后 `current_tokens <= max_tokens`（此前只有上限更大时才安全）。
-- `add` 在“新条目被本次淘汰立即丢弃”时返回 `Ok(false)`，并回滚本次淘汰的副作用（游戏线按重要度淘汰；core 当前按最旧淘汰，
-  等 0.3 生命周期落地后再接重要度优先级）。
+- `add` 在“新条目被本次淘汰立即丢弃”时返回 `Ok(false)`，并回滚本次淘汰的副作用（游戏线按 `ContextEntry.importance` 淘汰；core 当前仍按最旧淘汰，
+  context 条目的重要度优先级尚未接入；0.3 落地的是知识层生命周期）。
 
 ### 体检（`doctor.rs`）
 
@@ -86,11 +86,11 @@ core 独有的 `access.rs`（0.2.0 保护域）不在游戏线里；游戏线无
   来自与插件的对照）**没有跟进**：它会改变 0.2.0 用户的检索 / 上下文默认行为，留作单独的调参决定。
 - 游戏线的 `poisoned` 状态机（回滚失败后拒绝后续写入直到重开）没有回灌：它牵涉每个写 API 的前置检查，按路线图 0.8 的
   “配额 / 批量事务 / poisoned 隔离”整体设计；本轮只吸收了失败不再被静默吞掉的恢复路径修复。
-- 游戏线的 `chrono → jiff` 迁移没有做：`util::now_local()` 的公开返回类型会变，属于 0.3.0 的破坏性变更候选
+- 游戏线的 `chrono → jiff` 迁移没有做：`util::now_local()` 的公开返回类型会变，属于后续破坏性变更候选（0.3 生命周期未包含）
   （游戏线给出的动因是 chrono 不再维护，RUSTSEC-2026-0543 为 INFO，不是漏洞）。
-- 游戏语义 `scope / holder / perspective / uncertainty / valid_from / valid_until`、`lifecycle` 字段、`Episode`、`graph`、
+- 游戏语义 `scope / holder / perspective / uncertainty / valid_from / valid_until`、Episode 级生命周期、`Episode`、`graph`、
   `checkpoint`、`consolidation`、`GameMemory` 均未搬入 core；它们的通用化按 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6 的路线图推进
-  （0.3 生命周期 → 0.4 Episode → 0.5 关系图 → 0.6 检查点 → 0.7 协议 → 0.8 配额 / poisoned）。
+  （0.3 生命周期已落地、未发布 → 0.4 Episode → 0.5 关系图 → 0.6 检查点 → 0.7 协议 → 0.8 配额 / poisoned）。
 
 ## 3. 回灌约定（以后怎么保持同步）
 

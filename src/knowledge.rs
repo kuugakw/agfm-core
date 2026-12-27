@@ -16,6 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::access::{validate_namespace_name, DEFAULT_NAMESPACE};
 use crate::error::{MemoryError, Result};
+use crate::lifecycle::{
+    decay_steps, decayed_importance, ttl_expired, validate_importance, validate_ttl,
+    LifecycleArchiveReason, LifecycleArchivedItem, LifecyclePolicy, LifecycleReport,
+    LifecycleStatus, DEFAULT_MEMORY_IMPORTANCE, MAX_MEMORY_IMPORTANCE,
+};
 use crate::model::{Provenance, SearchMode};
 use crate::text;
 use crate::util;
@@ -105,6 +110,26 @@ pub struct KnowledgeDoc {
     /// 可选外部 embedding；缺省时用本地哈希向量检索。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vector: Option<Vec<f32>>,
+    /// 重要度 `1..=5`，默认 3；只用于生命周期策略 / 可解释报告，不改变既有 BM25 排名。
+    #[serde(default = "default_knowledge_importance")]
+    pub importance: u8,
+    /// 是否禁止**自动**生命周期归档；显式 remove / clear / 手动 archive 不受影响。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    /// 生命周期状态；归档保留文件和完整正文，默认检索跳过，`include_archived(true)` 可查。
+    #[serde(default)]
+    pub status: LifecycleStatus,
+    /// 显式强化次数。
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub reinforcement_count: u32,
+    /// 最近一次强化（或创建时宿主传入）的逻辑时钟锚点；用于衰减与 TTL 起算，不参与全文索引。
+    /// `None` 表示没有锚点：不衰减、TTL 不生效（直到一次 `reinforce_knowledge`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reinforced_at: Option<i64>,
+    /// 显式 TTL（逻辑时钟单位，必须 > 0）；从 `last_reinforced_at` 起算，每次强化续期。
+    /// `None` 表示没有 TTL。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<i64>,
 }
 
 fn default_source() -> String {
@@ -115,7 +140,39 @@ fn default_namespace() -> String {
     DEFAULT_NAMESPACE.to_string()
 }
 
+fn default_knowledge_importance() -> u8 {
+    DEFAULT_MEMORY_IMPORTANCE
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
 impl KnowledgeDoc {
+    /// 当前是否是正常参与默认检索的 Active 知识。
+    pub fn is_active(&self) -> bool {
+        self.status == LifecycleStatus::Active
+    }
+
+    /// 在给定逻辑时间与衰减周期下的有效重要度；原 `importance` 不被修改。
+    ///
+    /// 没有 `last_reinforced_at` 锚点时不衰减。
+    pub fn effective_importance_at(&self, now: i64, stale_after: i64) -> u8 {
+        decayed_importance(
+            self.importance,
+            decay_steps(self.last_reinforced_at, now, stale_after),
+        )
+    }
+
+    /// 在给定逻辑时间上，显式 `ttl` 是否已到期（从 `last_reinforced_at` 起算）。
+    pub fn ttl_expired_at(&self, now: i64) -> bool {
+        ttl_expired(self.ttl, self.last_reinforced_at, now)
+    }
+
     /// 检索时使用的可信度权重（1.0 为最高）。
     ///
     /// 已确认 = 1.0；未确认时 `user > authored > model`。
@@ -166,6 +223,14 @@ pub struct RememberRequest {
     pub evidence: Vec<Evidence>,
     /// 可选外部 embedding；提供后该文档的向量通道只与传入 `query_vector` 的查询比较。
     pub vector: Option<Vec<f32>>,
+    /// 重要度 `1..=5`，默认 3；只影响生命周期策略与报告，不改变检索排名。
+    pub importance: u8,
+    /// 是否固定住、跳过自动生命周期归档；默认 false。
+    pub pinned: bool,
+    /// 显式 TTL（逻辑时钟单位，必须 > 0）；从 `last_reinforced_at` 起算。默认无 TTL。
+    pub ttl: Option<i64>,
+    /// 创建时的初始强化锚点（逻辑时钟值）；不设则文档不衰减、TTL 不生效（直到强化）。
+    pub last_reinforced_at: Option<i64>,
     /// 是否确认覆盖 / 更新已有条目。
     pub confirm: bool,
 }
@@ -185,6 +250,10 @@ impl RememberRequest {
             tags: Vec::new(),
             evidence: Vec::new(),
             vector: None,
+            importance: DEFAULT_MEMORY_IMPORTANCE,
+            pinned: false,
+            ttl: None,
+            last_reinforced_at: None,
             confirm: false,
         }
     }
@@ -243,6 +312,31 @@ impl RememberRequest {
         self
     }
 
+    /// 设置重要度（必须在 `1..=5` 内）。
+    pub fn importance(mut self, importance: u8) -> Self {
+        self.importance = importance;
+        self
+    }
+
+    /// 设置是否固定住、跳过自动生命周期归档。
+    pub fn pinned(mut self, pinned: bool) -> Self {
+        self.pinned = pinned;
+        self
+    }
+
+    /// 设置显式 TTL（逻辑时钟单位，必须 > 0）。需要锚点才生效：同时传
+    /// [`Self::last_reinforced_at`]（或之后调用 `reinforce_knowledge`）。
+    pub fn ttl(mut self, ttl: i64) -> Self {
+        self.ttl = Some(ttl);
+        self
+    }
+
+    /// 创建时的初始强化锚点（逻辑时钟值）。
+    pub fn last_reinforced_at(mut self, now: i64) -> Self {
+        self.last_reinforced_at = Some(now);
+        self
+    }
+
     /// 设置是否确认覆盖冲突中报告的已有条目。
     pub fn confirm(mut self, confirm: bool) -> Self {
         self.confirm = confirm;
@@ -277,6 +371,14 @@ pub struct KnowledgeUpdate {
     pub evidence: Option<Vec<Evidence>>,
     /// 外部向量更新；`Some(None)` 清空已有向量。
     pub vector: Option<Option<Vec<f32>>>,
+    /// 新重要度 `1..=5`。
+    pub importance: Option<u8>,
+    /// 是否固定住（跳过自动生命周期归档）。
+    pub pinned: Option<bool>,
+    /// 生命周期状态；手动软归档 / 重新激活走这里（见 [`Self::archive`] / [`Self::activate`]）。
+    pub status: Option<LifecycleStatus>,
+    /// TTL 更新；`Some(None)` 清空已有 TTL（见 [`Self::clear_ttl`]）。
+    pub ttl: Option<Option<i64>>,
 }
 
 impl KnowledgeUpdate {
@@ -346,6 +448,42 @@ impl KnowledgeUpdate {
     /// 清空已有外部向量，恢复本地哈希向量检索。
     pub fn clear_vector(mut self) -> Self {
         self.vector = Some(None);
+        self
+    }
+
+    /// 更新重要度（必须在 `1..=5` 内）。
+    pub fn importance(mut self, importance: u8) -> Self {
+        self.importance = Some(importance);
+        self
+    }
+
+    /// 更新固定状态（`true` 跳过自动生命周期归档）。
+    pub fn pinned(mut self, pinned: bool) -> Self {
+        self.pinned = Some(pinned);
+        self
+    }
+
+    /// 手动软归档（不删除，默认检索跳过）。显式操作，对 `pinned` 条目同样生效。
+    pub fn archive(mut self) -> Self {
+        self.status = Some(LifecycleStatus::Archived);
+        self
+    }
+
+    /// 手动重新激活已软归档的知识（`reinforce` 也会激活并强化）。
+    pub fn activate(mut self) -> Self {
+        self.status = Some(LifecycleStatus::Active);
+        self
+    }
+
+    /// 设置 TTL（逻辑时钟单位，必须 > 0）；从最近强化锚点起算。
+    pub fn ttl(mut self, ttl: i64) -> Self {
+        self.ttl = Some(Some(ttl));
+        self
+    }
+
+    /// 清除已有 TTL。
+    pub fn clear_ttl(mut self) -> Self {
+        self.ttl = Some(None);
         self
     }
 }
@@ -431,6 +569,8 @@ pub struct SearchOptions {
     pub mode: SearchMode,
     /// 外部查询向量；只有带外部向量的文档会参与向量通道。
     pub query_vector: Option<Vec<f32>>,
+    /// 是否把已软归档（`status = Archived`）的文档也纳入检索；默认 `false` 只检索 Active。
+    pub include_archived: bool,
 }
 
 impl Default for SearchOptions {
@@ -441,6 +581,7 @@ impl Default for SearchOptions {
             namespace: None,
             mode: SearchMode::Hybrid,
             query_vector: None,
+            include_archived: false,
         }
     }
 }
@@ -473,6 +614,12 @@ impl SearchOptions {
     /// 设置外部查询向量。
     pub fn query_vector(mut self, vector: Vec<f32>) -> Self {
         self.query_vector = Some(vector);
+        self
+    }
+
+    /// 是否在检索中包含已软归档的知识（默认不包含）。
+    pub fn include_archived(mut self, include: bool) -> Self {
+        self.include_archived = include;
         self
     }
 }
@@ -508,6 +655,12 @@ pub struct SearchHit {
     pub provenance: Provenance,
     /// 应用到最终得分上的 trust 权重。
     pub trust_weight: f64,
+    /// 当前重要度 `1..=5`。
+    pub importance: u8,
+    /// 是否固定住（跳过自动生命周期归档）。
+    pub pinned: bool,
+    /// 当前生命周期状态（默认检索只有 `include_archived(true)` 才会出现 Archived）。
+    pub status: LifecycleStatus,
 }
 
 /// 受限检索的结果：命中 + 被权限排除的命中数量。
@@ -656,6 +809,10 @@ impl KnowledgeStore {
             ));
         }
         validate_namespace_name(&req.namespace)?;
+        validate_importance(req.importance)?;
+        if let Some(ttl) = req.ttl {
+            validate_ttl(ttl)?;
+        }
         if let Some(id) = &req.doc_id {
             if id.trim().is_empty() {
                 return Err(MemoryError::InvalidInput("doc_id 必须为非空字符串".into()));
@@ -837,6 +994,12 @@ impl KnowledgeStore {
             updated_at: now,
             changes: Vec::new(),
             vector: req.vector.clone(),
+            importance: req.importance,
+            pinned: req.pinned,
+            status: LifecycleStatus::Active,
+            reinforcement_count: 0,
+            last_reinforced_at: req.last_reinforced_at,
+            ttl: req.ttl,
         };
         self.upsert_doc(doc.clone())?;
         Ok(RememberResult {
@@ -1048,6 +1211,34 @@ impl KnowledgeStore {
                 changed = true;
             }
         }
+        if let Some(importance) = update.importance {
+            validate_importance(importance)?;
+            if importance != doc.importance {
+                doc.importance = importance;
+                changed = true;
+            }
+        }
+        if let Some(pinned) = update.pinned {
+            if pinned != doc.pinned {
+                doc.pinned = pinned;
+                changed = true;
+            }
+        }
+        if let Some(status) = update.status {
+            if status != doc.status {
+                doc.status = status;
+                changed = true;
+            }
+        }
+        if let Some(ttl) = update.ttl {
+            if let Some(value) = ttl {
+                validate_ttl(value)?;
+            }
+            if ttl != doc.ttl {
+                doc.ttl = ttl;
+                changed = true;
+            }
+        }
 
         if !changed {
             return Ok(existing);
@@ -1062,6 +1253,141 @@ impl KnowledgeStore {
         });
         self.upsert_doc(doc.clone())?;
         Ok(doc)
+    }
+
+    /// 再次使用 / 接触一条知识：重要度 +1（最高 5）、强化次数 +1、刷新逻辑时钟锚点；
+    /// 已软归档的条目会重新激活。`now` 不能早于原有锚点（逻辑时钟不能倒退）。
+    ///
+    /// 每次强化都刷新 `last_reinforced_at`，因此也重置衰减周期与显式 TTL 的起算点（续期）。
+    pub fn reinforce(&mut self, doc_id: &str, now: i64) -> Result<KnowledgeDoc> {
+        let existing = self
+            .docs
+            .get(doc_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
+        if let Some(anchor) = existing.last_reinforced_at {
+            if now < anchor {
+                return Err(MemoryError::InvalidInput(format!(
+                    "强化时间 {now} 不能早于知识 {doc_id} 的锚点 {anchor}"
+                )));
+            }
+        }
+        let wall_now = util::now_timestamp();
+        let mut doc = existing;
+        doc.importance = doc.importance.saturating_add(1).min(MAX_MEMORY_IMPORTANCE);
+        doc.reinforcement_count = doc.reinforcement_count.saturating_add(1);
+        doc.last_reinforced_at = Some(now);
+        doc.status = LifecycleStatus::Active;
+        doc.revision = doc.revision.saturating_add(1);
+        doc.updated_at = wall_now.clone();
+        doc.changes.push(KnowledgeChange {
+            at: wall_now,
+            reason: "reinforced".to_string(),
+            previous_text: None,
+        });
+        self.upsert_doc(doc.clone())?;
+        Ok(doc)
+    }
+
+    /// 按显式逻辑时钟与策略预览 / 应用一次生命周期清理。
+    ///
+    /// `apply == false` 只计算报告、不改任何状态；`apply == true` 对每个候选单独原子写盘：
+    /// 只改 `status = Archived`、`revision + 1`、`updated_at` 与 `changes`（原因
+    /// `lifecycle_decayed` / `lifecycle_expired`），正文、向量与原始 `importance` 都保留，
+    /// 不删除文件。`pinned` 的 Active 条目跳过；已经是 Archived 的不重复处理。
+    ///
+    /// 候选按 `doc_id` 升序（BTreeMap 迭代顺序），结果可复现。写盘失败会立刻返回错误：
+    /// 此前已归档的条目保持已归档，重试时只处理剩余候选，因此重试是幂等的。
+    pub fn sweep_lifecycle(
+        &mut self,
+        now: i64,
+        policy: &LifecyclePolicy,
+        apply: bool,
+    ) -> Result<LifecycleReport> {
+        policy.validate()?;
+        let mut targets: Vec<(KnowledgeDoc, LifecycleArchivedItem)> = Vec::new();
+        let mut skipped_pinned = 0usize;
+        let mut active_before = 0usize;
+        let mut archived_before = 0usize;
+        for doc in self.docs.values() {
+            match doc.status {
+                LifecycleStatus::Archived => {
+                    archived_before += 1;
+                    continue;
+                }
+                LifecycleStatus::Active => active_before += 1,
+            }
+            if doc.pinned {
+                skipped_pinned += 1;
+                continue;
+            }
+            let steps = decay_steps(doc.last_reinforced_at, now, policy.stale_after);
+            let effective = decayed_importance(doc.importance, steps);
+            let reason =
+                if policy.archive_expired && ttl_expired(doc.ttl, doc.last_reinforced_at, now) {
+                    LifecycleArchiveReason::TtlExpired
+                } else if policy.archive_at_or_below > 0
+                    && steps > 0
+                    && effective <= policy.archive_at_or_below
+                {
+                    LifecycleArchiveReason::Decayed
+                } else {
+                    continue;
+                };
+            targets.push((
+                doc.clone(),
+                LifecycleArchivedItem {
+                    doc_id: doc.doc_id.clone(),
+                    namespace: doc.namespace.clone(),
+                    reason,
+                    effective_importance: effective,
+                    decay_steps: steps,
+                },
+            ));
+        }
+        let candidate_count = targets.len();
+        if !apply {
+            return Ok(LifecycleReport {
+                now,
+                applied: false,
+                archived: targets.into_iter().map(|(_, item)| item).collect(),
+                skipped_pinned,
+                active: active_before.saturating_sub(candidate_count),
+                archived_total: archived_before + candidate_count,
+            });
+        }
+        let wall_now = util::now_timestamp();
+        let mut archived = Vec::with_capacity(candidate_count);
+        for (mut doc, item) in targets {
+            doc.status = LifecycleStatus::Archived;
+            doc.revision = doc.revision.saturating_add(1);
+            doc.updated_at = wall_now.clone();
+            doc.changes.push(KnowledgeChange {
+                at: wall_now.clone(),
+                reason: match item.reason {
+                    LifecycleArchiveReason::TtlExpired => "lifecycle_expired",
+                    LifecycleArchiveReason::Decayed => "lifecycle_decayed",
+                }
+                .to_string(),
+                previous_text: None,
+            });
+            self.upsert_doc(doc)?;
+            archived.push(item);
+        }
+        let active = self
+            .docs
+            .values()
+            .filter(|doc| doc.status == LifecycleStatus::Active)
+            .count();
+        let archived_total = self.docs.len().saturating_sub(active);
+        Ok(LifecycleReport {
+            now,
+            applied: true,
+            archived,
+            skipped_pinned,
+            active,
+            archived_total,
+        })
     }
 
     /// 删除一条知识；返回是否确实删除了。
@@ -1199,6 +1525,7 @@ impl KnowledgeStore {
                         .namespace
                         .as_deref()
                         .is_none_or(|wanted| doc.namespace == wanted)
+                    && (options.include_archived || doc.status == LifecycleStatus::Active)
             })
             .map(|(id, _)| id)
             .collect();
@@ -1460,6 +1787,9 @@ impl KnowledgeStore {
             verified: doc.verified,
             provenance: doc.provenance,
             trust_weight: doc.trust_weight(),
+            importance: doc.importance,
+            pinned: doc.pinned,
+            status: doc.status,
         }
     }
 }
@@ -1538,6 +1868,14 @@ fn updated_doc(
         }
     }
     doc.vector = req.vector.clone();
+    // remember 是完整写入请求：确认覆盖按本次请求的生命周期元数据写回，
+    // 并像一次新的写入那样重置强化计数与衰减 / TTL 锚点。
+    doc.importance = req.importance;
+    doc.pinned = req.pinned;
+    doc.status = LifecycleStatus::Active;
+    doc.reinforcement_count = 0;
+    doc.last_reinforced_at = req.last_reinforced_at;
+    doc.ttl = req.ttl;
     doc.revision = existing.revision.saturating_add(1);
     doc.updated_at = now.to_string();
     doc.changes.push(KnowledgeChange {
@@ -1589,6 +1927,12 @@ mod tests {
             updated_at: "t".to_string(),
             changes: vec![],
             vector: None,
+            importance: DEFAULT_MEMORY_IMPORTANCE,
+            pinned: false,
+            status: LifecycleStatus::Active,
+            reinforcement_count: 0,
+            last_reinforced_at: None,
+            ttl: None,
         }
     }
 

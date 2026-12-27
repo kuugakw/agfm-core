@@ -86,13 +86,31 @@
 
 每一项都标了来源，避免“反哺”变成拍脑袋。
 
-### 0.3 — 生命周期与回收（来源：游戏线 `lifecycle`、插件的重要度 / TTL）
+### 0.3 — 生命周期与回收（已落地于 `main`，未发布；来源：游戏线 `lifecycle`、插件的重要度 / TTL）
 
 - `KnowledgeDoc` 增加 `importance: 1..=5`、`pinned`、`status: active|archived`、`reinforcement_count`、`last_reinforced_at` / `ttl` 一类显式字段；
 - 宿主传入**逻辑时钟**（`now` 参数，不依赖墙钟以便测试）→ `sweep` 预览 / 应用：长期未强化衰减到阈值以下或 TTL 到期的条目**软归档**（保留全文，默认检索跳过）；
 - `reinforce_knowledge` 可复活并强化；`pinned` 跳过自动归档；使用反馈按文档所在命名空间记账；
 - 不跑后台线程、不自动删除；报告逐条可审计；I/O 失败重试幂等。
 - 游戏线事实依据：`lifecycle.rs`、`apply_memory_lifecycle`、`reinforce_knowledge`；插件事实依据：重要度合成、TTL 按重要度缩放寿命、到期归档不删除。
+
+**落地结果（0.3，`main` 上未发布）**：
+
+- `KnowledgeDoc` 新增 `importance: 1..=5`、`pinned`、`status: active|archived`、`reinforcement_count`、`last_reinforced_at`、`ttl`（全部带缺省，旧文档直接可读）；
+  `RememberRequest` / `KnowledgeUpdate` 可设置（`archive()` / `activate()` / `ttl()` / `clear_ttl()`），写前校验；
+- `LifecyclePolicy { stale_after, archive_at_or_below, archive_expired }` + 逻辑时钟 `now: i64`：
+  `sweep_lifecycle(now, &policy, apply)` 预览（`apply=false`，不改盘） / 应用（逐条原子写盘）：长期未强化衰减到阈值 → `decayed`；
+  显式 `ttl` 到期（`now >= last_reinforced_at + ttl`）→ `ttl_expired`；只软归档（`status=archived`，保留正文 / 向量 / 原重要度 / 文件），不删除；
+- `reinforce_knowledge(doc_id, now)`：重要度 +1（封顶 5）、次数 +1、锚点刷新（续 TTL）、已归档复活、拒绝时钟倒退；`pinned` 跳过自动归档；
+- `MemorySession::reinforce` 需**文档所在命名空间**的 `write`，越权 `PermissionDenied` + 审计；报告 `LifecycleReport` / `LifecycleArchivedItem` 逐条带
+  `doc_id / namespace / reason / effective_importance / decay_steps`；
+- `SearchOptions::include_archived(bool)`（默认 false），`SearchHit` 带 `importance / pinned / status`；归档仍参与同命名空间 + 同分类冲突闸门；
+- CLI：`agfm lifecycle <now> --stale-after N [--archive-at-or-below N] [--keep-expired] [--apply]`（默认预览）、
+  `agfm knowledge reinforce <doc_id> --now N`、`recall --include-archived`、`remember --importance/--pinned/--ttl/--last-reinforced-at`；
+- 磁盘 schema 升为 **3**；设计细节见 [`DESIGN.md`](DESIGN.md) §3.11、用户文档见 README §10。
+
+**没有照搬的插件细节**：重要度自动合成（verified / provenance / evidence / churn / age 加权打分）、按重要度自动缩放 TTL、按模型来源 / 确认状态筛选 TTL 资格、
+自动调度与面板——core 只提供显式字段 + 策略 + 逐条报告，合成与调度由宿主决定（也可以用显式 `importance(n)`、`ttl(n)` 自己表达）。
 
 ### 0.4 — 通用事件记忆（来源：游戏线 Episode / `caused_by` / `participant_roles`）
 

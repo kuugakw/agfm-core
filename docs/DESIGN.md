@@ -26,6 +26,8 @@
 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
 0.2.1 起把游戏线对与 core 共用的通用模块（staging / context / knowledge / snapshot / behavior / doctor / util / lock）
 做的加固回灌过来；共享模块清单、回灌约定与未跟进差异见 [`SHARED_CORE.md`](SHARED_CORE.md)。
+`main` 上还有未发布的 0.3 **生命周期与回收**（`src/lifecycle.rs` + 知识字段 + `sweep_lifecycle` / `reinforce_knowledge`），
+设计见 §3.11。
 
 ### 非目标（v0.1）
 
@@ -54,7 +56,7 @@
 ```
 
 `MemoryHub` 打开 workspace 时按固定顺序做：校验配置 → 创建目录 → 取独占文件锁 → 检查 / 写入
-`meta.json`（`schema_version`，v1 自动迁移到 v2）→ 恢复中断的 clear 事务 → 初始化七个组件与保护域 `AccessStore`。
+`meta.json`（`schema_version`，旧 schema 自动迁移到当前 v3）→ 恢复中断的 clear 事务 → 初始化七个组件与保护域 `AccessStore`。
 组件之间不互相引用，编排只在 `MemoryHub` 层发生
 （快照包含上下文、清上下文前打快照、归档消耗 staging 等）。
 
@@ -276,7 +278,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `remember` 先 `require_namespace` 再检查目标命名空间的 `write`；
   `search` 若传 `SearchOptions::namespace` 先检查该命名空间 `read`，否则把令牌的命名空间集合交给
   `KnowledgeStore::search_scoped(query, options, Some(&readable))`；
-  `get / confirm / update_metadata / remove` 先从已存文档的 `namespace` 得目标再检查对应权利。
+  `get / confirm / update_metadata / reinforce / remove` 先从已存文档的 `namespace` 得目标再检查对应权利
+  （`reinforce` 需要 `write`；使用反馈只记在文档自身，即它所在的命名空间）。
   `list` 静默过滤不可读命名空间（不是错误，也不给 hidden）。越权不改写任何业务文件。
 - **受限检索** `SearchOutcome { hits, hidden }`：`search_scoped` 仍对整个语料（按 category / namespace 过滤后）计算
   BM25 / 向量分量与语料级 IDF；排名只在可见候选里算（`bm25_rank / vector_rank` 不因隐藏文档而位移）；
@@ -290,8 +293,48 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **schema v2**：`SCHEMA_VERSION = 2`。打开 v1 时把 `meta.json` 的 `schema_version` 原子改为 2（保留 format 等字段），
   旧知识缺省归 `default`，并补建 `access/`。这是为了挡住 0.1.0 二进制：它不认识 `namespace`，改写知识时会丢掉字段。
   `clear_all` 的 `CLEAR_TARGETS` 不包含 `access/`，`reset_after_clear_commit` 也不动 `AccessStore`。
+- **schema v3（0.3，未发布）**：`SCHEMA_VERSION = 3`。知识新增生命周期字段（见 §3.11），旧文档全部按缺省值读取；
+  打开 v2 workspace 会把 `meta.json` 的 `schema_version` 升到 3；0.2.x 二进制拒绝打开 v3，避免读入后写回丢掉生命周期字段。
 - **CLI 边界**：全局 `--token` / `AGFM_TOKEN` 只让 `remember / recall / knowledge ...` 走 `MemorySession`；
   其它命令带令牌直接 `PermissionDenied`，`doctor` 同理。`recall --json` 带令牌输出 `{hits, hidden}`，不带令牌保持原数组。
+
+### 3.11 生命周期与回收（0.3，`main` 上未发布）
+
+来源：游戏线 `lifecycle`（重要度、衰减、`pinned`、强化、逐条报告）+ 插件的重要度 / TTL 经验；取舍见 [`OS_DIRECTION.md`](OS_DIRECTION.md)。
+这一节对应 OS 的**页回收**：旧记忆要能退场，但不是删除。**不跑后台线程 / 不按墙钟自动调度**：宿主把逻辑时钟 `now: i64`
+传给 API；内核不解释它的物理单位。
+
+- **`KnowledgeDoc` 新字段**（全部有 serde 缺省，旧文档读为 `importance=3 / pinned=false / status=active /
+  reinforcement_count=0 / last_reinforced_at=None / ttl=None`）：
+  `importance: u8`（`1..=5`，不改变 BM25 / RRF 排名与 trust 权重）、`pinned: bool`（跳过**自动**归档，手动 archive / remove 不受影响）、
+  `status: LifecycleStatus::{Active, Archived}`、`reinforcement_count: u32`、`last_reinforced_at: Option<i64>`（衰减与 TTL 的唯一锚点）、
+  `ttl: Option<i64>`（逻辑时钟单位的相对寿命，必须 > 0）。
+- **写入 / 更新**：`RememberRequest::importance/pinned/ttl/last_reinforced_at`，校验失败 `InvalidInput`（不写盘）。
+  `remember` 是完整写入请求：确认覆盖按本次请求写回生命周期字段、`reinforcement_count=0`、`status=Active`；证据仍按 0.2.1 语义合并保留。
+  同文 `Unchanged` 不应用元数据、不复活归档文档。`KnowledgeUpdate::importance/pinned/archive/activate/ttl/clear_ttl` 走同一元数据更新路径
+  （`archive()` 对 pinned 也生效：它是显式操作）。
+- **衰减** `lifecycle::decay_steps(anchor, now, stale_after)`：`now <= anchor` 或无锚点或无正 `stale_after` → 0；否则
+  `floor((now-anchor)/stale_after)`（i128 相减，clamp 到 u32）。`decayed_importance = max(1, importance - steps)`（不回写原字段）。
+  `LifecyclePolicy { stale_after > 0, archive_at_or_below 0..=5, archive_expired: bool }`，`new(stale_after)` 默认 `archive_at_or_below=1`、
+  `archive_expired=true`。归档条件：先看 `archive_expired && ttl_expired` → `TtlExpired`；否则 `archive_at_or_below>0 && steps>0 && effective<=阈值` → `Decayed`。
+- **TTL** `ttl_expired(ttl, anchor, now)`：仅当 `ttl>0` 且有锚点，`now >= anchor + ttl`（i128 比较防溢出；等于即到期）。
+  每次 `reinforce` 刷新锚点 → 同时续期；无锚点（创建时没传 `last_reinforced_at` 且从未强化）TTL 不生效。TTL 不按重要度自动缩放。
+- **`sweep_lifecycle(now, &policy, apply)`**（`KnowledgeStore` 与 `MemoryHub` 同名；CLI `lifecycle now --stale-after N [--apply]`）：
+  只考虑 Active 且非 pinned；`pinned` 的 Active 计入 `skipped_pinned`。候选按 BTreeMap 的 `doc_id` 升序收集成
+  `LifecycleArchivedItem { doc_id, namespace, reason, effective_importance, decay_steps }`。
+  `apply=false` 只返回 `LifecycleReport { now, applied:false, archived, skipped_pinned, active, archived_total }`（均为“若应用”的预计值），不写盘不改内存。
+  `apply=true` 逐条 `status=Archived; revision+=1; updated_at; changes.push(lifecycle_decayed|lifecycle_expired)` 并 `upsert_doc` 原子写盘；
+  不删除文件、不改正文 / 向量 / 原 `importance`。中途失败立即返回错误：已完成者保持归档，重试只处理剩余候选（幂等）。
+  已是 Archived 的文档后续 sweep 不重复处理。
+- **`reinforce(doc_id, now)`**：不存在 `NotFound`；`now < 原锚点` → `InvalidInput` 且不改状态；否则 `importance=min(5, importance+1)`、
+  `reinforcement_count+=1`、`last_reinforced_at=Some(now)`、`status=Active`、`revision+=1`、`changes.push("reinforced")`，原子写盘。
+  `MemoryHub::reinforce_knowledge` 直接转调；`MemorySession::reinforce` 先按**文档的 namespace** 检查 `write`（read / confirm 不够），
+  越权 `PermissionDenied` + denied 审计，反馈落在文档自身而非调用者别的命名空间。
+- **检索与可见性**：`SearchOptions.include_archived` 默认 false → candidate 过滤 `status == Active`；`include_archived(true)` 可查；
+  `SearchHit` 新增 `importance / pinned / status`。`get/list/knowledge_stats/list_namespaces` 仍包含归档。归档仍参与同命名空间 + 同分类的冲突闸门。
+- **体检**：`doctor` 报告越界 `importance`（不在 1..=5）与非正 `ttl`（不会生效）；只读、不自动改写。
+- **schema v3**：`SCHEMA_VERSION=3`（生命周期字段是新持久字段）。打开 v2 时把 meta 升到 3；0.2.x 二进制拒绝 v3，避免旧二进制丢掉生命周期字段。
+- **不保证**：不是后台 GC；不按真实时间自动运行；不自动删除；没有配额 / 批量事务（0.8）。
 
 ## 4. 不变量
 
@@ -313,7 +356,11 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     越权返回 `PermissionDenied` 且不改磁盘；`hidden` 只给数量、不带正文。
 13. secret 明文只出现在 `GrantedCapability.token` 一次；磁盘（`capabilities.json`）、`list_capabilities`、
     审计与日志都不包含 secret；`doctor` 对 `access/` 的校验与 `open` 共用 `validate()`。
-14. 磁盘 schema 版本单调升级：打开 v1 会写回 v2；遇到高于 `SCHEMA_VERSION` 的 workspace 拒绝打开。
+14. 磁盘 schema 版本单调升级：打开旧 schema 会写回当前 `SCHEMA_VERSION`（v3）；遇到更高版本的 workspace 拒绝打开。
+15. 生命周期只软归档、不删除：`sweep_lifecycle(apply=false)` 不改盘 / 内存；`apply=true` 只改 `status / revision / updated_at / changes`，
+    `importance` 原值与正文保留；`pinned` 跳过自动归档；归档后默认检索不返回，`include_archived(true)` 可查；
+    没有锚点不衰减、TTL 不生效；`reinforce` 不倒退逻辑时钟；已归档的再次 sweep 不重复处理。
+16. 使用反馈（`reinforce`）按**文档所在命名空间**记账：`MemorySession` 需要该命名空间的 `write`，越权不改文档并记 denied 审计。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -324,7 +371,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 | 决策审查 | 长度比例 → 结构化 reversible / recoverable_via | 直接采用结构闸门；未加“用户明确授权”等绕过口子 |
 | RRF 融合 | BM25 + 向量 + 时间序通道 | 只保留 BM25 + 向量两通道；时间序 / 追问补词等对话特性不做 |
 | 长文档切块、渐进披露、缓存 | 为万级知识库优化 | v0.1 全量内存索引 + 摘要片段；无 LRU / chunk 评分 |
-| 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 未做；0.3 路线图（来源：游戏线 `lifecycle` + 插件重要度 / TTL） |
+| 重要性 + TTL + 使用追踪 | 插件面板 / 自动流程驱动 | 0.3（未发布）以通用形式吸收：显式 `importance / ttl / pinned`、逻辑时钟 `sweep_lifecycle` 预览 / 应用、`reinforce` 使用反馈按文档命名空间记账；不做插件面板、自动调度或按重要度自动缩放 TTL |
 | 知识关系图 | 概念 + 8 种关系 + 多跳 | 未做；0.5 路线图（两条线都验证有价值，面向通用场景简化） |
 | 对话隔离 / 共享 / ACL | 插件按对话授权、单向开放、共享层、未授权数量提示 | 0.2.0 以通用形式吸收：命名空间 + 能力令牌（read / write / confirm）+ 审计 + `hidden` 计数；不做 DSH 的会话 / 面板授权 |
 | 面板 / MCP / HTTP / SQLite / 本地模型 / 同步 / 修复 | DSH 平台能力 | 全部不做 |
@@ -334,10 +381,10 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 
 ## 6. 测试策略
 
-- 单元测试贴着实现（43）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
+- 单元测试贴着实现（47）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（105）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（119）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -351,6 +398,12 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - 共同底座回灌（0.2.1 新增 `tests/shared_core_regressions.rs` 12 项 + `util` / `staging` 单元 4 项）：损坏 / 错绑 / 碰撞文件拒绝覆盖、
   确认覆盖改自己的向量维度、检索选项先校验、超限上下文规范化、证据合并、doctor 的 ID↔文件名绑定与事务目录、只读锁文件、
   长文件名有界、快照绝对时间排序、改分类相似闸门。详见 [`SHARED_CORE.md`](SHARED_CORE.md)。
+- 生命周期与回收（0.3，未发布；新增 18 项）：`tests/lifecycle.rs` 12 项、`tests/cli_lifecycle.rs` 2 项、`lifecycle` 单元 4 项——
+  旧文档 / schema 缺省与 v2→v3 升级、importance / ttl 校验、衰减步数与封顶、预览不改盘 / 应用软归档不删除 / 重复应用幂等、
+  阈值与 0 关闭、pinned 跳过自动但允许手动、TTL 到期与强化续期、强化 +1 / 封顶 / 拒绝锚点倒退、
+  元数据更新（importance / pinned / archive / activate / ttl / clear_ttl）、报告带命名空间、
+  令牌强化按文档命名空间记账（越权拒绝并审计）、确认覆盖按请求重置生命周期并复活、doctor 报告越界字段、
+  `lifecycle` / `knowledge reinforce` / `--include-archived` 的 CLI 端到端。
 - CLI 端到端：通过 `CARGO_BIN_EXE_agfm` 真正起子进程，检查 JSON 输出 / 人类输出 / 退出码；
 - 文档测试保证 `src/lib.rs` 的 crate 级最小例子可编译运行；README 里的较长代码块目前由人工检查，
   没有接进 `cargo test`。
@@ -359,8 +412,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 
 OS 职责顺序与来源映射见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6。简述：
 
-1. **生命周期与回收（0.3）**：重要度 / 强化 / 显式逻辑时钟衰减 / TTL / 软归档（游戏线 `lifecycle` + 插件）；
-   不跑后台线程，`pinned` 跳过自动归档，使用反馈按命名空间记账。
+1. ~~**生命周期与回收（0.3）**~~（已在 `main` 落地，未发布）：重要度 / 强化 / 显式逻辑时钟衰减 / TTL / 软归档（游戏线 `lifecycle` + 插件）；
+   不跑后台线程，`pinned` 跳过自动归档，使用反馈按文档所在命名空间记账。见 §3.11。
 2. **通用事件记忆（0.4）**：Episode、参与者角色、直接因果、更正 / 撤回、显式巩固（游戏线）。
 3. **关系图（0.5）**：轻量概念 / 有类型关系 / 有界多跳，按命名空间可见性过滤（两条线）。
 4. **全量检查点与分支（0.6）**：保存 / 恢复全部业务层，可从旧检查点开时间线分支（游戏线）。
@@ -368,4 +421,4 @@ OS 职责顺序与来源映射见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6。简
 6. **配额 / 批事务 / poisoned（0.8）**：每命名空间配额、批量写原子回滚、回滚失败后拒绝继续写（游戏线 + 插件）。
 7. **更强的冲突判定**：按槽位 / 属性检测（“默认端口 = 8080 → 9090”）而不仅靠 Jaccard；需要领域结构。
 8. **性能**：索引全量内存、全量扫描查 df；到万级 / 十万级文档时的倒排 / 缓存策略；
-9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 149 项测试 / demo；macOS 未验证。
+9. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / 167 项测试 / demo；macOS 未验证。

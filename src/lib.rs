@@ -5,6 +5,8 @@
 //! - 入口是 [`MemoryHub`]；
 //! - 0.2.0 起提供 OS 方向的**保护域**：命名空间（`KnowledgeDoc.namespace`）、能力令牌
 //!   （[`GrantRequest`] / [`AccessRight`]）、受限会话 [`MemorySession`] 与访问审计 [`AccessAuditEvent`]；
+//! - 0.3 起加入**生命周期与回收**：重要度 / `pinned` / 软归档、逻辑时钟驱动的
+//!   `sweep_lifecycle` 预览与应用、`reinforce_knowledge` 强化与复活（见 [`lifecycle`]）；
 //! - 完整文档见仓库 README、`docs/DESIGN.md` 与 `docs/OS_DIRECTION.md`。
 //!
 //! ```
@@ -45,6 +47,7 @@ pub mod doctor;
 pub mod error;
 pub mod hub;
 pub mod knowledge;
+pub mod lifecycle;
 mod lock;
 pub mod model;
 pub mod snapshot;
@@ -70,6 +73,11 @@ pub use hub::{
 pub use knowledge::{
     ConflictReason, Evidence, KnowledgeChange, KnowledgeDoc, KnowledgeStore, KnowledgeUpdate,
     RememberRequest, RememberResult, RememberStatus, SearchHit, SearchOptions, SearchOutcome,
+};
+pub use lifecycle::{
+    validate_importance, validate_ttl, LifecycleArchiveReason, LifecycleArchivedItem,
+    LifecyclePolicy, LifecycleReport, LifecycleStatus, DEFAULT_MEMORY_IMPORTANCE,
+    MAX_MEMORY_IMPORTANCE, MIN_MEMORY_IMPORTANCE,
 };
 pub use model::{
     ArchiveCategory, BehaviorStatus, CoarseType, Provenance, ReviewOutcome, RiskLevel, SearchMode,

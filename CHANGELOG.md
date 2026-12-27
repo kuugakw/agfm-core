@@ -1,5 +1,58 @@
 # 更新记录
 
+## 未发布 · 0.3 生命周期与回收（`main` 上的开发内容，未改 Cargo 版本、未打 tag / 发版）
+
+来源：游戏线 `lifecycle` + 插件的重要度 / TTL（路线图 0.3）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.11，
+来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.3。
+
+### 新增
+
+- `src/lifecycle.rs`：`LifecycleStatus { Active, Archived }`、`LifecyclePolicy { stale_after, archive_at_or_below, archive_expired }`
+  （`new(stale_after)` 默认 `archive_at_or_below = 1`、`archive_expired = true`，`validate()`）、
+  `LifecycleArchiveReason { TtlExpired, Decayed }`、`LifecycleArchivedItem { doc_id, namespace, reason, effective_importance, decay_steps }`、
+  `LifecycleReport { now, applied, archived, skipped_pinned, active, archived_total }`、`validate_importance` / `validate_ttl` 与
+  `MIN/DEFAULT/MAX_MEMORY_IMPORTANCE`（1/3/5）。库入口 `agfm_core::lifecycle` 与顶层 re-export。
+- `KnowledgeDoc` 新字段（全部有 serde 缺省，旧文档读为默认值）：`importance: u8`（1..=5，默认 3）、`pinned: bool`、
+  `status: LifecycleStatus`、`reinforcement_count: u32`、`last_reinforced_at: Option<i64>`（衰减 / TTL 的唯一锚点，无锚点不衰减、TTL 不生效）、
+  `ttl: Option<i64>`（逻辑时钟单位、必须 > 0；`anchor + ttl <= now` 到期，每次强化续期）。
+  `KnowledgeDoc::is_active / effective_importance_at / ttl_expired_at`。
+- `RememberRequest::importance / pinned / ttl / last_reinforced_at`（非法 importance / ttl → `InvalidInput`；`remember` 是完整写入请求：
+  确认覆盖按请求写回生命周期字段、重置强化计数、锚点并复活为 Active；同文 `Unchanged` 不复活，请用 reinforce）。
+- `KnowledgeUpdate::importance / pinned / archive() / activate() / ttl / clear_ttl`：手动软归档对 pinned 也生效；无变化不涨 revision。
+- `KnowledgeStore::reinforce` / `MemoryHub::reinforce_knowledge(doc_id, now)`：重要度 +1（封顶 5）、`reinforcement_count +1`、
+  `last_reinforced_at = now`、`status = Active`、`revision +1`、`changes += "reinforced"`；`now` 早于原锚点 → `InvalidInput` 且不改状态。
+- `MemorySession::reinforce(doc_id, now)`：按**文档所在命名空间**要求 `write`（read / confirm 不够）；越权 `PermissionDenied` + denied 审计，
+  反馈只落文档自身（不跨命名空间记账）。
+- `KnowledgeStore::sweep_lifecycle(now, &policy, apply)` / `MemoryHub::sweep_lifecycle`：按显式逻辑时钟 `now` 预览 / 应用回收：
+  - `steps = floor((now - last_reinforced_at) / stale_after)`（无锚点 / `now <= anchor` → 0），`effective = max(1, importance - steps)`（不回写原字段）；
+    `archive_at_or_below > 0 && steps > 0 && effective <= 阈值` → `Decayed`；`0` 关闭衰减归档；
+  - `archive_expired` 且 TTL 到期 → `TtlExpired`；`archive_expired(false)` 不按 TTL 归档；
+  - `pinned` 的 Active 跳过自动归档（计入 `skipped_pinned`）；已 Archived 的不重复处理；
+  - `apply=false` 只读预览（不改盘 / 内存）；`apply=true` 逐条原子写盘：只改 `status / revision / updated_at / changes`
+    （`lifecycle_decayed` / `lifecycle_expired`），不删除文件、不改正文 / 向量 / 原 `importance`；中途失败已归档的保持归档，重试只处理剩余候选（幂等）。
+- `SearchOptions::include_archived(bool)`（默认 false）/ `SearchHit` 新增 `importance / pinned / status`：默认检索跳过 Archived，
+  `include_archived(true)` 可查；`get / list / knowledge_stats / list_namespaces` 仍包含归档；归档仍参与同命名空间 + 同分类冲突闸门。
+- CLI：`agfm lifecycle <now> --stale-after N [--archive-at-or-below 0..5] [--keep-expired] [--apply]`（默认只预览；支持 `--json`）；
+  `agfm knowledge reinforce <doc_id> --now N`（带令牌走受限会话）；`recall --include-archived`；
+  `remember --importance / --pinned / --ttl / --last-reinforced-at`；`knowledge update --importance / --pinned / --archive / --activate / --ttl / --clear-ttl`；
+  `knowledge list` 显示 `imp= / pinned / status=`；`lifecycle` 是宿主命令，不接受 `--token`。
+- doctor：知识层新增报告越界 `importance`（不在 1..=5）与非正 `ttl`（不会生效）；只读、不自动改写。
+
+### 兼容性 / 迁移
+
+- **磁盘 schema 2 → 3**：`SCHEMA_VERSION = 3`。新生命周期字段均有缺省，旧 v1 / v2 文档读取后为
+  `importance=3 / pinned=false / status=active / reinforcement_count=0 / last_reinforced_at=None / ttl=None`；打开旧 workspace 时 meta 自动升到 3，
+  0.2.x 二进制会拒绝 v3（避免旧二进制读后写丢字段）。升级前请备份并关闭所有 `MemoryHub`。
+- 取消 `SearchHit` / `KnowledgeDoc` 纯字面量构造的外部兼容（新增公开字段）；`RememberRequest::new` / `KnowledgeUpdate::new` / `SearchOptions::default` 用法不变。
+- Cargo 版本仍是 `0.2.1`（本轮只提交代码，不发版、不打 tag、不写发布说明）。
+
+### 验证
+
+- `cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、`cargo run --example demo` 通过（Windows + Rust 1.100.1）。
+- `cargo test`：**167** 项（47 单元 + 119 集成 + 1 文档）；本轮新增 18 项：`tests/lifecycle.rs` 12 + `tests/cli_lifecycle.rs` 2 + `lifecycle` 单元 4。
+
+---
+
 ## agfm-core 0.2.1 — 2026-12-27 · 共同底座对齐：从游戏线回灌通用加固
 
 `agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块。本轮逐文件对账游戏线 `df075b2`（0.8.1 之后）

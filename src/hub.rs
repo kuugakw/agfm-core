@@ -36,6 +36,7 @@ use crate::knowledge::{
     KnowledgeDoc, KnowledgeStore, KnowledgeUpdate, RememberRequest, RememberResult, SearchHit,
     SearchOptions,
 };
+use crate::lifecycle::{LifecyclePolicy, LifecycleReport};
 use crate::lock::WorkspaceLock;
 use crate::model::{
     ArchiveCategory, BehaviorStatus, CoarseType, RiskLevel, SearchMode, VerifyStatus,
@@ -47,7 +48,9 @@ use crate::util;
 /// 当前磁盘格式版本；出现在 `<workspace>/meta.json`。
 ///
 /// v2 起知识文档带 `namespace`、workspace 多出 `access/` 保护域状态。
-pub const SCHEMA_VERSION: u64 = 2;
+/// v3 起知识文档带生命周期字段（`importance / pinned / status / reinforcement_count /
+/// last_reinforced_at / ttl`）；旧二进制不识别它们，打开 v2 workspace 会先升级 meta 再读取。
+pub const SCHEMA_VERSION: u64 = 3;
 /// 当前磁盘格式的标识名。
 pub const FORMAT_NAME: &str = "agfm-core";
 /// 更名前的磁盘格式标识。已有 workspace 继续可读，不需要手工改 `meta.json`。
@@ -618,6 +621,25 @@ impl MemoryHub {
         update: KnowledgeUpdate,
     ) -> Result<KnowledgeDoc> {
         self.knowledge.update_metadata(doc_id, update)
+    }
+
+    /// 再次使用 / 接触一条知识：重要度 +1（最高 5）、强化次数 +1、刷新逻辑时钟锚点；
+    /// 已软归档的条目重新激活。`now` 不能早于原锚点。见 [`KnowledgeStore::reinforce`]。
+    pub fn reinforce_knowledge(&mut self, doc_id: &str, now: i64) -> Result<KnowledgeDoc> {
+        self.knowledge.reinforce(doc_id, now)
+    }
+
+    /// 按显式逻辑时钟 `now` 与策略预览 / 应用一次生命周期清理：长期未强化而衰减到阈值的
+    /// 低重要度知识、以及 TTL 到期的知识被**软归档**（保留全文、默认检索跳过、不删除）。
+    /// `apply == false` 只返回报告不改盘；`pinned` 跳过自动归档；不自动删除。
+    /// 见 [`KnowledgeStore::sweep_lifecycle`]。
+    pub fn sweep_lifecycle(
+        &mut self,
+        now: i64,
+        policy: &LifecyclePolicy,
+        apply: bool,
+    ) -> Result<LifecycleReport> {
+        self.knowledge.sweep_lifecycle(now, policy, apply)
     }
 
     /// 删除一条知识；返回是否确实删除了。

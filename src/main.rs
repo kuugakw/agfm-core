@@ -9,8 +9,9 @@ use serde_json::{json, Value};
 
 use agfm_core::{
     AccessRight, ArchiveCategory, BehaviorStatus, CoarseType, DecisionRequest, GrantRequest,
-    KnowledgeUpdate, MemoryError, MemoryHub, Provenance, RememberRequest, RememberStatus,
-    RiskLevel, SearchMode, SearchOptions, StageOptions, VerifyStatus,
+    KnowledgeUpdate, LifecycleArchiveReason, LifecyclePolicy, LifecycleStatus, MemoryError,
+    MemoryHub, Provenance, RememberRequest, RememberStatus, RiskLevel, SearchMode, SearchOptions,
+    StageOptions, VerifyStatus,
 };
 
 #[derive(Parser, Debug)]
@@ -111,6 +112,18 @@ enum Command {
         /// 确认覆盖 / 更新冲突报告里的已有条目
         #[arg(long)]
         confirm: bool,
+        /// 重要度 1~5（默认 3）；只影响生命周期策略，不改变检索排名
+        #[arg(long, default_value_t = 3)]
+        importance: u8,
+        /// 固定住，跳过自动生命周期归档
+        #[arg(long)]
+        pinned: bool,
+        /// 显式 TTL（逻辑时钟单位，必须 > 0；从 last-reinforced-at 起算，每次强化续期）
+        #[arg(long)]
+        ttl: Option<i64>,
+        /// 初始强化锚点（逻辑时钟值；不设则文档不衰减、TTL 不生效，直到一次 knowledge reinforce）
+        #[arg(long)]
+        last_reinforced_at: Option<i64>,
     },
     /// 检索知识（默认 hybrid：BM25 + 本地哈希向量 RRF 融合）
     Recall {
@@ -128,6 +141,9 @@ enum Command {
         /// 检索模式
         #[arg(long, default_value = "hybrid")]
         mode: SearchMode,
+        /// 连已软归档的知识一起检索（默认只搜 Active）
+        #[arg(long)]
+        include_archived: bool,
     },
     /// 查看 / 确认 / 删除知识
     Knowledge {
@@ -185,6 +201,23 @@ enum Command {
         #[command(subcommand)]
         command: CapabilityCommand,
     },
+    /// 显式生命周期清理：按逻辑时钟预览 / 软归档衰减到阈值或 TTL 到期的知识（不删除）
+    Lifecycle {
+        /// 本次评估使用的逻辑时钟值
+        now: i64,
+        /// 距上次强化多少个时钟单位衰减一级（必须 > 0）
+        #[arg(long)]
+        stale_after: i64,
+        /// 衰减后的有效重要度不高于此值时归档；0 关闭因衰减归档
+        #[arg(long, default_value_t = 1)]
+        archive_at_or_below: u8,
+        /// 不归档 TTL 已到期的知识（默认会归档）
+        #[arg(long)]
+        keep_expired: bool,
+        /// 真正写盘归档；不加时只预览、不改动
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -228,6 +261,13 @@ enum KnowledgeCommand {
     Get { doc_id: String },
     /// 确认一条知识（verified=true，provenance=user）
     Confirm { doc_id: String },
+    /// 再次使用 / 接触一条知识：重要度 +1，刷新锚点，已软归档则重新激活
+    Reinforce {
+        doc_id: String,
+        /// 本次强化发生的逻辑时钟值（不能早于原锚点）
+        #[arg(long)]
+        now: i64,
+    },
     /// 更新已有知识的元数据（不改正文；未传字段保持原值）
     Update {
         doc_id: String,
@@ -255,6 +295,24 @@ enum KnowledgeCommand {
         /// 清空标签
         #[arg(long, conflicts_with = "tags")]
         clear_tags: bool,
+        /// 新重要度 1~5
+        #[arg(long)]
+        importance: Option<u8>,
+        /// 更新固定状态：true / false
+        #[arg(long, value_name = "true|false")]
+        pinned: Option<bool>,
+        /// 手动软归档（不删除，默认检索跳过）
+        #[arg(long, conflicts_with = "activate")]
+        archive: bool,
+        /// 手动重新激活已软归档知识
+        #[arg(long, conflicts_with = "archive")]
+        activate: bool,
+        /// 新 TTL（逻辑时钟单位，必须 > 0；从最近强化锚点起算）
+        #[arg(long)]
+        ttl: Option<i64>,
+        /// 清除 TTL
+        #[arg(long, conflicts_with = "ttl")]
+        clear_ttl: bool,
     },
     /// 删除一条知识
     Remove { doc_id: String },
@@ -412,6 +470,20 @@ fn outcome_label(outcome: agfm_core::ReviewOutcome) -> &'static str {
         agfm_core::ReviewOutcome::Approved => "已批准",
         agfm_core::ReviewOutcome::Rejected => "已拒绝",
         agfm_core::ReviewOutcome::NeedsMoreInfo => "需要更多信息",
+    }
+}
+
+fn lifecycle_status_label(status: LifecycleStatus) -> &'static str {
+    match status {
+        LifecycleStatus::Active => "active",
+        LifecycleStatus::Archived => "archived",
+    }
+}
+
+fn archive_reason_label(reason: LifecycleArchiveReason) -> &'static str {
+    match reason {
+        LifecycleArchiveReason::TtlExpired => "ttl_expired",
+        LifecycleArchiveReason::Decayed => "decayed",
     }
 }
 
@@ -653,10 +725,16 @@ fn run(cli: Cli) -> CliResult {
             confidence,
             tags,
             confirm,
+            importance,
+            pinned,
+            ttl,
+            last_reinforced_at,
         } => {
             let mut request = RememberRequest::new(text, category)
                 .verified(verified)
-                .confirm(confirm);
+                .confirm(confirm)
+                .importance(importance)
+                .pinned(pinned);
             if let Some(namespace) = namespace {
                 request = request.namespace(namespace);
             }
@@ -674,6 +752,12 @@ fn run(cli: Cli) -> CliResult {
             }
             for tag in tags {
                 request = request.tag(tag);
+            }
+            if let Some(ttl) = ttl {
+                request = request.ttl(ttl);
+            }
+            if let Some(last_reinforced_at) = last_reinforced_at {
+                request = request.last_reinforced_at(last_reinforced_at);
             }
             let result = if let Some(token) = &token {
                 let mut session = hub.session(token)?;
@@ -741,8 +825,12 @@ fn run(cli: Cli) -> CliResult {
             category,
             namespace,
             mode,
+            include_archived,
         } => {
             let mut options = SearchOptions::default().mode(mode);
+            if include_archived {
+                options = options.include_archived(true);
+            }
             if let Some(top_k) = top_k {
                 options = options.top_k(top_k);
             }
@@ -814,12 +902,15 @@ fn run(cli: Cli) -> CliResult {
                 }
                 for doc in docs {
                     println!(
-                        "{} [{}] [{}] {} rev={} :: {}",
+                        "{} [{}] [{}] {} rev={} imp={}{} status={} :: {}",
                         doc.doc_id,
                         doc.category,
                         doc.namespace,
                         trust_label(doc.verified, doc.provenance),
                         doc.revision,
+                        doc.importance,
+                        if doc.pinned { " pinned" } else { "" },
+                        lifecycle_status_label(doc.status),
                         doc.text.replace('\n', " ⏎ ")
                     );
                 }
@@ -861,6 +952,27 @@ fn run(cli: Cli) -> CliResult {
                 );
                 Ok(0)
             }
+            KnowledgeCommand::Reinforce { doc_id, now } => {
+                let doc = if let Some(token) = &token {
+                    let mut session = hub.session(token)?;
+                    session.reinforce(&doc_id, now)?
+                } else {
+                    hub.reinforce_knowledge(&doc_id, now)?
+                };
+                if as_json {
+                    return emit_json(&doc);
+                }
+                println!(
+                    "已强化知识 {}：importance={}，reinforcement_count={}，last_reinforced_at={:?}，status={}，revision={}",
+                    doc.doc_id,
+                    doc.importance,
+                    doc.reinforcement_count,
+                    doc.last_reinforced_at,
+                    lifecycle_status_label(doc.status),
+                    doc.revision
+                );
+                Ok(0)
+            }
             KnowledgeCommand::Update {
                 doc_id,
                 category,
@@ -871,6 +983,12 @@ fn run(cli: Cli) -> CliResult {
                 clear_confidence,
                 tags,
                 clear_tags,
+                importance,
+                pinned,
+                archive,
+                activate,
+                ttl,
+                clear_ttl,
             } => {
                 let mut update = KnowledgeUpdate::new();
                 if let Some(category) = category {
@@ -895,6 +1013,24 @@ fn run(cli: Cli) -> CliResult {
                     update = update.tags(Vec::<String>::new());
                 } else if !tags.is_empty() {
                     update = update.tags(tags);
+                }
+                if let Some(importance) = importance {
+                    update = update.importance(importance);
+                }
+                if let Some(pinned) = pinned {
+                    update = update.pinned(pinned);
+                }
+                if archive {
+                    update = update.archive();
+                }
+                if activate {
+                    update = update.activate();
+                }
+                if let Some(ttl) = ttl {
+                    update = update.ttl(ttl);
+                }
+                if clear_ttl {
+                    update = update.clear_ttl();
                 }
                 let doc = if let Some(token) = &token {
                     let mut session = hub.session(token)?;
@@ -1311,5 +1447,50 @@ fn run(cli: Cli) -> CliResult {
                 Ok(0)
             }
         },
+        Command::Lifecycle {
+            now,
+            stale_after,
+            archive_at_or_below,
+            keep_expired,
+            apply,
+        } => {
+            let policy = LifecyclePolicy::new(stale_after)
+                .archive_at_or_below(archive_at_or_below)
+                .archive_expired(!keep_expired);
+            let report = hub.sweep_lifecycle(now, &policy, apply)?;
+            if as_json {
+                return emit_json(&report);
+            }
+            if report.applied {
+                println!(
+                    "生命周期清理已应用（now={}）：归档 {} 条；Active {} 条，Archived {} 条；pinned 跳过 {} 条。",
+                    report.now,
+                    report.archived.len(),
+                    report.active,
+                    report.archived_total,
+                    report.skipped_pinned
+                );
+            } else {
+                println!(
+                    "生命周期清理预览（now={}，未改动；加 --apply 才写盘）：将归档 {} 条；Active {} 条，Archived {} 条；pinned 跳过 {} 条。",
+                    report.now,
+                    report.archived.len(),
+                    report.active,
+                    report.archived_total,
+                    report.skipped_pinned
+                );
+            }
+            for item in &report.archived {
+                println!(
+                    "- {} [{}] {} effective_importance={} decay_steps={}",
+                    item.doc_id,
+                    item.namespace,
+                    archive_reason_label(item.reason),
+                    item.effective_importance,
+                    item.decay_steps
+                );
+            }
+            Ok(0)
+        }
     }
 }

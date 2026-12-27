@@ -13,6 +13,7 @@
 >
 > **OS 方向**：三条线里，插件面向 DSH、游戏线面向游戏，agfm-core 是宿主无关的通用**记忆内核**。
 > 0.2.0 起提供**保护域**：命名空间 + 能力令牌 + 访问审计——同一个 workspace 里的知识可以按命名空间隔离、按需最小授权。
+> `main` 上已有未发布的 0.3 **生命周期与回收**：重要度 / `pinned`、逻辑时钟驱动的衰减与显式 TTL、不删除的软归档、强化复活。
 
 **仓库**：<https://github.com/kuugakw/agfm-core> · **crate**：`agfm-core` · **库导入名**：`agfm_core` · **命令行**：`agfm`
 
@@ -21,6 +22,8 @@
 > 0.2.0 的磁盘 schema 从 **1 升为 2**（知识带 `namespace`、新增 `access/`）。打开 v1 workspace 会自动迁移；升级前请备份。为什么从插件线与游戏线吸收这些，见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
 >
 > 0.2.1 把游戏线对**共同底座**（staging / context / knowledge / snapshot / behavior / doctor / util / lock 等共享模块）做的通用加固回灌 core；共享模块清单与剩余差异见 [`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)。
+>
+> **未发布（0.3，开发中）**：`main` 新增生命周期字段与 API，磁盘 schema 升为 **3**（旧 workspace 打开时自动升级 meta；0.2.x 二进制会拒绝 v3，升级前请备份）。Cargo 版本仍是 0.2.1，没有打 tag 或发版。
 
 ---
 
@@ -58,7 +61,7 @@ DSH 插件在真实使用中把不少设计打磨成熟。这次重写只吸收*
 
 | 原型 | Rust 版 | 来自哪里的经验 |
 |---|---|---|
-| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 119 个测试 + CI | 工程化 |
+| 单文件复制运行的 Python 包 | 带类型、`Result` 错误、配置校验的 Rust crate + `agfm` CLI + 完整测试集 + CI | 工程化 |
 | 状态直接用 `open(..., "w")` 写 | 所有 JSON 状态 **原子写**（临时文件 + `sync_all` + rename） | 崩溃安全 |
 | 无并发保护 | 每个 workspace 打开时获取**操作系统级独占文件锁** | 单写者是硬约束 |
 | 错误打印一行然后吞掉 | 库返回 [`MemoryError`](src/error.rs)，读取坏行时跳过但 `doctor()` 可查 | 诚实报错 |
@@ -236,6 +239,14 @@ unset AGFM_TOKEN
 agfm -w project_001_memory capability list            # 不含 secret
 agfm -w project_001_memory capability revoke cap_...  # 撤销后令牌立即失效
 agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝访问
+
+# 生命周期（0.3，未发布）：逻辑时钟 now 由宿主给；默认只预览，--apply 才软归档（不删除）
+agfm -w project_001_memory remember "临时结论" --category project_facts --doc-id tmp_1 \
+  --importance 2 --ttl 100 --last-reinforced-at 0
+agfm -w project_001_memory lifecycle 25 --stale-after 10               # 预览：列出将归档的条目
+agfm -w project_001_memory lifecycle 25 --stale-after 10 --apply       # 应用：status=archived，文件与全文保留
+agfm -w project_001_memory recall "临时结论" --include-archived        # 默认检索跳过 archived
+agfm -w project_001_memory knowledge reinforce tmp_1 --now 25          # 重要度 +1、锚点刷新、已归档则复活
 ```
 
 所有子命令都支持 `--json` 输出（stdout 为机器可读 JSON）；默认输出中文摘要。`--json` 下的运行期错误和
@@ -257,9 +268,10 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `stage <action\|screenshot\|decision\|error\|reasoning\|state\|unknown> <content>` | 追加一条临时流水（`--source/--risk/--verify/--metadata`） |
 | `log [--limit N]` | 查看最近的流水 |
 | `archive [--category C]` | 归档（幂等）；不带分类时按粗分类自动路由 |
-| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm` |
-| `recall <query> [--top-k N] [--category C] [--mode hybrid\|bm25\|vector]` | 检索知识 |
-| `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 把条目升级为已验证事实；`update` 显式更新元数据 |
+| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm] [--importance 1..5] [--pinned] [--ttl N] [--last-reinforced-at N]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm` |
+| `recall <query> [--top-k N] [--category C] [--mode hybrid\|bm25\|vector] [--include-archived]` | 检索知识（默认跳过已软归档） |
+| `knowledge list\|get\|confirm\|reinforce\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`reinforce <doc_id> --now N` 记使用反馈 / 复活；`update` 显式更新元数据（含 `--importance / --pinned / --archive / --activate / --ttl / --clear-ttl`） |
+| `lifecycle <now> --stale-after N [--archive-at-or-below 0..5] [--keep-expired] [--apply]` | 生命周期清理：默认**只预览**；`--apply` 才软归档（保留全文，不删除）；`--keep-expired` 不按 TTL 归档 |
 | `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |
 | `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
 | `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态 |
@@ -267,12 +279,12 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `cleanup` | 归档 + 清理过期流水 + 统计 |
 | `stats` / `doctor` | 总览统计 / 只读体检（有损坏或 workspace 忙时退出码 2） |
 | `clear-all --yes` | 清空全部业务数据（不加 `--yes` 拒绝执行） |
-| `namespace create <name>` / `namespace list` | 创建 / 列出命名空间；`default` 总是存在，列表带各命名空间的文档数 |
+| `namespace create <name>` / `namespace list` | 创建 / 列出命名空间；`default` 总是存在，列表带各命名空间的文档数（含归档） |
 | `capability grant --label L --right read\|write\|confirm... --namespace NS... [--expires-at RFC3339]` | 签发能力令牌（明文只显示这一次；`list` 不回显 secret） |
 | `capability list` / `capability revoke <token_id>` / `capability audit [--limit N]` | 查看公开元数据 / 撤销 / 查看访问审计 |
 
 全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让知识命令以令牌身份运行：
-`remember / recall / knowledge list|get|confirm|update|remove` 只作用于令牌被授予的命名空间与权利；
+`remember / recall / knowledge list|get|confirm|reinforce|update|remove` 只作用于令牌被授予的命名空间与权利；
 其它命令带令牌会被拒绝（`PermissionDenied`，退出码 1）——staging / 快照 / 上下文等仍是宿主私有。
 `remember / recall / knowledge list` 另支持 `--namespace <NS>` 过滤（宿主全权时按命名空间筛选；带令牌时还需该命名空间在授权范围内）。
 带令牌的 `recall --json` 输出 `{"hits":[...],"hidden":N}`；不带令牌仍是原来的命中数组。`hidden` 是在未授权命名空间里
@@ -286,7 +298,7 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 
 ---
 
-## 七层能力
+## 分层能力
 
 | 层 | 磁盘位置 | 作用 |
 |---|---|---|
@@ -297,6 +309,8 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | 决策 | `workflow/reviews/<decision_id>.json` | 正反理由、可逆性声明、结论与审计 |
 | 行为三态 | `workflow/behaviors/<stem>_<hash>.json` | `in_progress / done / retired` + `transitions.log` |
 | 上下文 | `context_state.json` | 有 token 上界的当前窗口 |
+| 保护域（0.2.0） | `access/*.json`、`audit.log` | 命名空间 + 能力令牌 + 访问审计 |
+| 生命周期（0.3，未发布） | `knowledge/*.json` 的 `importance / pinned / status / ttl …` 字段 | 逻辑时钟驱动的衰减与 TTL、不删除的软归档、强化复活 |
 
 ### 1. 临时流水 Staging
 
@@ -341,6 +355,9 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
   "confidence": 0.8,
   "tags": ["network"],
   "evidence": [{ "kind": "dialogue", "reference": "turn-42" }],
+  "importance": 3,
+  "pinned": false,
+  "status": "active",
   "revision": 1,
   "created_at": "2026-12-17T19:30:00.000+08:00",
   "updated_at": "2026-12-17T19:30:00.000+08:00"
@@ -491,7 +508,7 @@ hub.retire_behavior("handle_timeout")?;     // → retired
   | 权利 | 允许的操作 | 备注 |
   |---|---|---|
   | `read` | `search` / `get` / `list` | `write` 与 `confirm` 也蕴含 `read` |
-  | `write` | `remember` / `update_metadata` / `remove` | 含新建、确认覆盖、删除 |
+  | `write` | `remember` / `update_metadata` / `reinforce` / `remove` | 含新建、确认覆盖、使用反馈（强化）、删除；使用反馈按**文档所在命名空间**检查与记账 |
   | `confirm` | `confirm_knowledge` | 独立的升级确认权，不随 `write` 默认下发 |
 
 - **受限会话**：`let mut session = hub.session(&token)?;` 得到 `MemorySession<'_>`（借用 hub）。
@@ -511,6 +528,75 @@ hub.retire_behavior("handle_timeout")?;     // → retired
 
 反哺来源（插件线的对话隔离 / 单向授权 / hidden 提示；游戏线的“scope 不是权限边界”、fail-closed 与格式版本门槛）
 与后续 OS 路线图见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)。
+
+### 10. 生命周期与回收（0.3，`main` 上未发布）
+
+OS 的“页回收”：旧记忆要能退场，但不是删除。来源是游戏线 `lifecycle`（重要度衰减 / `pinned` / 强化 / 逐条报告）
+与插件的重要度 / TTL 经验。**没有后台线程、没有自动调度**：宿主在合适的时候把自己的**逻辑时钟**
+（`i64`，单位由宿主定义，内核不解释成秒 / 回合）传给 API。
+
+**知识文档新增字段**（都可缺省；0.2.x 的旧文档读取时默认 `importance=3 / pinned=false / status=active / count=0 / 无锚点 / 无 TTL`）：
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `importance` | `3` | `1..=5`。只参与生命周期计算与报告，**不改变** BM25 / RRF 排名与 trust 权重 |
+| `pinned` | `false` | 跳过**自动**生命周期归档；手动 `archive()` / `remove` / `clear_all` 不受影响 |
+| `status` | `active` | `active` 或 `archived`（软归档：文件、全文、向量、原 `importance` 全部保留） |
+| `reinforcement_count` | `0` | 强化次数（`reinforce_knowledge` 递增） |
+| `last_reinforced_at` | 无 | 逻辑时钟锚点：衰减与 TTL 都从它起算；没有锚点就不衰减、TTL 不生效 |
+| `ttl` | 无 | 显式 TTL（逻辑时钟单位，必须 > 0）：`last_reinforced_at + ttl <= now` 时到期；每次强化续期 |
+
+**写入 / 更新**
+
+- `RememberRequest::importance(n).pinned(b).ttl(n).last_reinforced_at(now)`；`importance` 越界或 `ttl <= 0` 返回 `InvalidInput`。
+  `remember` 是完整写入请求：确认覆盖会按本次请求写回生命周期字段、重置次数 / 锚点并复活为 `active`（与其它元数据同一语义）；
+  同文 `remember` 仍是 `unchanged`，**不会**复活已归档文档——复活请用 `reinforce_knowledge`。
+- `KnowledgeUpdate::new().importance(n).pinned(b).archive().activate().ttl(n).clear_ttl()`。
+  `archive()` 是手动软归档（不删除、默认检索跳过、对 `pinned` 同样生效）；`activate()` 只改状态不提升重要度。
+
+**衰减与 TTL（显式逻辑时钟）**
+
+```rust
+use agfm_core::{LifecyclePolicy, MemoryHub, RememberRequest, SearchOptions};
+
+let doc = hub.remember(
+    RememberRequest::new("临时结论", "project_facts")
+        .doc_id("tmp_1")
+        .importance(2)
+        .ttl(100)
+        .last_reinforced_at(0),
+)?;
+let policy = LifecyclePolicy::new(10); // 每 10 个时钟单位衰减 1 级；archive_at_or_below 默认 1，archive_expired 默认 true
+
+let preview = hub.sweep_lifecycle(25, &policy, false)?; // 只读预览：不改盘、不改内存
+let report = hub.sweep_lifecycle(25, &policy, true)?;   // 应用：逐条软归档
+let archived = hub.search("临时结论", &SearchOptions::default())?; // 默认跳过 archived
+let all = hub.search("临时结论", &SearchOptions::default().include_archived(true))?; // 仍可查看
+let revived = hub.reinforce_knowledge("tmp_1", 25)?;    // 复活：importance+1、锚点刷新、TTL 续期
+```
+
+- **衰减**：`steps = (now - last_reinforced_at) / stale_after`（向下取整；`now <= anchor` 或没有锚点则 0），
+  `effective_importance = max(1, importance - steps)`；当 `archive_at_or_below > 0 && steps > 0 && effective_importance <= archive_at_or_below` 时因
+  `decayed` 归档。有效值只出现在报告里，**不回写**原 `importance`。`archive_at_or_below(0)` 关闭衰减归档。
+- **TTL**：`archive_expired(true)`（默认）且 `ttl` 已到期（`now >= anchor + ttl`，两端用 i128 比较防溢出）时因 `ttl_expired` 归档。
+  `archive_expired(false)` 或 `--keep-expired` 不按 TTL 归档。TTL 不按重要度自动缩放；需要缩放请由宿主按 `importance` 设置不同 `ttl`。
+- **`pinned` 跳过自动归档**（Active 的 pinned 数量计入报告 `skipped_pinned`）；已 `archived` 的不会重复处理。
+- **`sweep_lifecycle(now, &policy, apply)` / CLI `lifecycle <now> --stale-after N [--apply]`**：
+  `apply=false` 只返回预计值（`LifecycleReport.applied=false`，`archived` 是候选）；`apply=true` 对每个候选**单独原子写盘**，
+  仅改 `status / revision / updated_at / changes`（原因 `lifecycle_decayed` 或 `lifecycle_expired`），不删除文件、不改正文与向量。
+  候选与报告按 `doc_id` 升序；报告逐条包含 `doc_id / namespace / reason / effective_importance / decay_steps`，
+  汇总包含 `skipped_pinned / active / archived_total`。写盘中途失败立即报错：已归档的保持归档，重试只处理剩余候选（幂等）。
+- **`reinforce_knowledge(doc_id, now)`**（CLI `knowledge reinforce <doc_id> --now N`）：`importance +1`（封顶 5）、
+  `reinforcement_count +1`、`last_reinforced_at = now`（同时续 TTL）、`status = active`、`revision +1`、`changes += "reinforced"`。
+  `now` 不能早于原锚点（逻辑时钟不倒退），否则 `InvalidInput` 且不改任何状态。
+- **使用反馈按文档所在命名空间记账**：`MemorySession::reinforce(doc_id, now)` 需要**该文档所在命名空间**的 `write` 权利
+  （`write` 蕴含 `read`，但 `read` / `confirm` 不能强化）；越权 `PermissionDenied` 并写入 `denied` 审计，文档不变。
+  反馈记在文档自身（它所属的命名空间），不会被记到令牌碰巧拥有的另一个命名空间。
+- **检索**：`SearchOptions::include_archived(true)` / CLI `recall --include-archived` 才返回 `archived`；`SearchHit` 新增
+  `importance / pinned / status`。`get_knowledge` / `list_knowledge` 仍能看到归档文档（含全文），`knowledge_stats` / `list_namespaces` 计数包含归档。
+  已归档文档仍参与同命名空间 + 同分类的同文 / 相似闸门（与游戏线一致：归档不是删除，也不让旧结论“隐身”后被重复写入）。
+- **边界**：这是逻辑回收，不是后台 GC；不自动删除任何文件，不按真实时间流逝自动运行，不提供“过期即从磁盘消失”的保证；
+  `clear_all` 仍清全部业务数据，`remove_knowledge` 仍是硬删除。TTL 起始锚点需要宿主在创建时传 `last_reinforced_at(now)` 或之后调用一次强化，否则 TTL 不生效。
 
 ---
 
@@ -551,10 +637,10 @@ let hub = MemoryHub::with_config(config)?;
 
 ```text
 my_workspace/
-├── meta.json                    # {"format":"agfm-core","schema_version":2,...}
+├── meta.json                    # {"format":"agfm-core","schema_version":3,...}
 ├── .agfm.lock                   # 独占锁文件（内容无意义，不要删）
 ├── context_state.json           # 结构化上下文状态
-├── access/                      # 保护域（0.2.0，schema v2）：clear_all 不清
+├── access/                      # 保护域（0.2.0 起）：clear_all 不清
 │   ├── namespaces.json          # 命名空间注册表（含 default）
 │   ├── capabilities.json        # 令牌元数据 + secret 的 SHA-256（不含明文）
 │   └── audit.log                # 命名空间创建 / 签发 / 撤销 / 拒绝访问（JSONL）
@@ -566,7 +652,7 @@ my_workspace/
 ├── snapshots/
 │   └── before_config_change_20261217_193000.json
 ├── knowledge/
-│   └── k_921036f3a1b2_3f6a1c2d.json
+│   └── k_921036f3a1b2_3f6a1c2d.json  # 0.3 起含 lifecycle 字段
 └── workflow/
     ├── behaviors/<stem>_<hash>.json
     ├── reviews/decision_<16hex>.json
@@ -578,6 +664,8 @@ my_workspace/
 - 所有整文件 JSON 状态（meta / context / 知识 / 快照 / 行为 / 决策审查）通过临时文件 + `sync_all` + rename 原子替换；
 - 命名空间、能力令牌与审计同样是磁盘上的 JSON / JSONL；secret 只保存 SHA-256 摘要，`list_capabilities` / 审计 / 日志都不回显明文；
   能力核验失败、越权访问一律 `PermissionDenied`，受限会话不改写磁盘；
+- 生命周期软归档只改 `status / revision / updated_at / changes`，正文与向量原样保留；`sweep_lifecycle` 对每个候选单独原子写盘，
+  中途失败时已经归档的保持归档、重试只处理剩余候选；预览（`apply=false`）不写盘；
 - 内存状态在写盘失败时回滚：`ContextWindow` 的 `add / clear / restore_*` 失败不留下幽灵条目；`remove_knowledge` 删除失败时保持内存与磁盘一致；`clear_context` 清空失败时会回滚本次自动快照；行为状态变化先把 pending 迁移意图写入行为 JSON，再追加带同一 `transition_id` 的 `transitions.log` 行，最后清除 pending；普通失败会撤销刚发布的状态，进程中断则由下次打开补齐或清理日志；
 - 同一个 workspace 只能被一个 `MemoryHub` 实例打开（同进程 / 跨进程）：打开时对 `.agfm.lock` 取操作系统级独占锁，拿不到返回 `MemoryError::Locked`；进程崩溃由操作系统自动释放锁；
 - 流水与归档的 JSONL 追加是“写入 + flush”；单行坏数据被读取时跳过，`doctor()` 可查；重新打开会修复被截断的行尾；
@@ -599,7 +687,7 @@ agfm -w project_001_memory doctor
 ```
 
 `diagnose_workspace(path)` 与 `MemoryHub::doctor()` 只读扫描 meta、context、staging、archival、snapshots、
-knowledge、access（v2：命名空间 / 能力 / 审计）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
+knowledge（含 `doc_id` ↔ 文件名绑定、重复 ID 与越界 `importance` / 非正 `ttl` 的报告）、access（命名空间 / 能力 / 审计）、workflow 下的 JSON / JSONL 与 transitions 日志，返回
 `DoctorReport { healthy, busy, checked_files, issues }`；每条 issue 带 `layer / path / line / message`。
 `access/namespaces.json` 或 `access/capabilities.json` 语义非法 / 损坏时 `MemoryHub::open` fail-closed 返回 `Corrupt`。
 诊断不构造 `MemoryHub`、不创建目录或文件，也不会写文件内容，因此在 `meta.json` 或 `context_state.json` 已损坏时
@@ -613,7 +701,7 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 
 ## 与 `ai-game-for-memory` 并行及数据兼容
 
-`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.2.0 起 core 的 schema 为 2**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
+`agfm-core` 是从原通用引擎派生的一条独立并行线；原仓库与原包继续保留，不是替代或下线关系。两条线从 schema v1 布局出发，本目录没有仅因品牌变化而重写业务数据；**0.3（未发布）起 core 的 schema 为 3**，游戏线仍是 v1 布局，两边不再保证互相回退读取：
 
 - **Rust 依赖**：把依赖名改为 `agfm-core = "0.2.1"`，代码里的 `use ai_game_for_memory::...` 改为
   `use agfm_core::...`；`MemoryHub` 等公开 API 不变（新增字段 / 变体见 CHANGELOG）。
@@ -626,6 +714,9 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 - **schema v1 → v2（0.2.0）**：知识 JSON 新增 `namespace`（旧文件缺省读为 `default`）；workspace 新增 `access/` 保护域状态。
   打开 v1 workspace 时自动把 `meta.json` 的 `schema_version` 写为 2 并补建 `access/`（含 `default`）；`format` 标识保持原值。
   0.1.0 二进制会拒绝 schema v2——不能把 v2 workspace 回退给旧版本写。升级前备份整个 workspace，升级和回退都应先关闭所有 `MemoryHub` 实例。
+- **schema v2 → v3（0.3，未发布）**：知识 JSON 新增生命周期字段 `importance / pinned / status / reinforcement_count / last_reinforced_at / ttl`（旧文件全部有缺省值，
+  读取即 `active / 3 / 未固定 / 无锚点 / 无 TTL`）。打开 v2 workspace 自动把 `meta.json` 的 `schema_version` 写为 3；0.2.x 二进制会拒绝 schema v3
+  （避免旧二进制读入后丢掉生命周期字段）。仍然只建议升级前备份，并由新版本打开完成 meta 升级。
 - **其它磁盘内容**：staging、archival、snapshots、workflow 与 `context_state.json` 的格式未变。
 
 原包 `ai-game-for-memory` 继续独立开发；其 0.1.0–0.1.2 发布记录作为 `agfm-core` 的共同历史来源保留。
@@ -654,7 +745,7 @@ cargo test
 cargo run --example demo
 ```
 
-测试共 **149** 项：43 个单元测试 + 105 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / 访问控制 / 共同底座回归 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
+测试共 **167** 项：47 个单元测试 + 119 个集成测试（流水 / 归档 / 快照 / 上下文 / 知识检索 / 决策 / 行为 / 总控与体检 / 访问控制 / 共同底座回归 / 生命周期 / CLI 端到端 / 故障注入回归）+ 1 个文档测试。覆盖包括：
 
 - 流水按小时滚动、重启恢复序号与 `dedup_id`、半行修复、坏行跳过与 `doctor` 报告；
 - 归档路由 / 幂等重放 / 强制分类 / 坏行容忍 / 过期文件清理；
@@ -672,6 +763,11 @@ cargo run --example demo
   确认覆盖改自己的向量维度、空查询 / `Bm25` 的选项校验、超限上下文下一次 `add` 规范化、确认覆盖合并证据、重复知识 / 行为文件
   fail-closed 且 doctor 报告、doctor 报告未恢复事务目录、只读锁文件不阻断只读 doctor、长名称文件名有界、快照绝对时间排序、
   改分类不能绕过相似闸门；另有 `util` 的 SHA-256 KAT / Windows 设备名 / 长 stem 有界与 `staging` flush 失败 4 项单元测试。
+- **生命周期与回收（0.3，未发布；新增 18 项）**：`tests/lifecycle.rs` 12 项 + `tests/cli_lifecycle.rs` 2 项 + `lifecycle` 单元 4 项——
+  旧文档 / schema 2→3 缺省、importance / ttl 校验、衰减步数与封顶、预览不改盘 / 应用软归档不删除 / 重复应用幂等、
+  archive_at_or_below 阈值与 0 关闭、pinned 跳过自动但允许手动、TTL 到期与强化续期、强化 +1 / 封顶 / 拒绝时钟倒退、
+  元数据更新、报告命名空间、令牌强化只按文档命名空间记账（越权拒绝并审计）、确认覆盖按请求重置生命周期并复活、
+  doctor 报告越界字段、`lifecycle` CLI 的预览 / 应用 / include-archived / reinforce。
 
 CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 
@@ -689,11 +785,13 @@ CI 见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)。
 6. token 是启发式估算，不是任何模型的真实 tokenizer；
 7. 0.2.0 的命名空间 / 能力令牌只保护**知识层**：令牌是宿主签发的句柄，不是用户身份认证；宿主持有 `MemoryHub` 即全权；
    没有速率限制、配额、加密；审计是旁路尽力记录，不是防篡改日志；命名空间不可删除、`doc_id` 全 workspace 唯一。
+8. 生命周期是**逻辑回收**，不是后台 GC：不自动按墙钟运行、不自动删除；`ttl` / 衰减都依赖宿主传入的 `now` 与 `last_reinforced_at` 锚点
+   （没有锚点就不衰减、TTL 不生效）；TTL 不按重要度自动缩放；归档文档仍参与同命名空间 + 同分类的冲突闸门。
 
 **后续可做（按价值排序）**
 
 - [x] 显式的命名空间 / 权限（0.2.0：命名空间 + 能力令牌 + 访问审计 + 跨命名空间受限检索与 hidden 计数）；
-- [ ] 生命周期与回收（0.3，来自游戏线 `lifecycle` + 插件重要度 / TTL）：重要度、强化、显式逻辑时钟衰减、TTL、软归档；
+- [x] 生命周期与回收（0.3，未发布；来自游戏线 `lifecycle` + 插件重要度 / TTL）：重要度、强化、显式逻辑时钟衰减、TTL、软归档；
 - [ ] 通用事件记忆 Episode（0.4，来自游戏线）：参与者 / 因果前置 / 更正撤回 / 显式巩固；
 - [ ] 知识关系图（0.5，概念 + 有类型关系 + 多跳联想）——两条线都验证有价值，但要面向通用场景简化；
 - [ ] 全量记忆检查点与时间线分支（0.6，来自游戏线 `checkpoint`）；

@@ -944,6 +944,21 @@ impl<'a> MemorySession<'a> {
         self.hub.knowledge.update_metadata(doc_id, update)
     }
 
+    /// 再次使用 / 接触一条知识（使用反馈）：重要度 +1、刷新锚点、已归档则复活。
+    ///
+    /// 需要**该文档所在命名空间**的 `write` 权利；反馈只记在文档自身（其命名空间）上，
+    /// 不会被记到调用者碰巧拥有的另一个命名空间。
+    pub fn reinforce(&mut self, doc_id: &str, now: i64) -> Result<KnowledgeDoc> {
+        let doc = self
+            .hub
+            .knowledge
+            .get(doc_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
+        self.check(AccessRight::Write, &doc.namespace, Some(doc_id))?;
+        self.hub.knowledge.reinforce(doc_id, now)
+    }
+
     /// 删除一条知识；需要目标命名空间的 `write` 权利。不存在返回 `Ok(false)`。
     pub fn remove(&mut self, doc_id: &str) -> Result<bool> {
         let Some(doc) = self.hub.knowledge.get(doc_id).cloned() else {
