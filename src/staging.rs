@@ -144,6 +144,8 @@ pub struct StagingLog {
     current: Option<OpenFile>,
     counted_lines: HashMap<PathBuf, u64>,
     last_append: Option<LastAppend>,
+    #[cfg(test)]
+    fail_next_rollback: bool,
 }
 
 impl StagingLog {
@@ -163,6 +165,8 @@ impl StagingLog {
             current: None,
             counted_lines: HashMap::new(),
             last_append: None,
+            #[cfg(test)]
+            fail_next_rollback: false,
         })
     }
 
@@ -323,6 +327,12 @@ impl StagingLog {
         let Some(last) = self.last_append.take() else {
             return Err(MemoryError::InvalidInput("没有可回滚的临时流水追加".into()));
         };
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_next_rollback) {
+            return Err(MemoryError::Io(std::io::Error::other(
+                "injected staging rollback failure",
+            )));
+        }
         if let Err(err) = self.close() {
             self.last_append = Some(last);
             return Err(err);
@@ -335,6 +345,11 @@ impl StagingLog {
             .insert(last.path.clone(), last.entry_index);
         file.sync_all()?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_rollback_for_test(&mut self) {
+        self.fail_next_rollback = true;
     }
 
     /// 追加一条流水记录到当前小时的临时文件。

@@ -9,7 +9,7 @@ use std::time::Duration;
 use agfm_core::{
     AccessRight, ArchiveCategory, BatchWrite, ConceptRequest, EpisodeRequest, EpisodeStatus,
     GrantRequest, KnowledgeUpdate, MemoryError, Provenance, QuotaPolicy, RelationRequest,
-    RememberRequest, RememberStatus, SearchOptions, StageOptions,
+    RememberRequest, RememberStatus, SearchMode, SearchOptions, StageOptions,
 };
 use chrono::{SecondsFormat, Utc};
 use serde_json::Value;
@@ -18,6 +18,19 @@ use common::{open_hub, temp_workspace};
 
 fn quota_exceeded<T: std::fmt::Debug>(result: Result<T, MemoryError>) -> bool {
     matches!(result, Err(MemoryError::QuotaExceeded(_)))
+}
+
+#[track_caller]
+fn hidden_namespace_denied<T: std::fmt::Debug>(result: Result<T, MemoryError>) {
+    match result {
+        Err(MemoryError::PermissionDenied(message)) => {
+            assert!(
+                !message.contains("beta"),
+                "denial leaked namespace: {message}"
+            );
+        }
+        other => panic!("expected a redacted PermissionDenied, got {other:?}"),
+    }
 }
 
 #[test]
@@ -332,6 +345,239 @@ fn memory_session_single_writes_respect_admission_while_reads_and_deletes_contin
 }
 
 #[test]
+fn scoped_errors_do_not_reveal_hidden_namespace_ownership() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.create_namespace("alpha").unwrap();
+    hub.create_namespace("beta").unwrap();
+    hub.create_namespace("visible").unwrap();
+    hub.remember(
+        RememberRequest::new("hidden doc", "facts")
+            .namespace("beta")
+            .doc_id("hidden_doc")
+            .vector(vec![0.1, 0.2]),
+    )
+    .unwrap();
+    hub.remember(
+        RememberRequest::new("readable other namespace", "facts")
+            .namespace("visible")
+            .doc_id("shared_doc"),
+    )
+    .unwrap();
+    hub.record_episode(
+        EpisodeRequest::new(1, "hidden cause")
+            .namespace("beta")
+            .episode_id("hidden_cause"),
+    )
+    .unwrap();
+    hub.record_episode(
+        EpisodeRequest::new(2, "hidden event")
+            .namespace("beta")
+            .episode_id("hidden_event"),
+    )
+    .unwrap();
+    hub.record_episode(
+        EpisodeRequest::new(3, "visible event")
+            .namespace("alpha")
+            .episode_id("visible_event"),
+    )
+    .unwrap();
+    hub.upsert_concept(ConceptRequest::new("hidden_concept", "Hidden").namespace("beta"))
+        .unwrap();
+    hub.upsert_concept(ConceptRequest::new("hidden_to", "Hidden To").namespace("beta"))
+        .unwrap();
+    hub.upsert_concept(ConceptRequest::new("visible_from", "Visible From").namespace("alpha"))
+        .unwrap();
+    hub.upsert_concept(ConceptRequest::new("visible_concept", "Visible").namespace("visible"))
+        .unwrap();
+    let grant = hub
+        .grant_capability(
+            GrantRequest::new("scoped-alpha")
+                .rights([AccessRight::Read, AccessRight::Write, AccessRight::Confirm])
+                .namespaces(["alpha", "visible"]),
+        )
+        .unwrap();
+    let mut session = hub.session(&grant.token).unwrap();
+
+    // 直接按 ID 访问隐藏对象：只给权限错误，不把真实 namespace 拼入正文。
+    hidden_namespace_denied(session.get("hidden_doc"));
+    hidden_namespace_denied(session.get_episode("hidden_event"));
+    hidden_namespace_denied(session.get_concept("hidden_concept"));
+    hidden_namespace_denied(session.remove("hidden_doc"));
+
+    // 全局唯一 ID 的占用探测也不能转成会泄露归属的 InvalidInput。
+    hidden_namespace_denied(
+        session.remember(
+            RememberRequest::new("forged collision", "facts")
+                .namespace("alpha")
+                .doc_id("hidden_doc"),
+        ),
+    );
+    hidden_namespace_denied(
+        session.record_episode(
+            EpisodeRequest::new(4, "forged collision")
+                .namespace("alpha")
+                .episode_id("hidden_event"),
+        ),
+    );
+    hidden_namespace_denied(
+        session.record_episode(
+            EpisodeRequest::new(5, "hidden causality")
+                .namespace("alpha")
+                .episode_id("new_alpha_event")
+                .caused_by("hidden_cause"),
+        ),
+    );
+    // 核心会 trim Episode ID / caused_by；隐藏归属预检必须使用同一个规范化值。
+    hidden_namespace_denied(
+        session.record_episode(
+            EpisodeRequest::new(51, "padded collision")
+                .namespace("alpha")
+                .episode_id("  hidden_event  "),
+        ),
+    );
+    hidden_namespace_denied(
+        session.record_episode(
+            EpisodeRequest::new(52, "padded causality")
+                .namespace("alpha")
+                .episode_id("new_alpha_event_2")
+                .caused_by("  hidden_cause  "),
+        ),
+    );
+    hidden_namespace_denied(session.correct_episode(
+        "visible_event",
+        EpisodeRequest::new(6, "hidden causality").caused_by("hidden_cause"),
+        "probe",
+        7,
+    ));
+    hidden_namespace_denied(
+        session.correct_episode(
+            "visible_event",
+            EpisodeRequest::new(61, "padded replacement")
+                .episode_id("  hidden_event  ")
+                .caused_by("  hidden_cause  "),
+            "padded probe",
+            8,
+        ),
+    );
+    hidden_namespace_denied(
+        session
+            .upsert_concept(ConceptRequest::new("hidden_concept", "Overwrite").namespace("alpha")),
+    );
+    hidden_namespace_denied(session.relate(RelationRequest::new(
+        "visible_from",
+        "hidden_to",
+        "uses",
+    )));
+
+    // 全局向量空间限制仍在，但维度不匹配不能借错误文本暴露隐藏文档的 ID 或维度。
+    let vector_search = session
+        .search(
+            "hidden",
+            &SearchOptions::default()
+                .mode(SearchMode::Vector)
+                .query_vector(vec![0.1]),
+        )
+        .unwrap_err();
+    assert!(matches!(&vector_search, MemoryError::InvalidInput(_)));
+    let vector_search = vector_search.to_string();
+    assert!(!vector_search.contains("hidden_doc"), "{vector_search}");
+    assert!(!vector_search.contains("维度 2"), "{vector_search}");
+    let vector_write = session
+        .remember(
+            RememberRequest::new("vector probe", "facts")
+                .namespace("alpha")
+                .doc_id("vector_probe")
+                .vector(vec![0.1]),
+        )
+        .unwrap_err();
+    assert!(matches!(&vector_write, MemoryError::InvalidInput(_)));
+    let vector_write = vector_write.to_string();
+    assert!(!vector_write.contains("hidden_doc"), "{vector_write}");
+    assert!(!vector_write.contains("维度 2"), "{vector_write}");
+    let vector_update = session
+        .update_metadata("shared_doc", KnowledgeUpdate::new().vector(vec![0.1]))
+        .unwrap_err();
+    assert!(matches!(&vector_update, MemoryError::InvalidInput(_)));
+    let vector_update = vector_update.to_string();
+    assert!(!vector_update.contains("hidden_doc"), "{vector_update}");
+    assert!(!vector_update.contains("维度 2"), "{vector_update}");
+
+    // 批次预检也必须拒绝，且不能留下第一项合法写入。
+    hidden_namespace_denied(session.write_batch(vec![
+        BatchWrite::Remember(
+            RememberRequest::new("must roll back", "facts")
+                .namespace("alpha")
+                .doc_id("batch_must_not_exist"),
+        ),
+        BatchWrite::Remember(
+            RememberRequest::new("hidden occupancy", "facts")
+                .namespace("alpha")
+                .doc_id("hidden_doc"),
+        ),
+    ]));
+    hidden_namespace_denied(session.write_batch(vec![
+            BatchWrite::Remember(
+                RememberRequest::new("must roll back too", "facts")
+                    .namespace("alpha")
+                    .doc_id("batch_must_not_exist_2"),
+            ),
+            BatchWrite::UpsertConcept(
+                ConceptRequest::new("hidden_concept", "Overwrite").namespace("alpha"),
+            ),
+        ]));
+    hidden_namespace_denied(session.write_batch(vec![
+        BatchWrite::Remember(
+            RememberRequest::new("must roll back three", "facts")
+                .namespace("alpha")
+                .doc_id("batch_must_not_exist_3"),
+        ),
+        BatchWrite::Relate(RelationRequest::new("visible_from", "hidden_to", "uses")),
+    ]));
+    hidden_namespace_denied(session.write_batch(vec![
+        BatchWrite::Remember(
+            RememberRequest::new("must roll back four", "facts")
+                .namespace("alpha")
+                .doc_id("batch_must_not_exist_4"),
+        ),
+        BatchWrite::RecordEpisode(
+            EpisodeRequest::new(8, "padded hidden collision")
+                .namespace("alpha")
+                .episode_id("  hidden_event  "),
+        ),
+    ]));
+
+    // 已授权的另一命名空间仍保持正常可见；隐藏对象和拒绝前的批内写入都未改变。
+    assert_eq!(
+        session
+            .get_concept("visible_concept")
+            .unwrap()
+            .unwrap()
+            .namespace,
+        "visible"
+    );
+    assert!(session.get("batch_must_not_exist").unwrap().is_none());
+    assert!(session.get("batch_must_not_exist_2").unwrap().is_none());
+    assert!(session.get("batch_must_not_exist_3").unwrap().is_none());
+    assert!(session.get("batch_must_not_exist_4").unwrap().is_none());
+    assert!(session.get("vector_probe").unwrap().is_none());
+    assert!(session.get_episode("new_alpha_event").unwrap().is_none());
+    assert!(session.get_episode("new_alpha_event_2").unwrap().is_none());
+    assert_eq!(
+        session.get("shared_doc").unwrap().unwrap().namespace,
+        "visible"
+    );
+    drop(session);
+    assert_eq!(hub.get_knowledge("hidden_doc").unwrap().namespace, "beta");
+    assert_eq!(hub.get_concept("hidden_concept").unwrap().name, "Hidden");
+    assert_eq!(
+        hub.get_episode("visible_event").unwrap().status,
+        EpisodeStatus::Active
+    );
+    assert_eq!(hub.list_relations(None).len(), 0);
+}
+
+#[test]
 fn clear_context_auto_snapshot_and_archival_growth_respect_admission() {
     let dir = temp_workspace();
     let mut hub = open_hub(&dir);
@@ -360,6 +606,36 @@ fn clear_context_auto_snapshot_and_archival_growth_respect_admission() {
     // 明确关闭自动快照时不增长，因此仍可清空上下文。
     assert!(hub.clear_context(Some(false)).unwrap() > 0);
     assert!(hub.context_text().is_empty());
+}
+
+#[test]
+fn write_batch_admission_is_checked_once_across_its_own_backup() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.remember(RememberRequest::new("seed before batch", "facts").doc_id("seed_before_batch"))
+        .unwrap();
+    let before = hub.workspace_usage().unwrap().total_bytes;
+    // 入口时低于门槛；只要为批事务复制目录备份，占用就会跨线。
+    hub.set_workspace_admission_bytes(Some(before + 1)).unwrap();
+
+    let report = hub
+        .write_batch(vec![
+            BatchWrite::Remember(RememberRequest::new("zebra comet", "facts").doc_id("batch_one")),
+            BatchWrite::Remember(
+                RememberRequest::new("quartz harbor", "facts").doc_id("batch_two"),
+            ),
+        ])
+        .unwrap();
+    assert_eq!(report.outcomes.len(), 2);
+    assert!(hub.get_knowledge("batch_one").is_some());
+    assert!(hub.get_knowledge("batch_two").is_some());
+    assert!(hub.workspace_usage().unwrap().total_bytes > before + 1);
+
+    // 批内的备份副本不触发二次准入；批结束后，下一次独立增长写仍被拒绝。
+    assert!(quota_exceeded(hub.remember(
+        RememberRequest::new("must wait after batch", "facts").doc_id("after_batch")
+    )));
+    assert!(hub.get_knowledge("after_batch").is_none());
 }
 
 fn episode_file_len(dir: &Path, episode_id: &str) -> u64 {

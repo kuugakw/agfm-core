@@ -1894,10 +1894,8 @@ impl KnowledgeStore {
             if let Some(existing) = &doc.vector {
                 if existing.len() != vector.len() {
                     return Err(MemoryError::InvalidInput(format!(
-                        "vector 维度 {} 与已有文档 {} 的外部向量维度 {} 不一致；同一 workspace 只能使用一个向量空间",
-                        vector.len(),
-                        doc.doc_id,
-                        existing.len()
+                        "vector 维度 {} 与 workspace 已有外部向量不一致；同一 workspace 只能使用一个向量空间",
+                        vector.len()
                     )));
                 }
             }

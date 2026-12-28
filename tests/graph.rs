@@ -843,7 +843,7 @@ fn graph_session_access_is_namespace_scoped() {
             .relate(RelationRequest::new("alpha-deploy", "alpha-new", "uses").weight(0.5))
             .unwrap();
         assert_eq!(link.namespace, "alpha");
-        // alpha 的写令牌不能把边接到 default 的概念上：跨命名空间关系被拒绝。
+        // alpha 的写令牌不能把边接到隐藏的 default 概念上：按脱敏越权拒绝，不泄露目标 namespace。
         let err = session
             .relate(RelationRequest::new(
                 "alpha-deploy",
@@ -851,7 +851,8 @@ fn graph_session_access_is_namespace_scoped() {
                 "uses",
             ))
             .unwrap_err();
-        assert!(matches!(err, MemoryError::InvalidInput(_)), "{err:?}");
+        assert!(matches!(err, MemoryError::PermissionDenied(_)), "{err:?}");
+        assert!(!err.to_string().contains("default"), "{err}");
         assert!(session.get_relation(&link.relation_id).unwrap().is_some());
         // 删概念会级联删除 alpha 内的新边。
         assert!(session.remove_concept("alpha-new").unwrap());

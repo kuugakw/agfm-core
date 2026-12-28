@@ -19,7 +19,7 @@
 | 仍基本同源 | `archival.rs`（完全一致）、`text.rs`（仅测试措辞不同）、`error.rs` / `model.rs`（core 只多了 `PermissionDenied` 与 lint 标注） | 无需动作 |
 | 分叉，但游戏线含**通用**修复 | `util.rs`、`lock.rs`、`staging.rs`、`context.rs`、`snapshot.rs`、`behavior.rs`、`decision.rs`、`doctor.rs`、`knowledge.rs`、`hub.rs` | **0.2.1 已回灌通用部分**（见 §2） |
 | 游戏线率先实现、已通用化到 core（**0.3.0–0.6.0 已发布**） | `checkpoint.rs`、`lifecycle.rs`、`episode.rs` / `consolidation.rs`、`graph.rs` | 0.6 已把 `checkpoint.rs` 通用化为全量记忆检查点 + 时间线分支 + 恢复事务（`src/checkpoint.rs`；不搬游戏回合 / 存档绑定，不含 `access/` 保护域）。`lifecycle.rs` 在 0.3、`episode.rs` / `consolidation.rs` 在 0.4、`graph.rs` 在 0.5 通用化；概念 / 关系带命名空间，知识 `concepts` 引用，有界加权多跳带路径 |
-| 游戏线独立包的通用化（0.7.0 发布 v1；0.8.0 发布 v6；0.8.1 为同 v6 补丁） | `protocol/`（`agfm-core-protocol` 0.8.1，`publish = false`） | 0.7 把 `bridge/` 的版本化 envelope / 稳定错误码思路抽象为宿主无关协议；0.8.0 随源码发布 v6，为 22 个命令、`protocol_version=6`、类型化 + JSON 入口，含 `write_batch`（知识 / Episode / 概念图写入与删除）、`quota_exceeded`、配额读写与 workspace 占用观测；Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄（开放权限内知识与 Episode 单条命令，及逐项预检的 `write_batch`；v6 图操作仅经该批次；0.8.1 起确认字段还需 `confirm`）；不搬游戏专属命令、不合并 bridge，也不让核心依赖协议包。见 [PROTOCOL](PROTOCOL.md) |
+| 游戏线独立包的通用化（0.7.0 发布 v1；0.8.0 发布 v6；0.8.2 为 v7 语义版本） | `protocol/`（`agfm-core-protocol` 0.8.2，`publish = false`） | 0.7 把 `bridge/` 的版本化 envelope / 稳定错误码思路抽象为宿主无关协议；0.8.0 随源码发布 v6，为 22 个命令、类型化 + JSON 入口，含 `write_batch`（知识 / Episode / 概念图写入与删除）、`quota_exceeded`、配额读写与 workspace 占用观测；0.8.2 的 v7 保持 22 个命令与字段，正式纳入 0.8.1 的确认字段权限收紧并脱敏隐藏命名空间 / 向量错误。Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄（开放权限内知识与 Episode 单条命令，及逐项预检的 `write_batch`；v6 图操作仅经该批次；0.8.1 起确认字段还需 `confirm`）；不搬游戏专属命令、不合并 bridge，也不让核心依赖协议包。见 [PROTOCOL](PROTOCOL.md) |
 | 游戏领域接入层（不进内核） | `game/*`、`bridge/` 的游戏适配部分 | 具体 NPC 人设、阵营声望、地点图数据、回合存档整合等是游戏宿主的领域层；独立仓库保留。其中的通用协议机制已在 0.7.0 单独抽象为 `agfm-core-protocol` |
 
 core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）、Episode / 显式巩固（0.4）、概念关系图（0.5）与检查点分支（0.6）目前不在游戏线里——它们是**通用的 OS 方向能力**，不是 core 专属；是否 / 何时对齐到游戏线按需求与成熟度决定。
@@ -101,8 +101,9 @@ core 先落地的 `access.rs`（0.2.0 保护域）、生命周期 / TTL（0.3）
   这些结构需要先设计通用时间 / 作用域 / 可见性，不能直接照搬游戏字段。
 - `lifecycle` 已在 0.3、`episode.rs` 与 `consolidation.rs` 已在 0.4、`graph.rs` 已在 0.5、`checkpoint.rs` 已在 0.6 通用化
   （均已随 0.3.0–0.6.0 发布：`src/lifecycle.rs`、`src/episode.rs`、`src/consolidation.rs`、`src/graph.rs`、`src/checkpoint.rs`）；
-0.7.0 发布独立 `agfm-core-protocol` v1（协议 crate 0.1.0）；0.8.0 发布 v6（协议 crate 0.8.0，`publish = false`）及配额 / 批事务 / poisoned 加固（不改变共享模块清单）；
-顺序见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6（0.3.0–0.8.0 与 0.8.1 补丁已发布）；
+0.7.0 发布独立 `agfm-core-protocol` v1（协议 crate 0.1.0）；0.8.0 发布 v6（协议 crate 0.8.0，`publish = false`）及配额 / 批事务 / poisoned 加固；
+0.8.1 补确认权 / 会话时效 / 门禁；0.8.2 将可观察语义收紧纳入 v7 并脱敏受限错误（不改变共享模块清单）；
+顺序见 [`OS_DIRECTION.md`](OS_DIRECTION.md) §6（0.3.0–0.8.0、0.8.1 与 0.8.2 补丁已发布）；
   `GameMemory` 等具体游戏接入形态留在游戏线。
 
 ## 3. 回灌约定（以后怎么保持同步）

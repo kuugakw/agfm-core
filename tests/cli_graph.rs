@@ -643,10 +643,12 @@ fn cli_graph_token_access_is_namespace_scoped() {
         "uses",
     ]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stdout_json(&out)["error"]
-        .as_str()
-        .unwrap()
-        .contains("同一个命名空间"));
+    let error = stdout_json(&out)["error"].as_str().unwrap().to_string();
+    assert!(error.contains("权限不足"), "{error}");
+    assert!(
+        !error.contains("default"),
+        "hidden namespace leaked: {error}"
+    );
 
     // default 的文档 / 关系 / 概念没有被越权操作改动。
     let out = agfm(&["-w", w, "--json", "knowledge", "get", &default_doc]);

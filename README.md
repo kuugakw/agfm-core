@@ -3,7 +3,7 @@
 [![tests](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml/badge.svg)](https://github.com/kuugakw/agfm-core/actions/workflows/tests.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.85.1%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-0.8.1-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.1)
+[![Release](https://img.shields.io/badge/release-0.8.2-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.2)
 [![crates.io](https://img.shields.io/crates/v/agfm-core.svg)](https://crates.io/crates/agfm-core)
 
 > 给**本地 / 离线 AI 应用与 Agent** 用的通用分层记忆引擎：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
@@ -17,13 +17,14 @@
 
 | 通道 | 版本 | 内容 |
 |---|---|---|
-| **最新发布** | **0.8.1**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.8.1) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.1) · tag `agfm-core-v0.8.1` · 磁盘 schema **6**、协议 v6。安全与一致性修订：确认权字段边界、会话过期重检、受限会话门禁、自动快照 / 归档准入与 Episode 更正配额原子性；同时带入发布后文档勘误。 |
-| 上一发布 | **0.8.0**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.8.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.0) · tag `agfm-core-v0.8.0` · 磁盘 schema **6**。资源配额与批量事务、固定窗口 passage 与持久索引、外部向量倒排、命名属性冲突诊断、协议 v6 与 C ABI 预览源码；不含 0.8.1 的安全与一致性修订。 |
+| **最新发布** | **0.8.2**（2026-12-28） | [crates.io](https://crates.io/crates/agfm-core/0.8.2) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.2) · tag `agfm-core-v0.8.2` · 磁盘 schema **6**、协议 **v7**。兼容性修正：把 0.8.1 的确认权语义收紧纳入新协议版本；隐藏命名空间错误脱敏与作用域错误映射；poisoned 早退 / 批事务二次准入 / staging 补偿失败隔离补强。 |
+| 上一发布 | **0.8.1**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.8.1) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.1) · tag `agfm-core-v0.8.1` · 磁盘 schema **6**、线协议 v6。确认权字段边界、会话过期重检、受限会话门禁、自动快照 / 归档准入与 Episode 更正配额原子性；不含 0.8.2 的协议版本与错误边界修正。 |
+| 较早发布 | **0.8.0**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.8.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.8.0) · tag `agfm-core-v0.8.0` · 磁盘 schema **6**。资源配额与批量事务、固定窗口 passage 与持久索引、外部向量倒排、命名属性冲突诊断、线协议 v6 与 C ABI 预览源码；不含 0.8.1 之后的安全与一致性修订。 |
 | 更早发布 | **0.7.0**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.7.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.7.0) · tag `agfm-core-v0.7.0` · 磁盘 schema **6**。引入独立可选宿主协议 v1。 |
 | 历史发布 | **0.2.1**（2026-12-27） | [crates.io](https://crates.io/crates/agfm-core/0.2.1) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.2.1) · 发布提交 `d2b3ee0` · 磁盘 schema **2**。包含保护域（0.2.0）与共同底座加固（0.2.1）。 |
 | 早期发布 | **0.1.0** | [crates.io](https://crates.io/crates/agfm-core/0.1.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.1.0) · 通用内核初版。 |
 
-从 crates.io 或 `agfm-core-v0.8.1` 标签安装得到的是 **0.8.1**；已发布版本是 0.1.0、0.2.1、0.3.0–0.8.1。**0.2.0 未单独发布**，它的保护域能力随 0.2.1 首次进入发布包。0.8.0 已收口全部此前标为 `main` 预览的 0.8 能力；0.8.1 在该版本上修复确认权与资源门禁缺口，没有新增功能层。
+从 crates.io 或 `agfm-core-v0.8.2` 标签安装得到的是 **0.8.2**；已发布版本是 0.1.0、0.2.1、0.3.0–0.8.2。**0.2.0 未单独发布**，它的保护域能力随 0.2.1 首次进入发布包。0.8.0 已收口全部此前标为 `main` 预览的 0.8 能力；0.8.1 修复确认权与资源门禁缺口；0.8.2 为这些可观察语义变化提升线协议版本并补齐错误 / 门禁边界，没有新增功能层。
 核心磁盘 schema 仍为 6：0.7.0 的 schema 6 workspace 无需迁移；0.6.0 起已声明 schema 6，0.2.x–0.5.x 二进制不能读写 schema 6。升级前请备份。迁移细节见 [运行与数据](docs/OPERATIONS.md)。
 
 ## 这是什么
@@ -56,11 +57,12 @@ MemoryHub（Rust 库 / agfm CLI）
 
 为什么这样取舍，见 [设计说明](docs/DESIGN.md) 与 [OS 方向](docs/OS_DIRECTION.md)。
 
-0.8.1 源码随附独立的 opt-in 宿主协议 crate `agfm-core-protocol` 0.8.1（`publish = false`，单向依赖本 crate，核心不反向依赖）：
+0.8.2 源码随附独立的 opt-in 宿主协议 crate `agfm-core-protocol` 0.8.2（`publish = false`，单向依赖本 crate，核心不反向依赖）：
 类型化 `EngineCommand` / `EngineReply` 与带 `protocol_version` 的 JSON envelope，稳定错误 `code`。见 [协议参考](docs/PROTOCOL.md)。
-协议当前为 **v6**：在 0.7.0 发布的 v1 基础上，v2 增加 `write_batch` 与 `quota_exceeded`；v3 增加 `get_quota` / `set_quota_policy`；
+协议当前为 **v7**：在 0.7.0 发布的 v1 基础上，v2 增加 `write_batch` 与 `quota_exceeded`；v3 增加 `get_quota` / `set_quota_policy`；
 v4 增加 `get_workspace_usage`；v5 为 `write_batch` 增加知识 / Episode 删除；v6 为 `write_batch` 增加概念图操作，
-并为检索增加 `required_tags` 与可选 passage 字段 / 响应（最终 22 个命令；旧版本请求被明确拒绝）。
+并为检索增加 `required_tags` 与可选 passage 字段 / 响应（最终 22 个命令）；v7 不新增命令或字段，正式纳入确认字段权限收紧、
+隐藏命名空间错误脱敏与作用域错误码变化，v1–v6 请求被明确拒绝。
 Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内的知识与 Episode 单条命令及 `write_batch`（v6 起
 该批次可含概念图操作），不暴露 `MemoryHub`，写 / 删批次逐项预检（含概念图）；宿主管理命令一律 `permission_denied`。
 需要非 Rust 宿主直接接入时，另有可选的 C ABI 预览 crate `agfm-core-ffi`（`protocol/ffi`，`publish = false`）：
@@ -68,7 +70,8 @@ Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内�
 [FFI 说明](https://github.com/kuugakw/agfm-core/blob/main/protocol/ffi/README.md)。
 0.8.0 增加显式写侧配额（知识 / Episode 计数、单条与合计字节、批量长度、运行时调整与可选策略持久化）、`write_batch`
 原子批量写 / 删事务、workspace 实际占用观测与高水位准入；检索增加有界 LRU、固定窗口 passage 与 CLI、可显式激活并自动维护的持久词频索引，以及外部向量非零维度倒排的精确累加。
-0.8.1 修复 0.8.0 的实现缺口：只有 `write` 的受限会话不能再通过请求字段自行声明已验证；已建 `MemorySession` 每步重检过期与撤销；单条会话写、自动快照和归档增长统一受 poisoned / 高水位门禁；`correct_episode` 在首写前预检两份最终记录的配额。见 [0.8.1 发布说明](docs/release-notes-agfm-core-v0.8.1.md)。
+0.8.1 修复 0.8.0 的实现缺口：只有 `write` 的受限会话不能再通过请求字段自行声明已验证；已建 `MemorySession` 每步重检过期与撤销；单条会话写、自动快照和归档增长统一受 poisoned / 高水位门禁；`correct_episode` 在首写前预检两份最终记录的配额。
+0.8.2 把上述可观察语义收紧正式纳入 **v7**，并封堵受限会话通过跨命名空间 ID / 向量维度错误探测隐藏信息；同时让 poisoned 早退返回值、批事务内二次高水位误拒和 staging 补偿失败状态都遵守既定契约。见 [0.8.2 发布说明](docs/release-notes-agfm-core-v0.8.2.md)。
 
 ## 快速开始
 
@@ -77,10 +80,10 @@ Rust 侧另有 `ScopedEngineMemory` 令牌作用域句柄：只开放权限内�
 ```toml
 # Cargo.toml
 [dependencies]
-agfm-core = "0.8.1"
+agfm-core = "0.8.2"
 
 # 或直接依赖 GitHub tag / 本地仓库：
-# agfm-core = { git = "https://github.com/kuugakw/agfm-core", tag = "agfm-core-v0.8.1" }
+# agfm-core = { git = "https://github.com/kuugakw/agfm-core", tag = "agfm-core-v0.8.2" }
 # agfm-core = { path = "../agfm-core" }
 ```
 
@@ -105,12 +108,12 @@ fn main() -> Result<(), agfm_core::MemoryError> {
 ```
 
 - 完整可运行示例：`cargo run --example demo`
-- 各层字段、完整的 Rust API 与边界：[使用手册](docs/USAGE.md)（0.2.1 对应第 1–9 节；0.3.0–0.8.0 的发布能力见第 10–14 节，0.8.1 的边界修正见对应小节）
+- 各层字段、完整的 Rust API 与边界：[使用手册](docs/USAGE.md)（0.2.1 对应第 1–9 节；0.3.0–0.8.0 的发布能力见第 10–14 节，0.8.1–0.8.2 的边界修正见对应小节）
 
 ### 作为命令行工具使用
 
 ```bash
-cargo install agfm-core --version 0.8.1 --locked
+cargo install agfm-core --version 0.8.2 --locked
 
 agfm -w project_001_memory stage action "打开设置页" --source app_loop
 agfm -w project_001_memory archive
@@ -135,8 +138,8 @@ agfm -w project_001_memory doctor
 | 生命周期与回收 | 重要度 / `pinned`、逻辑时钟衰减、TTL、不删除的软归档、强化复活 | **0.3.0 已发布** · [第 10 节](docs/USAGE.md) |
 | 通用事件记忆 | Episode 的参与者角色、直接因果、撤回 / 更正、显式巩固为知识 | **0.4.0 已发布** · [第 11 节](docs/USAGE.md) |
 | 概念关系图 | 概念 / 有类型权重关系、知识概念引用、最多 8 跳的加权联想 | **0.5.0 已发布** · [第 12 节](docs/USAGE.md) |
-| 宿主命令协议 | 独立 crate 的类型化命令 + JSON envelope；22 个写入→检索→检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测命令、稳定错误 `code`、可选令牌作用域句柄 | **0.8.1 随版提供 v6（协议 crate 0.8.1，publish=false）** · [协议参考](docs/PROTOCOL.md) |
-| 配额与批事务 | 显式写侧配额；`knowledge + episodes` 与概念关系图的原子批量写 / 删、`.agfm-batch-tx` 崩溃恢复；回滚成功后仅暴露批前 / 批后，poisoned 与高水位门禁覆盖会话、自动快照和归档增长 | **0.8.1 已发布** · [第 14 节](docs/USAGE.md) |
+| 宿主命令协议 | 独立 crate 的类型化命令 + JSON envelope；22 个写入→检索→检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测命令、稳定错误 `code`、可选令牌作用域句柄 | **0.8.2 随版提供 v7（协议 crate 0.8.2，publish=false；v6 请求拒绝）** · [协议参考](docs/PROTOCOL.md) |
+| 配额与批事务 | 显式写侧配额；`knowledge + episodes` 与概念关系图的原子批量写 / 删、`.agfm-batch-tx` 崩溃恢复；回滚成功后仅暴露批前 / 批后，poisoned、高水位和错误文本边界覆盖受限会话 | **0.8.2 已发布** · [第 14 节](docs/USAGE.md) |
 
 ## 文档
 
@@ -144,14 +147,14 @@ agfm -w project_001_memory doctor
 
 | 文档 | 什么时候看 |
 |---|---|
-| [使用手册](docs/USAGE.md) | 查某一层的行为、字段、Rust API 与边界；0.2.1 至 0.8.1 的发布能力与修正均已标注 |
+| [使用手册](docs/USAGE.md) | 查某一层的行为、字段、Rust API 与边界；0.2.1 至 0.8.2 的发布能力与修正均已标注 |
 | [协议参考](docs/PROTOCOL.md) | 非 Rust / 跨语言宿主：版本化 JSON 命令信封、命令字段、稳定错误码与版本升级约定 |
 | [CLI 参考](docs/CLI.md) | 安装 `agfm`、查命令 / 参数 / 退出码、令牌与 JSON 约定 |
 | [运行与数据](docs/OPERATIONS.md) | 配置、目录布局、持久化保证、体检、schema 升级与兼容、测试门禁 |
 | [设计说明](docs/DESIGN.md) | 架构、关键设计决策、不变量、测试策略与开放问题 |
 | [OS 方向](docs/OS_DIRECTION.md) | 为什么按当前顺序做、已吸收的机制与路线图 |
 | [共同底座](docs/SHARED_CORE.md) | 与游戏线共享的模块、0.2.1 回灌清单与同步约定 |
-| [CHANGELOG](CHANGELOG.md) · [0.8.1 发布说明](docs/release-notes-agfm-core-v0.8.1.md) · [0.8.0 发布说明](docs/release-notes-agfm-core-v0.8.0.md) | 版本变化与升级说明 |
+| [CHANGELOG](CHANGELOG.md) · [0.8.2 发布说明](docs/release-notes-agfm-core-v0.8.2.md) · [0.8.1 发布说明](docs/release-notes-agfm-core-v0.8.1.md) · [0.8.0 发布说明](docs/release-notes-agfm-core-v0.8.0.md) | 版本变化与升级说明 |
 
 ## 兼容与边界
 
@@ -172,7 +175,7 @@ cargo run --example demo
 cargo run --release --example retrieval_bench   # 可重复的检索冒烟基准，见运行说明
 ```
 
-主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 267 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
+主要面向 Windows（`x86_64-pc-windows-msvc`）；CI 固定 Rust 1.85.1，当前 workspace 有 270 项测试。README / 协议 / 使用手册 / 运行数据中的 Rust 代码块已纳入文档编译测试。详见 [运行与数据](docs/OPERATIONS.md) 与 [设计说明](docs/DESIGN.md) 的测试章节。
 
 - 来源与致谢：本仓库 Python 原型、同作者的 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory)。
 - 依赖：`serde` / `serde_json`、`chrono`、`clap`、`thiserror`、`sha2`、`crc32fast`、`unicode-normalization`、`fs4`、`getrandom`。

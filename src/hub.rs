@@ -16,7 +16,7 @@
 //! 打开 workspace 时会获取操作系统级独占文件锁；同一个 workspace 只允许一个
 //! `MemoryHub` 实例（同进程 / 跨进程都会得到 [`MemoryError::Locked`]）。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -388,6 +388,8 @@ pub struct MemoryHub {
     poisoned: Option<String>,
     /// 图关联结果的三层联查缓存；键含图与知识的变更代次，任一边写入都会自动失配。
     association_cache: RefCell<AssociationCache>,
+    /// `write_batch` 的入口准入通过后，其目录备份与批内逐项写不得再次测量同一个门槛。
+    workspace_admission_deferred: Cell<bool>,
 }
 
 struct LoadedStores {
@@ -557,6 +559,7 @@ impl MemoryHub {
             access,
             poisoned: None,
             association_cache: RefCell::new(AssociationCache::new(association_cache_entries)),
+            workspace_admission_deferred: Cell::new(false),
         })
     }
 
@@ -586,6 +589,9 @@ impl MemoryHub {
 
     /// 可选的高水位准入闸门：在可能增长磁盘的操作前重新测量 workspace。
     pub(crate) fn ensure_workspace_admission(&self) -> Result<()> {
+        if self.workspace_admission_deferred.get() {
+            return Ok(());
+        }
         let Some(limit) = self.config.workspace_admission_bytes else {
             return Ok(());
         };
@@ -648,9 +654,12 @@ impl MemoryHub {
             // 让调用方看到的 Err 不会留下一条以后会被再次重试的“幽灵记录”。
             return match self.staging.rollback_last() {
                 Ok(()) => Err(context_err),
-                Err(rollback_err) => Err(MemoryError::Io(std::io::Error::other(format!(
-                    "上下文写入失败（{context_err}），且回滚临时流水失败（{rollback_err}）"
-                )))),
+                Err(rollback_err) => {
+                    let message = format!(
+                        "上下文写入失败（{context_err}），且回滚临时流水失败（{rollback_err}）；临时流水可能保留未进入上下文的记录，必须丢弃句柄并重新打开检查"
+                    );
+                    Err(self.poison(message))
+                }
             };
         }
         Ok(record)
@@ -1621,6 +1630,7 @@ impl MemoryHub {
             self.ensure_workspace_admission()?;
         }
         let mut transaction = BatchTransaction::prepare(&self.workspace)?;
+        let previous_admission = self.workspace_admission_deferred.replace(true);
         let result = (|| -> Result<Vec<BatchOutcome>> {
             let mut outcomes = Vec::with_capacity(writes.len());
             for write in writes {
@@ -1658,6 +1668,7 @@ impl MemoryHub {
             }
             Ok(outcomes)
         })();
+        self.workspace_admission_deferred.set(previous_admission);
         let outcomes = match result {
             Ok(outcomes) => outcomes,
             Err(error) => return Err(self.rollback_write_batch(transaction, error)),
@@ -2248,5 +2259,37 @@ mod poison_tests {
         let reopened = MemoryHub::open(dir.path()).unwrap();
         assert!(reopened.poisoned_reason().is_none());
         assert!(reopened.get_knowledge("keep").is_some());
+    }
+
+    #[test]
+    fn failed_staging_compensation_poisons_hub() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut hub = MemoryHub::open(dir.path()).unwrap();
+        let context_path = dir.path().join("context_state.json");
+        fs::create_dir(&context_path).unwrap();
+        hub.staging.fail_next_rollback_for_test();
+
+        let error = hub
+            .stage_action("上下文失败后也无法回滚", StageOptions::default())
+            .unwrap_err();
+        assert!(matches!(&error, MemoryError::Io(_)));
+        assert!(error.to_string().contains("回滚临时流水失败"));
+        assert!(hub
+            .poisoned_reason()
+            .is_some_and(|reason| reason.contains("回滚临时流水失败")));
+        // 注入的失败保留了已经追加的流水行；在重新打开前必须先停止所有变更。
+        assert_eq!(hub.read_all_staging().unwrap().len(), 1);
+        assert!(matches!(
+            hub.stage_action("不得继续写入", StageOptions::default()),
+            Err(MemoryError::Io(_))
+        ));
+        assert_eq!(hub.read_all_staging().unwrap().len(), 1);
+        drop(hub);
+        fs::remove_dir(&context_path).unwrap();
+
+        let reopened = MemoryHub::open(dir.path()).unwrap();
+        assert!(reopened.poisoned_reason().is_none());
+        // 未进入上下文的行不会因重开凭空消失；它仍可被诊断和显式清理，而不是被静默当作成功记录。
+        assert_eq!(reopened.read_all_staging().unwrap().len(), 1);
     }
 }

@@ -79,7 +79,7 @@ def main() -> None:
     lib.agfm_string_free.argtypes = [ctypes.c_void_p]
     lib.agfm_string_free.restype = None
 
-    assert lib.agfm_protocol_version() == 6
+    assert lib.agfm_protocol_version() == 7
     with tempfile.TemporaryDirectory(prefix="agfm-ctypes-") as workspace:
         path = workspace.encode("utf-8")
         error = ctypes.c_void_p()
@@ -87,13 +87,13 @@ def main() -> None:
         assert engine and not error.value, take_error(lib, error.value) if error.value else None
         try:
             length = ctypes.c_size_t(0)
-            request = json.dumps({"protocol_version": 6, "op": "status"}).encode("utf-8")
+            request = json.dumps({"protocol_version": 7, "op": "status"}).encode("utf-8")
             reply = lib.agfm_engine_execute_json(engine, request, ctypes.byref(length))
             data = take_string(lib, reply, length.value)
             envelope = json.loads(data)
             assert envelope["ok"] is True and length.value == len(data), envelope
             remember = json.dumps({
-                "protocol_version": 6,
+                "protocol_version": 7,
                 "op": "remember",
                 "params": {
                     "text": "alpha 默认端口是 7000",
@@ -106,7 +106,7 @@ def main() -> None:
             remembered = json.loads(take_string(lib, reply, length.value))
             assert remembered["ok"] is True, remembered
             passage_request = json.dumps({
-                "protocol_version": 6,
+                "protocol_version": 7,
                 "op": "recall",
                 "params": {
                     "query": "默认端口",
@@ -148,7 +148,7 @@ def main() -> None:
         assert bad_token_text
 
         print(
-            "ctypes smoke OK: protocol_version=6, status_bytes="
+        "ctypes smoke OK: protocol_version=7, status_bytes="
             f"{length.value}, busy_error_bytes={len(busy_text.encode('utf-8'))}, "
             f"bad_token_error_bytes={len(bad_token_text.encode('utf-8'))}"
         )

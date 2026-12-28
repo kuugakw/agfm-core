@@ -8,7 +8,7 @@
 
 | 函数 | 作用 |
 |---|---|
-| `agfm_protocol_version()` | 返回当前线协议版本（`6`）；不等于 ABI 版本 |
+| `agfm_protocol_version()` | 返回当前线协议版本（`7`）；不等于 ABI 版本 |
 | `agfm_engine_open(path, out_error)` | 打开全权 `EngineMemory` |
 | `agfm_scoped_engine_open(path, token, out_error)` | 打开令牌作用域 `ScopedEngineMemory` |
 | `agfm_engine_execute_json(engine, request, out_len)` | 提交一个协议 JSON 请求，返回协议 JSON 响应 |
@@ -75,7 +75,7 @@ if (!engine) {
 size_t len = 0;
 char *reply = agfm_engine_execute_json(
     engine,
-    "{\"protocol_version\":6,\"op\":\"status\"}",
+    "{\"protocol_version\":7,\"op\":\"status\"}",
     &len
 );
 /* reply is a NUL-terminated JSON object; len excludes the NUL */

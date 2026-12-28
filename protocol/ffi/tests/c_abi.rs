@@ -38,7 +38,7 @@ unsafe fn execute(engine: *mut agfm_core_ffi::AgfmEngine, request: &str) -> Valu
 fn c_abi_full_handle_executes_json_and_releases_resources() {
     let dir = tempfile::tempdir().unwrap();
     let path = CString::new(dir.path().to_str().unwrap()).unwrap();
-    assert_eq!(agfm_protocol_version(), 6);
+    assert_eq!(agfm_protocol_version(), 7);
 
     let mut error = ptr::null_mut();
     let engine = unsafe { agfm_engine_open(path.as_ptr(), &mut error) };
@@ -55,7 +55,7 @@ fn c_abi_full_handle_executes_json_and_releases_resources() {
     let status = unsafe {
         execute(
             engine,
-            &json!({"protocol_version": 6, "op": "status"}).to_string(),
+            &json!({"protocol_version": 7, "op": "status"}).to_string(),
         )
     };
     assert_eq!(status["ok"], true, "status={status}");
@@ -107,14 +107,14 @@ fn c_abi_scoped_handle_checks_token_and_rejects_host_commands() {
     let listed = unsafe {
         execute(
             engine,
-            &json!({"protocol_version": 6, "op": "list_knowledge"}).to_string(),
+            &json!({"protocol_version": 7, "op": "list_knowledge"}).to_string(),
         )
     };
     assert_eq!(listed["ok"], true, "listed={listed}");
     let denied = unsafe {
         execute(
             engine,
-            &json!({"protocol_version": 6, "op": "status"}).to_string(),
+            &json!({"protocol_version": 7, "op": "status"}).to_string(),
         )
     };
     assert_eq!(denied["ok"], false, "denied={denied}");

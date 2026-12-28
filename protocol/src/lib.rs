@@ -23,15 +23,16 @@ use agfm_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前 JSON 线协议版本（v6）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
+/// 当前 JSON 线协议版本（v7）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
 ///
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
 /// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测；
 /// v4 增加 `get_workspace_usage`，读取整个 workspace 的只读占用快照；v5 为 `write_batch` 增加删除知识 / Episode 的操作；
 /// v6 为 `write_batch` 增加概念图操作（概念 upsert / 删除、关系 relate / unrelate），并为检索增加
 /// `required_tags` 与可选 passage 参数 / 响应字段。
+/// v7 不新增命令 / 字段，正式纳入确认字段权限收紧、隐藏命名空间错误脱敏与作用域错误映射。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// 引擎边界的稳定错误码；适合程序分支。`message` 只供日志 / 人读，不保证跨版本稳定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1334,7 +1335,8 @@ impl EngineMemory {
 /// `remember` / `recall` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` /
 /// `record_episode` / `search_episodes`，以及逐项预检的 `write_batch`。每次执行都通过核心
 /// [`agfm_core::MemorySession`] 重新校验权利与命名空间，保留核心的审计与隐藏计数语义；协议结果只返回允许的
-/// 命中，不暴露 `hidden`。批次预检覆盖每项知识、Episode 与概念图写入 / 删除 / 关系操作；整批预检失败时不会进入
+/// 命中，不暴露 `hidden`。范围外错误不包含隐藏命名空间；跨命名空间 ID / 因果 / 关系端点冲突若由隐藏命名空间占用，
+/// 返回脱敏 `permission_denied`；向量维度错误不含隐藏文档或维度。批次预检覆盖每项知识、Episode 与概念图写入 / 删除 / 关系操作；整批预检失败时不会进入
 /// 核心事务或产生部分写入。v6 的图 batch 经此受限句柄时由核心 `MemorySession::write_batch` 逐项按概念所属命名空间
 /// 或关系起点检查写权限，权限内的图批次可提交，越权批次在写盘前整批返回 `permission_denied`。
 ///

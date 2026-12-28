@@ -1,16 +1,16 @@
 # AGFM Core CLI 参考
 
-> 面向使用者。本文是 `agfm` 命令行在 **0.8.1** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
+> 面向使用者。本文是 `agfm` 命令行在 **0.8.2** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
 > 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
 > [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
 
-**状态约定**：0.2.1 是历史发布；0.3.0–0.8.1 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检，受限协议调用的确认字段规则见协议参考。
+**状态约定**：0.2.1 是历史发布；0.3.0–0.8.2 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检。0.8.2 不新增 CLI 命令 / 参数，将宿主线协议提升为 v7 并脱敏受限错误正文；旧 JSON 客户端需改用 `protocol_version: 7`，协议迁移见协议参考。
 
 ## 安装
 
 ```bash
-# 从 crates.io 安装 v0.8.1（仓库根目录也可用 cargo install --path .）
-cargo install agfm-core --version 0.8.1 --locked
+# 从 crates.io 安装 v0.8.2（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.8.2 --locked
 ```
 
 默认 workspace 是当前目录下的 `agfm_core_data/`。`-w / --workspace` 可放在子命令前后，也可用环境变量

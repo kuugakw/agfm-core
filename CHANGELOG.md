@@ -1,7 +1,41 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。最新发布版本是 **0.8.1**（2026-12-27，crates.io / GitHub Release `agfm-core-v0.8.1`）。
+> 按时间倒序记录全部变化。最新发布版本是 **0.8.2**（2026-12-28，crates.io / GitHub Release `agfm-core-v0.8.2`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
+
+## agfm-core 0.8.2 — 2026-12-28 · 协议 v7 与受限作用域错误边界
+
+0.8.1 之后的兼容性与边界补丁；核心与随源码协议 crate 为 0.8.2，FFI 预览仍 0.1.0，磁盘 schema 仍 6。
+面向升级用户的说明见 [0.8.2 发布说明](docs/release-notes-agfm-core-v0.8.2.md)。
+
+### 修复
+
+- **协议版本提升到 v7**：0.8.1 已让只持 `write` 的受限会话提交 `verified=true` / `provenance=user` /
+  `source=user-confirmed` 从成功变为 `permission_denied`，却保留 `PROTOCOL_VERSION=6`，违反“命令语义变化必升协议版本”的契约。
+  0.8.2 将当前协议设为 **v7**，不新增字段或命令；`agfm_protocol_version()` / 响应信封报告 7，v1–v6 请求明确拒绝。
+  FFI 头文件 / smoke、协议测试和所有当前文档示例同步；核心 Rust 公开签名与磁盘格式不变。
+- **隐藏命名空间名称 / 归属脱敏**：`MemorySession` 对范围外命名空间的 `PermissionDenied` 正文不再包含真实 namespace（审计仍保留）；
+  全局唯一的文档 / Episode ID、`caused_by`、概念 ID / 关系端点若由隐藏命名空间占用，返回正文脱敏的 `permission_denied`
+  而不是核心泄露归属的 `invalid_input`。覆盖单条写、强化 / 确认读取、Episode 记录 / 更正、图操作与 `write_batch` 的逐项预检，
+  批次拒绝不留任何写入；令牌本就有权看到的另一命名空间仍保留正常 `InvalidInput` 诊断。
+- **向量维度错误去标识化**：全局维度的 `InvalidInput` 只保留“请求维度”与通用冲突说明，不再拼接已有 `doc_id` 或现有维度，
+  防止受限检索 / 写入 / 更新借错误文本探测隐藏文档。全局单向量空间限制不变。
+- **poisoned 早退路径 fail-stop**：`MemorySession` 所有变更方法在查目标前先 `ensure_usable`；poisoned 后目标不存在的
+  confirm / 更新 / 强化 / 删除 / Episode / 图变更也返回 poisoned `Io`，不再返回 `NotFound` 或成功的 `removed:false`。
+- **批事务不再被自身备份触发的二次准入拒绝**：`write_batch` 只在复制备份之前检查一次 workspace 高水位，事务内的嵌套写到 Store
+  不再重测同一入口门槛，因此入口已通过的单次批可跨线；`QuotaPolicy`、回滚 / 重载、批后下一次独立增长写的拒绝与纯删除批不变。
+- **staging 补偿失败 poisoned**：`stage` 在上下文写失败后的 staging 回滚本身失败时进入 poisoned，返回包含两项失败原因的 `Io`，
+  阻止继续变更；未进入上下文的流水行如实保留供检查 / 显式清理，重开不会自动猜测删除。普通回滚成功仍返回原上下文错误且不 poisoned。
+- **文档复核修正**：清除 DESIGN 中“原生会话不逐条查过期”“严格信封互斥解析”等 0.8.0 残留，并写明 poisoned 早退、
+  批备份准入与 staging 补偿的上述边界。
+
+### 验证
+
+- Windows + Rust 1.100.1：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+  `cargo test --workspace --locked` **270** 项通过：62 单元、184 项 core 集成、10 项协议集成、2 项 FFI 集成、12 项文档测试。
+  另做 demo、FFI DLL 的 Python ctypes smoke、cargo package 与文档链接检查；CI 为 `windows-latest` + Rust 1.85.1。
+- 新增 staging 补偿失败单元测试 1 项与批事务备份跨线、隐藏命名空间 / 向量错误脱敏的集成测试 2 项；扩展现有 poisoned 与协议
+  作用域测试。0.8.0 / 0.8.1 的发布说明继续保留当时事实，其中 0.8.0 的历史缺口与 0.8.1 的 v6 选择由本版接替。
 
 ## agfm-core 0.8.1 — 2026-12-27 · 确认权、会话门禁与配额原子性修正
 
