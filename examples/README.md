@@ -6,7 +6,7 @@
 | 示例 | 回答什么问题 | 不应拿来做什么 |
 |---|---|---|
 | `demo.rs` | 一个完整的读写、检索、Episode、图、快照等流程怎样串起来 | 不是生产接入模板，不覆盖每个安全边界 |
-| `memory_quality.rs` | 当前 0.11.0 预览在固定长期记忆语料上的回归不变量是否仍成立 | 不是语义质量裁判、排行榜或生产 SLA |
+| `memory_quality.rs` | 当前 0.11.0 在固定长期记忆语料上的回归不变量是否仍成立 | 不是语义质量裁判、排行榜或生产 SLA |
 | `retrieval_bench.rs` | 合成语料下三种本地检索模式的延迟量级 | 不是真实语料吞吐、持续压测或固定性能承诺 |
 
 ## demo
@@ -24,13 +24,13 @@ cargo run --example demo --locked
 cargo run --example memory_quality --locked -- --json
 ```
 
-这是 **0.11.0 未发布预览**的固定语料基准，契约版本 `agfm-memory-quality-v1`。它创建随机命名的空临时目录，通过公开 API 写入时间主张、噪声、
+这是 **0.11.0** 的固定语料基准，契约版本 `agfm-memory-quality-v1`。它创建随机命名的空临时目录，通过公开 API 写入时间主张、噪声、
 权威事实、未验证模型投毒和 Episode 更正场景，再做带 / 不带时间点的检索、证据回忆与维护重试。结束后删除自己的临时目录，不读取真实 workspace。
 失败时退出码为 1；不带 `--json` 输出简短指标。
 
 健康基线不是“零遗漏”：固定语料有一个故意未记录的探针，健康时 `correct_injections=4 / expected_fact_checks=5 / omissions=1`。
 过时复用、更正后复发、投毒排在可信事实之前都应保持 0。`noise_rate_bps=6667` 是固定语料中 8/12 个注入项为无关项的真实观测，不应隐藏。
-完整解释见[质量基准](../docs/preview-agfm-core-v0.11.0.md#3-可重复的记忆质量基准)。
+完整解释见[质量基准](../docs/release-notes-agfm-core-v0.11.0.md#3-可重复的记忆质量基准)。
 
 ## retrieval_bench
 

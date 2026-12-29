@@ -1,14 +1,13 @@
 # AGFM Core CLI 参考
 
-> 适用于 `agfm`。行为以 `agfm <command> --help` 和[使用手册](USAGE.md)为准；本文按任务组织命令，不再按版本回顾。
-> 最新可用安装版是 **0.10.0**；标 **0.11.0 预览**的内容只在本地源码，未发布。0.11.0 的完整示例见[预览指南](preview-agfm-core-v0.11.0.md)。
+> 适用于 `agfm` 0.11.0（2026-12-29 发布）。行为以 `agfm <command> --help` 和[使用手册](USAGE.md)为准；本文按任务组织命令，不再按版本回顾。
+> 0.11.0 的完整任务示例、升级与限制见[发布说明](release-notes-agfm-core-v0.11.0.md)。
 
 ## 安装与全局约定
 
 ```bash
-# 已发布稳定版；未发布的 0.11.0 不要用 --version 0.11.0 从注册表安装
-cargo install agfm-core --version 0.10.0 --locked
-# 本地源码预览：cargo build --locked --bin agfm，然后使用 target/debug/agfm（Windows 为 agfm.exe）
+# 从 crates.io 安装 0.11.0；也可从仓库根 cargo build --locked --bin agfm（target/debug/agfm）
+cargo install agfm-core --version 0.11.0 --locked
 ```
 
 ```text
@@ -55,13 +54,13 @@ agfm remember TEXT --category ops [--doc-id ID] [--namespace NS] [--source S]
   [--provenance model|user|authored] [--verified] [--confidence 0.8] [--tag TAG]...
   [--concept ID]... [--confirm] [--importance 1..5] [--pinned]
   [--ttl N] [--last-reinforced-at N]
-# 0.11.0 预览参数：
+# 主张时间参数（0.11.0 新增）：
   [--claim-key KEY] [--valid-from N] [--valid-until N] [--supersedes DOC_ID]
 ```
 
 默认写入未确认的模型自述。同命名空间 / 同分类的相似或同 `doc_id` 改写返回需确认（退出码 3），检查差异后加 `--confirm` 才覆盖；旧正文进入修订。
 `--doc-id` 已存在且同文为 unchanged。`--claim-key` 是宿主任命的单值槽位；新版本用 `--supersedes` 指向当前链尾且必须有 `--valid-from`，
-不再额外要求 `--confirm` 绕过相似闸门。区间左闭右开，`valid_from/valid_until` 都省略表示无界。详见[预览指南的时间规则](preview-agfm-core-v0.11.0.md#1-主张级时间语义)。
+不再额外要求 `--confirm` 绕过相似闸门。区间左闭右开，`valid_from/valid_until` 都省略表示无界。详见[发布说明的时间规则](release-notes-agfm-core-v0.11.0.md#1-主张级时间语义)。
 
 | 命令 | 作用 |
 |---|---|
@@ -70,7 +69,7 @@ agfm remember TEXT --category ops [--doc-id ID] [--namespace NS] [--source S]
 | `knowledge confirm DOC_ID` | 设为 verified=true、provenance=user、来源用户确认；已确认是幂等 |
 | `knowledge update DOC_ID [选项]` | 只改元数据，不改正文；不传保持原值。选项见下 |
 | `knowledge reinforce DOC_ID --now N` | 重要度 +1、强化次数 +1、刷新锚点 / 续 TTL、归档则复活 |
-| `knowledge remove DOC_ID` | 单条硬删除；不会做预览版 `erase` 的副本 / 引用级联 |
+| `knowledge remove DOC_ID` | 单条硬删除；不会做 0.11.0 `erase` 的副本 / 引用级联 |
 | `knowledge build-passage-index [--passage-chars N] [--passage-overlap N]` | 宿主命令：显式预构建派生 passage 缓存；不接受令牌 |
 
 `knowledge update` 选项：`--category / --source / --provenance / --verified true|false / --confidence / --clear-confidence /
@@ -89,7 +88,7 @@ agfm passage QUERY [--top-k N] [--category C] [--namespace NS] [--tag TAG]...
 
 - `recall` 默认 hybrid；`--passages` 或独立 `passage` 只做 BM25 固定字符窗口检索，返回带原文及字节偏移的 `PassageHit`；`--top-k` 在窗口模式限窗口数。
 - 多个 `--tag` 是 AND，trim 后大小写敏感精确匹配。受限令牌只返回可读命名空间；`recall` 的带令牌 JSON 为 `{hits, hidden}`，`passage` 不报 hidden。
-- `--as-of N` 是 0.11.0 预览：只取该逻辑时刻有效且未被已生效取代遮蔽的知识 / passage。无它时当前 `recall` 隐藏已被取代旧版。
+- `--as-of N` 是 0.11.0 新增参数：只取该逻辑时刻有效且未被已生效取代遮蔽的知识 / passage。无它时当前 `recall` 隐藏已被取代旧版。
 - `build-passage-index` 产生的缓存是派生词频，不改变命中正文语义；不存在 / 损坏会自动回退内存构建。
 
 ```bash
@@ -100,7 +99,7 @@ agfm evidence QUERY --token-budget N [--top-k 12] [--candidate-limit 32]
 ```
 
 `evidence` 只读地从知识 / passage / Active Episode / 图关联取候选，在近似 token 预算内贪心装入。`--json` 输出 `EvidencePack`；人类模式显示理由、
-分数分解、引用与图路径。它不调用模型、不保证最优；预算只估算正文，真实模型 tokenizer 需宿主留余量。`--as-of` 为 0.11.0 预览，不改变 Episode 通道。
+分数分解、引用与图路径。它不调用模型、不保证最优；预算只估算正文，真实模型 tokenizer 需宿主留余量。`--as-of` 为 0.11.0 新增，不改变 Episode 通道。
 
 ## Episode 与概念图
 
@@ -139,9 +138,9 @@ agfm graph associate QUERY [--seed CONCEPT_ID]... [--max-hops 2] [--top-k 10]
 agfm lifecycle NOW --stale-after N [--archive-at-or-below 1] [--keep-expired] [--apply]
 agfm derived audit
 agfm derived quarantine
-agfm timeline CLAIM_KEY [--namespace default]                          # 0.11.0 预览
-agfm maintain --policy FILE                                            # 0.11.0 预览
-agfm erase DOC_ID                                                      # 0.11.0 预览，不可逆
+agfm timeline CLAIM_KEY [--namespace default]                          # 0.11.0 新增
+agfm maintain --policy FILE                                            # 0.11.0 新增
+agfm erase DOC_ID                                                      # 0.11.0 新增，不可逆
 ```
 
 - `lifecycle` **默认只预览**；`--apply` 才把衰减 / TTL 到期候选软归档（不删除，可 `knowledge reinforce` 复活）。`--archive-at-or-below 0` 关闭衰减归档；
@@ -150,10 +149,10 @@ agfm erase DOC_ID                                                      # 0.11.0 
   保留正文 / 证据，幂等可重试。两者都不修补证据、不自动传播更正，宿主命令。
 - `timeline` 返回某命名空间槽位全部版本（含归档 / 已取代），旧到新；`--json` 是 `ClaimTimelineEntry` 数组，不按时间过滤。只读但只开放全权宿主句柄。
 - `maintain --policy FILE` 读取完整 `MaintenancePolicy` JSON，在一次调用中按固定顺序执行启用的派生隔离 → Episode 巩固 → 生命周期软归档。
-  只给 lifecycle 的策略例见[预览指南](preview-agfm-core-v0.11.0.md#2-显式确定性维护)。步骤间无全局事务，失败可重试；不后台运行、不调模型、不自动确认冲突。
+  只给 lifecycle 的策略例见[发布说明](release-notes-agfm-core-v0.11.0.md#2-显式确定性维护)。步骤间无全局事务，失败可重试；不后台运行、不调模型、不自动确认冲突。
 - `erase DOC_ID` **不可逆**：删活知识、移除其它知识的证据引用、清空指向它的 `supersedes`；命中快照 / 检查点 / staging / archival / 审计 / 上下文 /
   Episode / 图 / workflow 时整份或整类清除，可能影响无关记忆。报告列出每项数量与 `residual_files`。`verified_clean=false` 仍有报告但退出码 **3**；
-  未知残留需宿主清除后再运行。不控制 workspace 外的备份 / 导出 / 系统日志。详见[擦除边界](preview-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
+  未知残留需宿主清除后再运行。不控制 workspace 外的备份 / 导出 / 系统日志。详见[擦除边界](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
 ## 检查点与分支
 
@@ -217,7 +216,7 @@ agfm -w data episode correct deploy-day "部署改到周四" --occurred-at 11 --
 agfm -w data derived audit
 agfm -w data derived quarantine
 
-# 0.11.0 预览：新版本取代旧版本，读历史与当前
+# 0.11.0：新版本取代旧版本，读历史与当前
 agfm -w data remember "默认端口 8443" --category ops --doc-id port-v2 --claim-key service.port --valid-from 20 --supersedes port
 agfm -w data timeline service.port
 agfm -w data recall "默认端口" --mode bm25 --as-of 25

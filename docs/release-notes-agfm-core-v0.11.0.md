@@ -1,36 +1,35 @@
-# AGFM Core 0.11.0 预览指南
+# AGFM Core 0.11.0 发布说明
 
-> **状态：开发中，尚未发布。** 本地源码的 Cargo 版本是 `0.11.0`，磁盘 schema 是 **7**，线协议是 **v10**。
-> 没有版本 tag、没有 crates.io 发布、没有 GitHub Release。只有在维护者明确说“发”之后才执行发布。
-> 本文是预览版使用说明，不是已经可从注册表安装的版本公告。
+> **状态：已发布（2026-12-29）。** 核心 Cargo 版本是 `0.11.0`，磁盘 schema 升为 **7**，线协议升为 **v10**。
+> 可从 crates.io、GitHub Release `agfm-core-v0.11.0` 或版本 tag 获取；协议 crate 仍为随源码提供的 `publish = false` 包。
 
 0.11.0 在现有的知识、Episode、快照与检查点上增加四件事：**主张级时间、显式维护、质量回归基准、定向硬擦除**。
-如果你只想知道怎么试，从下一节开始；如果准备升级真实 workspace，先读[兼容与升级](#兼容与升级)和各项的限制。
+如果你只想安装并上手，从下一节开始；如果准备升级真实 workspace，先读[兼容与升级](#兼容与升级)和各项的限制。
 
 ## 最短上手路径
 
-先构建本地二进制；下面的 `agfm` 是它的简写，指 `target/debug/agfm`（Windows 为 `target/debug/agfm.exe`）：请把所在目录加入 PATH，
-或自行替换命令名。请用新的临时目录，不要拿唯一的真实数据做第一次试验。
+安装发布包，或从仓库根构建本地二进制（`target/debug/agfm`，Windows 为 `target/debug/agfm.exe`）。请用新的临时目录，
+不要拿唯一的真实数据做第一次试验。
 
 ```bash
-cargo build --locked --bin agfm
-mkdir -p /tmp/agfm-011-preview
-agfm -w /tmp/agfm-011-preview remember "服务默认端口是 8080" \
+cargo install agfm-core --version 0.11.0 --locked
+mkdir -p /tmp/agfm-011
+agfm -w /tmp/agfm-011 remember "服务默认端口是 8080" \
   --category ops --doc-id port-v1 --claim-key service.port --valid-from 0 --valid-until 20
-agfm -w /tmp/agfm-011-preview remember "服务默认端口是 8443" \
+agfm -w /tmp/agfm-011 remember "服务默认端口是 8443" \
   --category ops --doc-id port-v2 --claim-key service.port --valid-from 10 --supersedes port-v1
 
 # 15 时只应看到 v2；5 时只应看到 v1；不加 --as-of 时隐藏已取代的 v1。
-agfm -w /tmp/agfm-011-preview --json recall "服务默认端口" --mode bm25 --as-of 15
-agfm -w /tmp/agfm-011-preview --json recall "服务默认端口" --mode bm25 --as-of 5
-agfm -w /tmp/agfm-011-preview timeline service.port
+agfm -w /tmp/agfm-011 --json recall "服务默认端口" --mode bm25 --as-of 15
+agfm -w /tmp/agfm-011 --json recall "服务默认端口" --mode bm25 --as-of 5
+agfm -w /tmp/agfm-011 timeline service.port
 ```
 
 再试维护与质量基准：
 
 ```bash
 # 1) 写一份完整的维护策略；只启用生命周期软归档，所以 consolidation 为 null。
-cat > /tmp/agfm-011-preview/maintenance.json <<'JSON'
+cat > /tmp/agfm-011/maintenance.json <<'JSON'
 {
   "now": 100,
   "consolidation": null,
@@ -38,7 +37,7 @@ cat > /tmp/agfm-011-preview/maintenance.json <<'JSON'
   "quarantine_invalid_derived": false
 }
 JSON
-agfm -w /tmp/agfm-011-preview maintain --policy /tmp/agfm-011-preview/maintenance.json
+agfm -w /tmp/agfm-011 maintain --policy /tmp/agfm-011/maintenance.json
 
 # 2) 固定质量基准会自行创建空临时 workspace，不读取你的真实记忆。
 cargo run --example memory_quality --locked -- --json
@@ -57,7 +56,7 @@ cargo run --example memory_quality --locked -- --json
 | 运行固定质量基准 | `run_memory_quality_suite(&empty_workspace)` | `cargo run --example memory_quality` | — |
 | 硬擦除一条知识 | `MemoryHub::erase_knowledge(doc_id)` | `erase DOC_ID` | `erase_knowledge { doc_id }` |
 
-协议版本仍是未发布的 v10，共 28 个命令；`ScopedEngineMemory` 拒绝新增的三个管理命令。CLI 的 `timeline / maintain / erase` 也不接受 `--token`。
+协议版本为 v10，共 28 个命令；`ScopedEngineMemory` 拒绝新增的三个管理命令。CLI 的 `timeline / maintain / erase` 也不接受 `--token`。
 
 ## 1. 主张级时间语义
 
@@ -83,10 +82,10 @@ cargo run --example memory_quality --locked -- --json
 ### 1.2 CLI 与 Rust
 
 ```bash
-agfm -w /tmp/agfm-011-preview remember "服务默认端口是 8443" \
+agfm -w /tmp/agfm-011 remember "服务默认端口是 8443" \
   --category ops --doc-id port-v2 --claim-key service.port --valid-from 10 --supersedes port-v1
-agfm -w /tmp/agfm-011-preview recall "服务默认端口" --as-of 15
-agfm -w /tmp/agfm-011-preview timeline service.port --namespace default --json
+agfm -w /tmp/agfm-011 recall "服务默认端口" --as-of 15
+agfm -w /tmp/agfm-011 timeline service.port --namespace default --json
 ```
 
 Rust 中对应的请求与查询：
@@ -95,7 +94,7 @@ Rust 中对应的请求与查询：
 use agfm_core::{MemoryHub, RememberRequest, SearchOptions};
 
 fn main() -> Result<(), agfm_core::MemoryError> {
-    let mut hub = MemoryHub::open("preview_memory")?;
+    let mut hub = MemoryHub::open("release_memory")?;
     hub.remember(
         RememberRequest::new("服务默认端口是 8080", "ops")
             .doc_id("port-v1")
@@ -155,7 +154,7 @@ fn main() -> Result<(), agfm_core::MemoryError> {
 ```
 
 ```bash
-agfm -w /tmp/agfm-011-preview maintain --policy maintenance.json --json
+agfm -w /tmp/agfm-011 maintain --policy maintenance.json --json
 ```
 
 - CLI 的 `--policy` 是完整 `MaintenancePolicy` JSON；三个可选步骤用 `null` 或省略字段关闭（`RunMaintenanceParams` 的协议字段可省略）。策略文件不是命令参数碎片，字段名与核心类型一致。
@@ -218,7 +217,7 @@ cargo run --example memory_quality --locked -- --json
 ### 4.3 CLI 退出码与残留
 
 ```bash
-agfm -w /tmp/agfm-011-preview erase port-v1 --json
+agfm -w /tmp/agfm-011 erase port-v1 --json
 ```
 
 - JSON 始终是 `ErasureReport`。`verified_clean=true` 时退出码为 0。
@@ -227,9 +226,9 @@ agfm -w /tmp/agfm-011-preview erase port-v1 --json
 
 ## 兼容与升级
 
-| 项目 | 最新发布 0.10.0 | 本地未发布 0.11.0 |
+| 项目 | 上一版 0.10.0 | 最新发布 0.11.0 |
 |---|---|---|
-| Cargo 版本 | 0.10.0，可从 crates.io 安装 | 0.11.0，仅本地源码 |
+| Cargo 版本 | 0.10.0 | **0.11.0**，可从 [crates.io](https://crates.io/crates/agfm-core/0.11.0) 安装 |
 | 磁盘 schema | 6 | **7**，旧 schema 6 打开时自动升级 |
 | 线协议 | v9，25 个命令 | **v10**，28 个命令；v1–v9 请求被拒绝 |
 | 新增数据 | — | 知识可选 `claim_key / valid_from / valid_until / supersedes` |
@@ -238,10 +237,10 @@ agfm -w /tmp/agfm-011-preview erase port-v1 --json
 - 协议 v10 需要更新客户端显式版本号；新增的 `run_maintenance / erase_knowledge / claim_timeline` 只在全权 `EngineMemory` 开放。完整的字段、错误码和兼容约定见[协议参考](PROTOCOL.md)，命令参数见[CLI 参考](CLI.md)，各层概念见[使用手册](USAGE.md)。
 - 现有快照 / 检查点仍是完整业务副本；它们若在擦除前已含目标标识，会按上面的策略被删除，不要指望擦除后还能从旧检查点恢复出包含目标的版本。
 
-## 验证与发布状态
+## 验证
 
-- 当前未发布 workspace：**297 项测试通过**；`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings` 通过。
+- 发布候选 workspace：**297 项测试通过**；`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings` 通过。
 - 覆盖包括：主张区间边界 / 失败原子性 / 跨命名空间隔离 / 证据包时间点；维护幂等和步骤关闭；质量基准重复运行；重启后的擦除核验、原始文件扫描、残留报告与退出码 3；协议和 CLI 的时间线 / 维护 / 擦除 roundtrip。
-- **以上都是未发布 0.11.0 的本地验证，不是发布公告。** 没有推送、没有 tag、没有 crates.io 包、没有 GitHub Release；等维护者明确说“发”才发布。
+- 发布物：[crates.io](https://crates.io/crates/agfm-core/0.11.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.11.0) · tag `agfm-core-v0.11.0`。
 
 更详细的历史变更在 [CHANGELOG](../CHANGELOG.md)，全部文档入口见[文档索引](README.md)。

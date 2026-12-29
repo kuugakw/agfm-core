@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //!
 //! 纯 Rust、纯文件（JSON / JSONL），无网络服务或数据库。入口是 [`MemoryHub`]，写方法需要 `&mut self`，
-//! 一个 workspace 同时只有一个持有独占锁的实例。最新发布是 0.10.0；本源码另有未发布的 0.11.0 预览。
+//! 一个 workspace 同时只有一个持有独占锁的实例。当前发布版是 0.11.0（2026-12-29）。
 //!
 //! # 从哪里找能力
 //!
@@ -17,8 +17,8 @@
 //! - **恢复与写入边界**：`checkpoint` 是全部业务层的完整副本与分支；`snapshot` 不是它的替代。`batch` 的
 //!   [`MemoryHub::write_batch`] 对知识 / Episode / 图做有限事务；`quota` 和 [`WorkspaceUsage`] 分别报告记录配额与目录占用。
 //!   恢复 / 回滚失败后 hub 可进入 poisoned，必须丢弃句柄重新打开。
-//! - **0.11.0 未发布预览**：知识可选主张时间字段与 `as_of` 检索、[`MemoryHub::claim_timeline`]、显式 [`MemoryHub::run_maintenance`]、
-//!   固定 [`run_memory_quality_suite`]、定向 [`MemoryHub::erase_knowledge`] 与残留报告。不能把当前源码 Cargo 版本当作已发布包。
+//! - **0.11.0 新增能力**：知识可选主张时间字段与 `as_of` 检索、[`MemoryHub::claim_timeline`]、显式 [`MemoryHub::run_maintenance`]、
+//!   固定 [`run_memory_quality_suite`]、定向 [`MemoryHub::erase_knowledge`] 与残留报告。
 //!
 //! 未用 `pub` 暴露的内部模块是实现细节。完整说明见文档根：`docs/USAGE.md`（逐层用法）、
 //! `docs/CLI.md`、`docs/PROTOCOL.md`、`docs/OPERATIONS.md` 与 `docs/DESIGN.md`；文档总索引 `docs/README.md`。

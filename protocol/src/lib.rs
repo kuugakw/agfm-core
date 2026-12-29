@@ -26,7 +26,7 @@ use agfm_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前 JSON 线协议版本（未发布 0.11.0 为 v10）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
+/// 当前 JSON 线协议版本（0.11.0 为 v10）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
 ///
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
 /// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测；
@@ -37,7 +37,7 @@ use serde_json::Value;
 /// v8 新增只读 `recall_evidence`（第 23 个命令），返回带引用、分数分解和预算统计的跨层证据包。
 /// v9 新增宿主管理命令 `audit_derived_memory` 与 `quarantine_invalid_derived_memory`（共 25 个）。
 /// v10 为知识写入与检索增加主张级时间元数据 / as_of，并新增宿主管理的 `run_maintenance`、
-/// `erase_knowledge`、`claim_timeline`（共 28 个命令；未发布 0.11.0 增量）。
+/// `erase_knowledge`、`claim_timeline`（共 28 个命令；0.11.0 新增）。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
 pub const PROTOCOL_VERSION: u32 = 10;
 

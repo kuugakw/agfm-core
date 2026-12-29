@@ -8,7 +8,7 @@
 - **我要改核心行为**：先读[设计说明](docs/DESIGN.md)的分层、一致性、扩展约定，再读相关公开类型和测试。
 - **我要改命令或协议**：分别看 [CLI 参考](docs/CLI.md)与[协议参考](docs/PROTOCOL.md)；协议 crate 是独立的 `publish = false` 包。
 - **我要升级数据或部署**：看[运行与数据](docs/OPERATIONS.md)。
-- **我要改 0.11.0 未发布功能**：先读[预览指南](docs/preview-agfm-core-v0.11.0.md)；它不是已发布契约。
+- **我要理解 0.11.0 发布内容**：读[0.11.0 发布说明](docs/release-notes-agfm-core-v0.11.0.md)；改未来版本时不要把当前发布行为当作可以悄悄改变的实现细节。
 
 ## 环境与工作方式
 

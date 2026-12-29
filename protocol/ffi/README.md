@@ -1,14 +1,14 @@
 # `agfm-core-ffi` C ABI 预览
 
 这是 `agfm-core-protocol` JSON 信封之上的一层**可选、极小的 C ABI**，方便非 Rust 宿主直接加载动态库 /
-静态库而不需要手写 Rust FFI。它不是新的协议、存储层或安全沙箱，`publish = false`，未发布、版本独立为
-`0.1.0` 仅表示 ABI 预览起点。
+静态库而不需要手写 Rust FFI。它不是新的协议、存储层或安全沙箱，`publish = false`，不单独发布到 crates.io；独立版本
+`0.1.0` 表示 ABI 预览起点。0.11.0 的核心与协议 v10 已发布，不改变这层 C ABI 的预览状态。
 
 头文件在 [`include/agfm_core_ffi.h`](include/agfm_core_ffi.h)，导出六个函数：
 
 | 函数 | 作用 |
 |---|---|
-| `agfm_protocol_version()` | 返回当前线协议版本（`7`）；不等于 ABI 版本 |
+| `agfm_protocol_version()` | 返回编译时的线协议版本（0.11.0 为 `10`）；不等于 ABI 版本 |
 | `agfm_engine_open(path, out_error)` | 打开全权 `EngineMemory` |
 | `agfm_scoped_engine_open(path, token, out_error)` | 打开令牌作用域 `ScopedEngineMemory` |
 | `agfm_engine_execute_json(engine, request, out_len)` | 提交一个协议 JSON 请求，返回协议 JSON 响应 |
@@ -75,7 +75,7 @@ if (!engine) {
 size_t len = 0;
 char *reply = agfm_engine_execute_json(
     engine,
-    "{\"protocol_version\":7,\"op\":\"status\"}",
+    "{\"protocol_version\":10,\"op\":\"status\"}",
     &len
 );
 /* reply is a NUL-terminated JSON object; len excludes the NUL */

@@ -1,11 +1,11 @@
-# AGFM Core 协议参考（0.11.0 开发中 v10；0.10.0 发布版为 v9）
+# AGFM Core 协议参考（0.11.0 发布版 v10；0.10.0 为 v9）
 
 > 面向宿主 / 语言桥的接入者。文档总索引见 [docs/README](README.md)；
 > 功能语义见 [使用手册](USAGE.md)，CLI 见 [CLI 参考](CLI.md)。
 
 **状态**：0.7.0 发布了协议 **v1**（18 个命令；源码在 `protocol/`，协议 crate 0.1.0，`publish = false`，不单独发布到 crates.io）。
 0.8.0 随源码发布独立 opt-in crate [`agfm-core-protocol`](https://github.com/kuugakw/agfm-core/blob/main/protocol/Cargo.toml) 与线协议 v6；
-**最新发布核心 0.10.0 的协议为 v9；本地未发布 0.11.0 源码当前协议为 `protocol_version = 10`**。协议 crate 与核心 Cargo 版本均为 **0.11.0（未发布）**（协议仍 `publish = false`，不随核心包进入 crates.io 发布物）。在用户明确说“发”之前，0.11.0 不推送 tag、不发布 crates.io、不创建 GitHub Release。
+**最新发布核心 0.11.0 的协议为 `protocol_version = 10`**。协议 crate 与核心 Cargo 版本均为 **0.11.0**（协议仍 `publish = false`，随核心源码与 GitHub Release 标签提供，不单独进入 crates.io）。上一版 0.10.0 使用协议 v9。
 0.8.1 曾把确认字段权限收紧留在 v6，该选择已被 0.8.2 纠正：v7 不新增字段 / 命令，正式纳入 0.8.1 的确认字段语义和本版作用域错误边界。
 0.7.0 引入协议 v1（18 个命令）；v2 增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 增加
 `get_quota` 与 `set_quota_policy`（21 个）；v4 增加 `get_workspace_usage`（共 22 个命令）；v5 为
@@ -41,7 +41,7 @@ MemoryHub（agfm-core）→ 原有 JSON / JSONL workspace
 - **`EngineMemory` 不是安全沙箱**。它持有宿主全权 `MemoryHub`，`hub()` 可只读访问全部数据；不要把整个句柄暴露给
   只应拿到某张令牌 / 某个命名空间的不可信模型。仅持能力令牌时改用下文 [`ScopedEngineMemory`](#受限令牌句柄-scopedenginememoryrust-api)：
   它在协议命令层经核心 `MemorySession` 校验每次操作；但仍是同进程 Rust API，不是操作系统沙箱。
-- **不是完整 API 镜像**。当前未发布 v10 覆盖“写入（含主张时间）→ 检索 / 时间点检索 / 预算证据回忆 → 派生证据管理 → 显式维护 / 定向擦除 / 主张时间线 → 保护检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测”的宿主闭环；高级能力仍用原生 Rust API。
+- **不是完整 API 镜像**。当前 v10 覆盖“写入（含主张时间）→ 检索 / 时间点检索 / 预算证据回忆 → 派生证据管理 → 显式维护 / 定向擦除 / 主张时间线 → 保护检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测”的宿主闭环；高级能力仍用原生 Rust API。
 
 ## 快速开始
 
@@ -51,7 +51,7 @@ use agfm_core_protocol::EngineMemory;
 fn main() -> Result<(), agfm_core_protocol::EngineError> {
     let mut engine = EngineMemory::open("project_memory")?;
 
-// JSON 线协议：请求必须带当前的 protocol_version（未发布 0.11.0 当前为 10）
+// JSON 线协议：请求必须带当前的 protocol_version（0.11.0 为 10）
     let reply = engine.execute_json(r#"{
 "protocol_version": 10,
         "op": "remember",
@@ -349,11 +349,11 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 
 [`protocol/ffi`](https://github.com/kuugakw/agfm-core/tree/main/protocol/ffi) 是独立、`publish = false` 的 `agfm-core-ffi` 0.1.0 crate，
 把同一套 JSON 请求 / 响应薄封为 C ABI（`rlib` / `cdylib` / `staticlib`）。它不新增命令、线字段或存储，
-未发布 0.11.0 的协议版本是 v10（最新发布 0.10.0 为 v9）；C ABI 版本与协议版本分开。
+0.11.0 的协议版本是 v10（上一版 0.10.0 为 v9）；C ABI 版本与协议版本分开。
 
 六个导出函数：
 
-- `agfm_protocol_version()`：当前未发布源码返回协议版本 `10`。
+- `agfm_protocol_version()`：0.11.0 返回协议版本 `10`。
 - `agfm_engine_open(path, out_error)` / `agfm_scoped_engine_open(path, token, out_error)`：打开全权或
   令牌作用域句柄；失败返回 NULL 并用 `out_error` 给出分配的 UTF-8 错误（可传 NULL）。
 - `agfm_engine_execute_json(engine, request, out_len)`：提交一个 JSON 请求，返回分配的 NUL 结尾 JSON；
@@ -369,7 +369,7 @@ ABI 版本协商 / 异步泵；升级 ABI 需重新对接。头文件与 C 示�
 
 ## 版本与兼容约定
 
-- 当前未发布源码 `PROTOCOL_VERSION = 10`。会改变线格式或命令语义的修改必须提升协议版本；旧版本请求 / 响应继续被拒绝，
+- 当前 `PROTOCOL_VERSION = 10`。会改变线格式或命令语义的修改必须提升协议版本；旧版本请求 / 响应继续被拒绝，
   不会悄悄按新语义执行。v2 相对 v1 新增 `write_batch` 与 `quota_exceeded`（18 → 19 个命令）；
   v3 相对 v2 新增 `get_quota` 与 `set_quota_policy`（19 → 21 个命令）；v4 相对 v3 新增 `get_workspace_usage`
   （21 → 22 个命令）；v5 相对 v4 为 `write_batch` 增加 `remove_knowledge` / `remove_episode` 操作与对应 outcome；
@@ -381,7 +381,7 @@ ABI 版本协商 / 异步泵；升级 ABI 需重新对接。头文件与 C 示�
   保留 v8 的所有请求字段与结果语义。v10 为知识写入与检索新增主张时间字段 / `as_of`，并新增 `run_maintenance` /
   `erase_knowledge` / `claim_timeline` 与对应结果（25 → 28 个命令）；v1–v9 请求 / 响应现在因版本不匹配被拒绝，
   不提供多版本协商。响应的 `protocol_version` 和 `op` / `kind` / `params` / 结果字段名一起构成契约。
-- 协议 crate 的包版本（当前未发布 `0.11.0`，最新发布 `0.10.0` 时为 `0.10.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
+- 协议 crate 的包版本（当前 `0.11.0`，与核心同版本；`publish = false`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
 - 向现有命令集合新增命令、字段或枚举值都是线协议变更，需提升 `PROTOCOL_VERSION` 并同步更新本文件与测试；
   在发布前可调整实现细节，但不得悄悄改变已记录的字段 / 错误码含义。
 - `encode_command` 是规范请求编码器（总会加入 `protocol_version`）；`parse_envelope` 只返回成功信封的 `result`，

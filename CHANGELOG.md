@@ -1,14 +1,14 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。最新已发布版本是 **0.10.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.10.0`）。
+> 按时间倒序记录全部变化。最新已发布版本是 **0.11.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.11.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
-## agfm-core 0.11.0 — 开发中，尚未发布
+## agfm-core 0.11.0 — 2026-12-29 · 主张时间、确定性维护、质量基准与定向擦除
 
-> 当前本地源码版本为 0.11.0、schema 7、协议 v10，**未推送 tag、未发布 crates.io、未创建 GitHub Release**。
-> 只有在维护者明确说“发”后才发布。用法、边界与升级见 [0.11.0 预览指南](docs/preview-agfm-core-v0.11.0.md)。
+> 已发布核心与随源码协议 crate 0.11.0，磁盘 schema 7，线协议 v10；FFI 预览仍为独立版本 0.1.0。
+> 用法、边界与升级见 [0.11.0 发布说明](docs/release-notes-agfm-core-v0.11.0.md)。
 
-### 已实现（未发布增量）
+### 本版重点
 
 - **主张级时间语义**：`RememberRequest` / `KnowledgeDoc` 新增可选 `claim_key / valid_from / valid_until / supersedes`；
   `[valid_from, valid_until)` 左闭右开，取代链同命名空间、同规范化槽位、单链尾、仅前进，显式 supersedes 不修改旧文档；
@@ -27,17 +27,16 @@
 - **协议 v10 / CLI 收口**：新增宿主命令 `run_maintenance`、`erase_knowledge`、`claim_timeline`（共 28 个命令）；
   新增 `MemoryHub::claim_timeline` / `ClaimTimelineEntry`、`KnowledgeUpdate::clear_supersedes()`；擦除后续版本的 `supersedes`
   反向引用并报告数量。CLI 新增 `timeline` / `maintain --policy FILE` / `erase DOC_ID`；擦除不干净仍输出报告且退出码 3。
-  同步更新协议、CLI、使用手册与开发说明。
-- 当前未发布 workspace 共 **297** 项测试通过；fmt / 严格 clippy 通过。版本仍未推送 tag、未发布 crate、未创建 GitHub Release。
-- **全量文档重构**：重写 README、使用手册、CLI 参考、运行与数据、设计说明与 0.11.0 预览指南，按当前任务和架构组织，不再按版本堆叠；
+  同步更新协议、CLI、使用手册与发布说明。
+- 发布候选 workspace 共 **297** 项测试通过；fmt / 严格 clippy 通过。
+- **全量文档重构**：重写 README、使用手册、CLI 参考、运行与数据、设计说明与 0.11.0 发布说明，按当前任务和架构组织，不再按版本堆叠；
   删除 OS 路线图、共同底座对账和 0.8.0 开发过程稿（原文在 Git 历史）；新增贡献指南与示例说明；补齐各层导览、schema 7、维护 / 擦除 /
-  质量边界与升级步骤；未发布指南改用 `preview-` 文件名。历史发布说明和 CHANGELOG 保留当时结果，仅修正失效链接。
+  质量边界与升级步骤。历史发布说明和 CHANGELOG 保留当时结果，仅修正失效链接。
 
-### 边界与未发布状态
+### 边界
 
 - 核心与协议 / CLI 的本轮能力已实现并测试；质量示例由 `--all-targets` 编译门禁覆盖，测试验证同一固定基准。
-  0.11.0 **仍未发布**；等维护者明确说“发”才推送 / tag / 发布。
-- 擦除无法支配 workspace 外副本；维护不是后台调度器、质量基准不是语义裁判。具体边界见 [0.11.0 预览指南](docs/preview-agfm-core-v0.11.0.md)。
+- 擦除无法支配 workspace 外副本；维护不是后台调度器、质量基准不是语义裁判。具体边界见 [0.11.0 发布说明](docs/release-notes-agfm-core-v0.11.0.md)。
 
 ## agfm-core 0.10.0 — 2026-12-29 · 派生记忆证据审计与显式隔离
 

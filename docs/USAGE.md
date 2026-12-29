@@ -1,7 +1,7 @@
 # AGFM Core 使用手册
 
-> 面向集成者：每一层解决什么问题、常用 API、行为与边界。最新发布是 **0.10.0**；本地源码另有未发布的 **0.11.0**，本文相关处标“预览”。
-> 第一次接入先读[根 README](../README.md)；0.11.0 的任务示例见[预览指南](preview-agfm-core-v0.11.0.md)。命令行见 [CLI 参考](CLI.md)，
+> 面向集成者：每一层解决什么问题、常用 API、行为与边界。本文对应最新发布 **0.11.0**（2026-12-29）。
+> 第一次接入先读[根 README](../README.md)；0.11.0 的任务示例见[发布说明](release-notes-agfm-core-v0.11.0.md)。命令行见 [CLI 参考](CLI.md)，
 > 协议见[协议参考](PROTOCOL.md)，配置与运维见[运行与数据](OPERATIONS.md)。精确字段、方法和错误类型以 `cargo doc --workspace --no-deps --open` 的 Rust API 文档为准。
 
 ## 1. 先选对层
@@ -116,7 +116,7 @@ CLI 为 `lifecycle NOW --stale-after N [--apply]`，默认只预览。
 - `reinforce_knowledge(doc_id, now)`：重要度 +1（封顶 5）、次数 +1、刷新锚点并续 TTL、若已归档则复活为 Active，追加修订。
   `now` 不能早于原锚点，否则 `InvalidInput`。受限会话强化按文档所在命名空间要求 `write`。
 - `KnowledgeUpdate` 的 `.importance` / `.pinned` / `.ttl` / `.clear_ttl` / `.archive` / `.activate` 可显式调整。
-- 生命周期是逻辑回收，不自动删除、不读真实时间、不提供到期即消失。需要真正删除用 `remove_knowledge` 或预览的 `erase_knowledge`。
+- 生命周期是逻辑回收，不自动删除、不读真实时间、不提供到期即消失。需要真正删除用 `remove_knowledge` 或 0.11.0 的 `erase_knowledge`。
 
 <a id="7-检索"></a>
 ## 7. 检索、passage 与证据回忆
@@ -145,7 +145,7 @@ CLI 为 `lifecycle NOW --stale-after N [--apply]`，默认只预览。
 
 `hub.recall_evidence(query, &EvidenceOptions::new(token_budget))`（`token_budget > 0`）是只读组合层。它从四路取候选：
 Knowledge 整条、BM25 passage、Active Episode、图关联知识；每路默认最多 `candidate_limit=32`。可按 `namespace`、`required_tags`、
-`include_archived` 过滤，可关闭后三路。`now` + `recency_half_life` 才启用新鲜度；`as_of` 是 0.11.0 预览字段，只作用于知识及其派生候选。
+`include_archived` 过滤，可关闭后三路。`now` + `recency_half_life` 才启用新鲜度；`as_of` 是 0.11.0 字段，只作用于知识及其派生候选。
 
 每路相关度先除以本路最高原始分，再按权重
 `EvidenceWeights { relevance=.65, importance=.15, trust=.10, confidence=.05, recency=.05 }` 得总分（权重可改，非负、和 > 0，最终归一化）。
@@ -254,7 +254,7 @@ min_score=.05，可按关系类型过滤），每个结果带分数、`hops` 与
 ## 13. 可运行示例与进一步阅读
 
 - `cargo run --example demo`：常用层与 API 的最小完整流程。
-- `cargo run --example memory_quality --locked -- --json`：本地 0.11.0 预览的固定长期记忆回归基准，详见[质量基准](preview-agfm-core-v0.11.0.md#3-可重复的记忆质量基准)。
+- `cargo run --example memory_quality --locked -- --json`：0.11.0 的固定长期记忆回归基准，详见[质量基准](release-notes-agfm-core-v0.11.0.md#3-可重复的记忆质量基准)。
 - `cargo run --release --example retrieval_bench --locked`：临时合成语料上的冷查询延迟冒烟，不是 SLA。
 - `cargo doc --workspace --no-deps --open`：每个公开类型的字段、默认值、返回状态与错误；本手册不复制整份 rustdoc。
 
@@ -268,17 +268,18 @@ min_score=.05，可按关系类型过滤），每个结果带分数、`hops` 与
 `remember_from_episode`。详见[0.10.0 发布说明](release-notes-agfm-core-v0.10.0.md)。
 
 <a id="17-0110-未发布增量主张时间维护质量与擦除"></a>
-## 15. 0.11.0 预览：时间、维护、质量与擦除
+<a id="15-0110-新增时间维护质量与擦除"></a>
+## 15. 0.11.0 新增：时间、维护、质量与擦除
 
-以下为**本地未发布**增量，0.10.0 不提供这些字段 / 方法：
+以下为 0.11.0 新增能力；0.10.0 不提供这些字段 / 方法：
 
 - **主张级时间**：知识可选 `claim_key / valid_from / valid_until / supersedes`；同槽位单链、区间左闭右开、过期不复活旧版。
-  `SearchOptions::as_of` / `EvidenceOptions::as_of` 过滤知识及派生候选，`MemoryHub::claim_timeline` 读完整版本链。规则和示例见[主张时间](preview-agfm-core-v0.11.0.md#1-主张级时间语义)。
+  `SearchOptions::as_of` / `EvidenceOptions::as_of` 过滤知识及派生候选，`MemoryHub::claim_timeline` 读完整版本链。规则和示例见[主张时间](release-notes-agfm-core-v0.11.0.md#1-主张级时间语义)。
 - **显式确定性维护**：`MemoryHub::run_maintenance(&MaintenancePolicy)` / `MaintenanceReport`，固定顺序派生隔离 → Episode 巩固 →
-  生命周期软归档；步骤可关、无全局事务、无后台线程 / LLM。见[维护说明](preview-agfm-core-v0.11.0.md#2-显式确定性维护)。
+  生命周期软归档；步骤可关、无全局事务、无后台线程 / LLM。见[维护说明](release-notes-agfm-core-v0.11.0.md#2-显式确定性维护)。
 - **质量基准**：`run_memory_quality_suite(&empty_workspace)` / `MemoryQualityReport` 用固定语料检查注入、遗漏、过时复用、复发、
   噪声与投毒排序；是黑盒回归基准，不是语义裁判或生产 SLA。
 - **定向硬擦除**：`MemoryHub::erase_knowledge(doc_id)` / `ErasureReport`。删活知识、证据引用与 `supersedes` 反向引用；命中副本时
-  保护性清除快照 / 检查点 / 日志 / Episode / 图等，最后给 `residual_files` 与 `verified_clean`，不假装清掉 workspace 外数据。见[擦除边界](preview-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
+  保护性清除快照 / 检查点 / 日志 / Episode / 图等，最后给 `residual_files` 与 `verified_clean`，不假装清掉 workspace 外数据。见[擦除边界](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
-完整指南、兼容与升级步骤见[AGFM Core 0.11.0 预览指南](preview-agfm-core-v0.11.0.md)。
+完整指南、兼容与升级步骤见[AGFM Core 0.11.0 发布说明](release-notes-agfm-core-v0.11.0.md)。

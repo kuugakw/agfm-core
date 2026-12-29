@@ -7,12 +7,12 @@
 
 | 通道 | 核心版本 | workspace schema | JSON 协议 | 命令数 |
 |---|---|---|---|---:|
-| 最新发布 | 0.10.0 | 6 | v9 | 25 |
-| 本地未发布预览 | 0.11.0 | 7 | v10 | 28 |
+| 最新发布 | 0.11.0 | 7 | v10 | 28 |
+| 上一版 | 0.10.0 | 6 | v9 | 25 |
 
-0.11.0 没有 tag、crates.io 包或 GitHub Release。它打开 schema 6 workspace 时会把 `meta.json` 升为 7；知识新增的
+0.11.0 已于 2026-12-29 发布。它打开 schema 6 workspace 时会把 `meta.json` 升为 7；知识新增的
 `claim_key / valid_from / valid_until / supersedes` 都可缺省。**0.10.0 及更早二进制会拒绝更高 schema**，避免读后写回丢字段。
-真实数据升级前备份；要回退程序时恢复升级前的整个目录，而不是让旧程序强行打开新目录。完整变更见[0.11.0 预览指南](preview-agfm-core-v0.11.0.md#兼容与升级)。
+真实数据升级前备份；要回退程序时恢复升级前的整个目录，而不是让旧程序强行打开新目录。完整变更见[0.11.0 发布说明](release-notes-agfm-core-v0.11.0.md#兼容与升级)。
 
 ## 2. 配置
 
@@ -104,7 +104,7 @@ fn open_configured() -> Result<MemoryHub, agfm_core::MemoryError> {
 - **业务记忆回滚 / 试分支**：`checkpoint` 保存 staging 到 Episode / 图 / 工作流等全部业务层的完整明文副本。创建检查点不改旧状态；
   恢复默认先保存当前状态，可指定新分支。检查点不是跨 workspace 迁移包，也不包含 `access/`。
 - **灾难备份**：关闭所有 `MemoryHub` 后完整复制 workspace 目录并保护它。数据库备份类工具未必理解 rename 事务与锁，不在保证范围。
-- **擦除后**：不要用旧备份 / 旧检查点恢复被擦除的目标。详见[0.11.0 擦除边界](preview-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
+- **擦除后**：不要用旧备份 / 旧检查点恢复被擦除的目标。详见[0.11.0 擦除边界](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
 ### 健康检查与恢复
 
@@ -144,8 +144,8 @@ cargo run --example demo --locked
 cargo run --example memory_quality --locked -- --json
 ```
 
-当前未发布 0.11.0 workspace 共 **297 项测试通过**：core 与两个可选子 crate 的单元 / 集成测试，以及嵌入真实 Markdown 的文档编译测试。
-文档代码块是编译契约，修改公开 API 时要同步文档。质量基准的指标含义见[预览指南](preview-agfm-core-v0.11.0.md#3-可重复的记忆质量基准)，
+0.11.0 发布候选 workspace 共 **297 项测试通过**：core 与两个可选子 crate 的单元 / 集成测试，以及嵌入真实 Markdown 的文档编译测试。
+文档代码块是编译契约，修改公开 API 时要同步文档。质量基准的指标含义见[0.11.0 发布说明](release-notes-agfm-core-v0.11.0.md#3-可重复的记忆质量基准)，
 它和内存检索基准不属同一类：
 
 ```bash
@@ -165,6 +165,6 @@ cargo run --release --example retrieval_bench --locked -- [docs=2000] [queries=1
 - 缺少服务端协调：单机、单写者、串行调用。不要跨进程共享目录，不要把 `doctor` 的 `busy` 当损坏。
 - 检索是词面 + 哈希词袋向量或宿主提供的外部向量；没有 ANN，大语料性能需自测，外部嵌入模型的语义质量由宿主负责。
 - 全量检查点成本与当前业务数据同量级；`write_batch` 会复制三个业务目录。十万级文档与高并发吞吐不是当前基准。
-- 擦除不控制 workspace 之外的备份 / 导出 / 系统日志，也不保护已交给宿主或模型的副本。详见[预览指南的擦除限制](preview-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
+- 擦除不控制 workspace 之外的备份 / 导出 / 系统日志，也不保护已交给宿主或模型的副本。详见[发布说明的擦除限制](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
 发现不可解释的损坏时保留整个目录与日志，再运行 `doctor --json`；不要先让旧版本写回或手工改 schema。
