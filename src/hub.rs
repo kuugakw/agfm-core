@@ -1139,41 +1139,127 @@ impl MemoryHub {
                 Vec::new()
             };
         let checkpoint_history_cleared = !checkpoints_deleted.is_empty();
+        let episodes_history_cleared =
+            if crate::erasure::dir_contains_identifier(&self.workspace.join("episodes"), doc_id)? {
+                let dir = self.workspace.join("episodes");
+                match fs::remove_dir_all(&dir) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
+                }
+                self.episodes.reset_after_clear();
+                fs::create_dir_all(&dir)?;
+                true
+            } else {
+                false
+            };
+        let graph_history_cleared =
+            if crate::erasure::dir_contains_identifier(&self.workspace.join("graph"), doc_id)? {
+                let dir = self.workspace.join("graph");
+                match fs::remove_dir_all(&dir) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
+                }
+                self.graph.reset_after_clear();
+                true
+            } else {
+                false
+            };
         let doc_removed = self.knowledge.remove(doc_id)?;
         let mut evidence_references_scrubbed = 0usize;
+        let mut episode_evidence_references_scrubbed = 0usize;
         for doc in self.knowledge.list(None) {
             let before = doc.evidence.len();
             let evidence: Vec<_> = doc
                 .evidence
                 .iter()
-                .filter(|evidence| evidence.reference.trim() != doc_id)
+                .filter(|evidence| {
+                    let target_ref = evidence.reference.trim() == doc_id;
+                    let orphan_episode = episodes_history_cleared && evidence.kind == "episode";
+                    !(target_ref || orphan_episode)
+                })
                 .cloned()
                 .collect();
             if evidence.len() != before {
-                evidence_references_scrubbed += before - evidence.len();
+                evidence_references_scrubbed += doc
+                    .evidence
+                    .iter()
+                    .filter(|e| e.reference.trim() == doc_id)
+                    .count();
+                if episodes_history_cleared {
+                    episode_evidence_references_scrubbed +=
+                        doc.evidence.iter().filter(|e| e.kind == "episode").count();
+                }
                 self.knowledge.update_metadata(
                     &doc.doc_id,
                     crate::knowledge::KnowledgeUpdate::new().evidence(evidence),
                 )?;
             }
         }
+        let review_files_cleared = if crate::erasure::dir_contains_identifier(
+            &self.workspace.join("workflow").join("reviews"),
+            doc_id,
+        )? {
+            self.decisions.clear_all()?
+        } else {
+            0
+        };
+        let behavior_files_cleared =
+            if crate::erasure::dir_contains_identifier(&self.workspace.join("workflow"), doc_id)? {
+                self.behaviors.clear_all()?
+            } else {
+                0
+            };
+        let staging_files_cleared =
+            if crate::erasure::dir_contains_identifier(self.staging.staging_dir(), doc_id)? {
+                self.staging.clear_all()?
+            } else {
+                0
+            };
+        let archival_files_cleared =
+            if crate::erasure::dir_contains_identifier(self.archival.archival_dir(), doc_id)? {
+                self.archival.clear_all()?
+            } else {
+                0
+            };
+        // 访问审计是自由文本且无内存缓存；含目标时整份删除比逐行保留其余内容更不易遗漏转义形式。
+        let access_audit_events_cleared = self.access.clear_audit_if_contains(doc_id)?;
+        let context_entries_cleared = if crate::erasure::file_contains_identifier(
+            &self.workspace.join("context_state.json"),
+            doc_id,
+        )
+        .unwrap_or(true)
+        {
+            self.context.clear()?
+        } else {
+            0
+        };
+        let residual_files = crate::erasure::residual_files(&self.workspace, doc_id)?;
         let verified_clean = self.knowledge.get(doc_id).is_none()
             && self
                 .knowledge
                 .list(None)
                 .iter()
                 .all(|doc| doc.evidence.iter().all(|e| e.reference.trim() != doc_id))
-            && self.snapshots.list()?.iter().all(|meta| {
-                !crate::erasure::file_contains_identifier(&meta.file_path, doc_id).unwrap_or(true)
-            })
-            && !crate::erasure::dir_contains_identifier(self.checkpoints.dir(), doc_id)?;
+            && residual_files.is_empty();
         Ok(crate::erasure::ErasureReport {
             doc_id: doc_id.to_string(),
             doc_removed,
             evidence_references_scrubbed,
+            staging_files_cleared,
+            archival_files_cleared,
+            access_audit_events_cleared,
+            context_entries_cleared,
+            episodes_history_cleared,
+            episode_evidence_references_scrubbed,
+            graph_history_cleared,
+            review_files_cleared,
+            behavior_files_cleared,
             snapshots_deleted,
             checkpoint_history_cleared,
             checkpoints_deleted,
+            residual_files,
             verified_clean,
         })
     }

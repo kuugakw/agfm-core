@@ -17,14 +17,70 @@ pub struct ErasureReport {
     pub doc_removed: bool,
     /// 从其它知识证据链中移除的、引用该 ID 的证据条数。
     pub evidence_references_scrubbed: usize,
+    /// 因包含目标标识而整批清除的 staging 临时流水文件数。
+    pub staging_files_cleared: usize,
+    /// 因包含目标标识而整批清除的 archival 归档文件数。
+    pub archival_files_cleared: usize,
+    /// 因自由文本含目标标识而整份删除的访问审计事件数。
+    pub access_audit_events_cleared: usize,
+    /// 因目标标识出现在上下文持久化文件而清空的上下文条目数。
+    pub context_entries_cleared: usize,
+    /// Episode 历史含目标标识时是否保护性清空全部 Episode；`false` 表示未触发。
+    pub episodes_history_cleared: bool,
+    /// 清空 Episode 时一并脱去的知识证据引用条数。
+    pub episode_evidence_references_scrubbed: usize,
+    /// 图历史含目标标识时是否保护性清空全部概念 / 关系；`false` 表示未触发。
+    pub graph_history_cleared: bool,
+    /// 因含目标标识而清除的决策审查文件数。
+    pub review_files_cleared: usize,
+    /// 因含目标标识而清除的行为文件数。
+    pub behavior_files_cleared: usize,
     /// 因包含该 ID 的副本而被整份删除的快照 ID。
     pub snapshots_deleted: Vec<String>,
     /// 是否清空了全量检查点历史（任一检查点含目标时采取的保护性策略）。
     pub checkpoint_history_cleared: bool,
     /// 清空前存在的检查点 ID；没有清空则为空。
     pub checkpoints_deleted: Vec<String>,
-    /// 擦除后的进程内复核：活知识、证据引用、快照与检查点副本均未再发现目标 ID。
+    /// 擦除后仍包含目标标识的 workspace 常规文件相对路径；健康完成时应为空。
+    pub residual_files: Vec<String>,
+    /// 擦除后的进程内复核：活知识、证据引用、staging / archival / 访问审计、快照与检查点副本均未再发现目标 ID。
     pub verified_clean: bool,
+}
+
+/// 扫描 workspace 常规文件中仍含目标标识的路径（相对路径、正斜杠）。
+/// 锁文件被当前进程独占，不读取；其内容为空且承载锁状态，不是记忆副本。
+pub(crate) fn residual_files(workspace: &Path, identifier: &str) -> std::io::Result<Vec<String>> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        identifier: &str,
+        out: &mut Vec<String>,
+    ) -> std::io::Result<()> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                walk(root, &path, identifier, out)?;
+            } else if kind.is_file()
+                && path.file_name().is_none_or(|name| name != ".agfm.lock")
+                && file_contains_identifier(&path, identifier)?
+            {
+                let relative = path.strip_prefix(root).unwrap_or(&path);
+                out.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(workspace, workspace, identifier, &mut out)?;
+    out.sort();
+    Ok(out)
 }
 
 pub(crate) fn file_contains_identifier(path: &Path, identifier: &str) -> std::io::Result<bool> {

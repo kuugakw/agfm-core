@@ -812,6 +812,25 @@ impl AccessStore {
         Ok(events)
     }
 
+    /// 定向擦除的隐私后备：审计自由文本含目标标识时整份删除审计日志并返回清除事件行数。
+    /// 不改变命名空间 / 令牌状态，不缓存审计文本；后续事件重新创建日志。
+    pub(crate) fn clear_audit_if_contains(&self, identifier: &str) -> Result<usize> {
+        let path = self.audit_path();
+        match crate::erasure::file_contains_identifier(&path, identifier) {
+            Ok(true) => {}
+            Ok(false) => return Ok(0),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(err) => return Err(err.into()),
+        }
+        let events = self.read_audit()?.len();
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        Ok(events)
+    }
+
     /// 知识层重置（`clear_all`）后命名空间与能力保持有效：保护配置不是业务数据。
     pub(crate) fn counts(&self) -> (usize, usize) {
         let active = self
