@@ -1,7 +1,7 @@
 # AGFM Core 设计说明（Rust）
 
 > 面向维护者。用户文档见 [使用手册](USAGE.md)、[CLI 参考](CLI.md) 与 [协议参考](PROTOCOL.md)，文档总索引见 [docs/README](README.md)。
-> 版本约定：**最新发布 0.9.0**；§3.11–3.14 的 0.3.0–0.6.0 已发布，§3.15 的协议 v1 随 0.7.0 发布、v6 随 0.8.0 发布；§3.16 的 0.8.0 内容、§3.17 的 0.8.1 修正、§3.18 的 0.8.2 边界与 §3.19 的 0.9.0 预算证据回忆均已发布。
+> 版本约定：**最新发布 0.10.0**；§3.11–3.14 的 0.3.0–0.6.0 已发布，§3.15 的协议 v1 随 0.7.0 发布、v6 随 0.8.0 发布；§3.16 的 0.8.0 内容、§3.17–3.18 的 0.8.1–0.8.2 边界、§3.19 的 0.9.0 预算证据回忆与 §3.20 的 0.10.0 派生证据隔离均已发布。
 >
 > 分支约定：`main` 是 Rust 实现，是唯一的开发主线；`prototype` 是冻结的 Python 原型，只作参考、不再更新。
 
@@ -664,10 +664,10 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **边界**：单 workspace 内使用，不是迁移包或备份压缩格式；副本与源数据同样明文，包含完整副本空间成本；
   恢复替换全部业务层，没有选择性层回滚、跨分支合并或真实并发写入；检查点不包含 `access/`，不是安全配置的备份。
 
-### 3.15 版本化宿主命令协议（0.7.0 发布 v1；0.8.0 发布 v6；0.9.0 为 v8）
+### 3.15 版本化宿主命令协议（0.7.0 发布 v1；0.8.0 发布 v6；0.10.0 为 v9）
 
 - **为什么独立包**：非 Rust 宿主需要一个稳定 ABI，但核心不应为适配层增加依赖。新 workspace 成员
-  `protocol/`（`agfm-core-protocol` 0.9.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
+  `protocol/`（`agfm-core-protocol` 0.10.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
 `exclude = ["protocol"]` 隔离发布物，workspace 默认成员包含三个包（核心、协议、可选 FFI 预览）以便一起测试。没有第二套存储或业务校验。
 - **句柄**：`EngineMemory` 拥有 `MemoryHub` 与 workspace 独占锁；`open` / `open_with_config` 建立句柄，`hub()` 只读访问底层
   Hub。`execute(EngineCommand) -> Result<EngineReply, EngineError>` 是类型化入口；`execute_json` / `encode_command`
@@ -689,13 +689,13 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   任何一项失败在写盘前整批返回
   `permission_denied`，无部分写入。全部通过后调用同一个核心 `MemoryHub::write_batch` 事务，仍受冲突、因果、配额、
   `max_batch_operations` 与回滚 / 恢复约束，outcome 与全权批次一致。协议 v6 的图 batch 也经该句柄逐项预检后执行；
-  协议包 0.9.0 使用 v8（v7 于 0.8.2 发布），共 23 个命令；v8 新增只读 `recall_evidence`，沿用原有检索 / 写入 / 图 batch 契约。
+  协议包 0.10.0 使用 v9（v8 于 0.9.0 发布），共 25 个命令；v8 新增只读 `recall_evidence`，v9 新增宿主管理派生证据审计 / 隔离。
   同一 v6 还为 `recall` / `search_episodes` 增加 `required_tags`，为 `recall` 增加可选 passage 参数与响应字段。
 - **线模型**：请求对象显式包含 `protocol_version`、`op`（snake_case）和按需的 `params` 对象；无参数命令省略 `params`。
   响应是 `EngineEnvelope { protocol_version, ok, result?, error? }`；成功 `result` 用内部 `kind` 区分，参数与结果字段均为
   snake_case。线格式与字段契约统一在 [协议参考](PROTOCOL.md) 记录；Rust 类型是 `EngineCommand`、`EngineReply`、
   `EngineError`、`ErrorCode` 及 `*Params`。
-- **版本边界**：`PROTOCOL_VERSION = 8` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.9.0`、协议包版本 `0.9.0` 各自独立。
+- **版本边界**：`PROTOCOL_VERSION = 9` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.10.0`、协议包版本 `0.10.0` 各自独立。
   在反序列化业务命令 / 执行前先检查请求版本：缺失 / 非整数是 `invalid_command`，不同版本是
   `unsupported_protocol_version`；响应（包括错误响应）总回报当前版本。任何线格式或语义变化都提升协议版本；
   不允许在同一版本下悄悄改字段含义。v2 相对 v1 新增 `write_batch` 命令与 `quota_exceeded` 错误码；
@@ -704,7 +704,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   v6 相对 v5 为 `write_batch` 增加 `upsert_concept` / `relate` / `remove_concept` / `unrelate` 操作与对应 outcome，
   并为 `recall` / `search_episodes` 增加 `required_tags`、为 `recall` 增加可选 passage 字段与响应。
   v7 不再新增字段 / 命令，而是把 0.8.1 确认字段权限收紧、隐藏命名空间错误脱敏与作用域错误映射纳入新语义版本；
-  v8 新增只读 `recall_evidence` / `evidence_recalled`（23 个命令）。旧 v1–v7 请求 / 响应被明确拒绝（不是静默兼容），当前没有多版本协商。
+  v8 新增只读 `recall_evidence` / `evidence_recalled`（23 个命令）；v9 新增 `audit_derived_memory` / `quarantine_invalid_derived_memory`
+  与对应结果（25 个命令）。旧 v1–v8 请求 / 响应被明确拒绝（不是静默兼容），当前没有多版本协商。
 - **稳定错误**：`ErrorCode` 是扁平的 snake_case 枚举；`MemoryError` 的每个变体映射到稳定 code（`io` / `json` /
   `config` / `invalid_input` / `quota_exceeded` / `locked` / `not_found` / `permission_denied` / `corrupt` / `unsupported_format`），
   协议自身增加 `invalid_command` / `unsupported_protocol_version` / `serialization` / `invalid_response`。
@@ -714,7 +715,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   错误信封返回其 `EngineError`，伪造的 `ok:true`、版本不匹配、坏 JSON 等返回协议错误；容忍显式 `error:null` / `result:null`、
   额外顶层字段且不校验 `result.kind`。编码器给类型化命令加入顶层
   `protocol_version`；类型化调用不读取该字段（编译器已固定当前协议版本）。
-- **范围与边界**：v8 覆盖 23 个“写入 → 检索 / 预算证据回忆 → 保护检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测”命令：v1 的 18 个——临时流水 / 归档、知识写入与检索 /
+- **范围与边界**：v9 覆盖 25 个“写入 → 检索 / 预算证据回忆 / 派生证据管理 → 保护检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测”命令：v1 的 18 个——临时流水 / 归档、知识写入与检索 /
   读取 / 列表 / 确认、创建命名空间、Episode 记录与检索、上下文追加 / 清空、检查点创建 / 列表 / 恢复 / 分支 / 删除。
   v2 新增 `write_batch`，调用同一个核心事务（最初 `BatchWriteParams` 的 `writes` 只包含 `remember` / `record_episode`）；
   v5 增加 `remove_knowledge { params: { doc_id } }` 与 `remove_episode { params: { episode_id } }`，对应 outcome 的
@@ -834,8 +835,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `upsert_concept` / `relate` / `remove_concept` / `unrelate` 暴露为图 batch，对应 outcome 为
   `concept_upserted` / `relation_related` / `concept_removed` / `relation_unrelated`；同一 v6 还增加
   `recall` / `search_episodes` 的 `required_tags` 与 `recall` 的可选 passage 参数 / 响应字段。
-  该节描述 v6 新增的图及检索字段；当前版本已由 §3.19 提升为 **v8**（协议包 0.9.0）。v1–v7 请求被拒绝
-  （`unsupported_protocol_version`）；v7 不改变这些命令 / 字段，v8 仅新增证据回忆命令与响应。
+  该节描述 v6 新增的图及检索字段；当前版本已由 §3.20 提升为 **v9**（协议包 0.10.0）。v1–v8 请求被拒绝
+  （`unsupported_protocol_version`）；v7 不改变这些命令 / 字段，v8 / v9 只新增各自命令与响应。
   `EngineMemory::open_with_config` 仍把传入的 `Config.quotas` 原样交给核心；v6 的运行时替换默认只作用于当前句柄、
   不写磁盘，重新打开以 `Config.quotas` 为准。若该原生配置启用 `Config.persist_quota_policy`，则运行时策略按上述
   `quota_policy.json` 规则持久化；持久化没有新增或改变配额命令的 JSON 字段。
@@ -928,7 +929,26 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **回归**：`tests/evidence_recall.rs` 6 项覆盖四层解释 / 分数、撤回 Episode 不入选、超大知识让位给精确 passage 偏移、
   确定性贪心与硬预算、受限命名空间隔离与显式越权拒绝、非法输入 / 零结果 / 不写盘、所有通道标签过滤；
   `tests/cli_evidence.rs` 2 项覆盖 JSON / 人类输出、预算与令牌；协议第 11 个集成测试覆盖 v8 全权 / 受限 / 越权 / 非法预算。
-  `cargo test --workspace` 当前 279 项：62 单元、192 core 集成、11 协议集成、2 FFI、12 文档测试。
+  0.9.0 发布时为 279 项：62 单元、192 core 集成、11 协议集成、2 FFI、12 文档测试。
+
+### 3.20 派生记忆证据审计与显式隔离（0.10.0）
+
+- **问题**：Episode 的撤回 / 更正是事实性退场，但显式巩固出的知识是独立记录，仍保留指向旧事件的 `Evidence{kind:"episode"}`。
+  0.9.0 的证据回忆会继续看到这些 Active 知识；若自动级联改写或删除知识，会越过确认 / 证据治理边界。0.10.0 选择显式闭环：
+  只读审计指出受影响项，由宿主决定是否软归档隔离，不新增 Store 或字段。
+- **审计契约**：`audit_derived_memory` 扫描全部知识（含归档），只沿 kind 精确等于 `episode` 的既有引用查找 Episode；
+  Active 计数，Retracted / Superseded（带 `superseded_by`）/ Missing（含空白悬空引用）进入去重排序的问题列表。
+  混合证据只要有一个失效引用就进入 affected，但保留全部引用。引用数量统计包含重复与有效项；非 Episode 证据不参与。
+  审计不写盘、不改状态，也不证明正文真假；Active 仅是证据链状态。
+- **隔离契约**：`quarantine_invalid_derived_memory` 重新审计，只对仍 Active 的 affected 文档调用 Store 内部方法：
+  `status=Archived`、`revision+1`、追加 `derived_evidence_invalidated`，其余字段与完整证据链不动。报告动作前 audit、实际处理的
+  `quarantined` 与原先已归档的 `already_archived`；重复调用幂等。软归档后默认检索与证据回忆不再返回，可用既有 activate 恢复，
+  但恢复不修补证据，下次审计仍命中。逐文档原子写不是跨文档事务，失败后重试会跳过已完成项；没有自动传播或级联删除。
+- **权限与接口**：审计看全部命名空间，隔离改知识状态，二者仅宿主全权。CLI `derived audit|quarantine` 与协议 v9 两个无参数命令
+  都拒绝能力令牌 / 受限 `ScopedEngineMemory`。协议旧 v1–v8 拒绝，磁盘 schema 仍 6、零新字段。
+- **验证**：新增 core 3 项覆盖撤回后只读审计 / 幂等隔离 / 恢复仍命中、更正后 Superseded 和替代事件、缺失与混合证据 / 非 Episode 引用；
+  CLI 2 项与协议第 12 个集成测试覆盖 JSON / 人类输出、幂等与权限。workspace 当前 285 项：62 单元、197 core 集成、12 协议集成、
+  2 FFI、12 文档测试。仍不包含主张级时间区间、自动巩固 / 遗忘、完整擦除语义或质量基准。
 
 ## 4. 不变量
 
@@ -978,7 +998,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     `branch=Some(new)` 只创建新分支，其它分支的检查点与头不动。分支头与被父链引用的检查点不可删除。
 26. 恢复默认先保存当前状态；只有全部新 Store 构建、计划注册表写盘、事务 `committed` 都成功后，才替换内存视图。
     回滚失败时 hub 必须 poisoned；重新打开时 `preparing` 恢复旧状态、`committed` 保留新状态。
-27. 协议（当前 v8）的每个 JSON 请求必须带当前整数 `protocol_version`；不兼容版本在执行业务命令前拒绝。
+27. 协议（当前 v9）的每个 JSON 请求必须带当前整数 `protocol_version`；不兼容版本在执行业务命令前拒绝。
     编码器的响应形状互斥；`parse_envelope` 检查版本、布尔 `ok` 与 `result/error` 的非 null 约束并解析错误，但容忍相反载荷的
     显式 null、额外顶层字段且不校验 `result.kind`，不是完整的严格响应校验器。未知请求参数字段当前被忽略。
 28. 协议错误码是稳定的 snake_case 值；`message` 不稳定。核心业务结果（`needs_confirmation` / `deleted:false` 等）
@@ -1008,7 +1028,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     v5 为 `write_batch` 增加知识 / Episode 删除操作并提升到 5；v6 再为 `write_batch` 增加概念图操作，并为检索增加
     `required_tags` 与可选 passage 字段 / 响应，提升到 6（命令数仍 22）；v7 不新增字段 / 命令，正式纳入确认字段权限收紧与
     隐藏命名空间错误边界，提升到 7（命令数仍 22）；v8 增加只读 `recall_evidence` / `evidence_recalled`，提升到 8（共 23 个命令）；
-    v1–v7 请求被拒绝。
+    v9 增加宿主管理 `audit_derived_memory` / `quarantine_invalid_derived_memory` 与对应结果，提升到 9（共 25 个命令）；v1–v8 请求被拒绝。
     协议句柄用 `open_with_config` 打开时同样执行核心配置中的配额。
 36. 聚合字节账本的 `used` 必须等于当前知识 + Episode 已加载记录的规范持久化字节总和：upsert 写入成功后才提交差值，
     删除释放；`clear_all` 归零，检查点恢复、批量回滚 / Store 重载与内部 `load` 后重新计算。该上限不是全局磁盘配额。
@@ -1025,6 +1045,10 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     同文档只选一个粒度、同 Episode 只选一次，未选候选的 budget / limit / duplicate 计数互斥穷尽。
     引用必须能定位到实际知识 / Episode，passage 字节区间必须与其原文一致。受限回忆的每个候选、正文、引用与图路径须属于
     令牌可读命名空间；显式越权先拒绝并审计。评分信号与理由阈值稳定、可由 `EvidencePack.weights` 与每条 `score` 复算。
+41. `audit_derived_memory` 只看 `kind=="episode"` 的引用，区分 Active 与 Retracted / Superseded / Missing，并必须只读；
+    `quarantine_invalid_derived_memory` 必须重新审计，只归档当时仍 Active 的受影响文档，保留正文 / 全部证据 / verified /
+    confidence 等字段，只改 status、revision 与 changes。重复调用不得重复递增 revision；报告 audit 必为动作前快照。
+    两者是宿主管理操作，不能经能力令牌的执行入口放宽权限；不自动重写、级联删除或宣称审计证明正文真假。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -1050,8 +1074,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 ## 6. 测试策略
 
-当前 workspace 共 **279** 项测试：core 264 项（62 单元 + 192 集成 + 10 文档测试）、protocol 13 项
-（11 集成 + 2 文档测试）、FFI 2 项集成测试。`cargo test --workspace` 已运行 12 项文档测试，单跑 `--doc` 是在重跑同一批，不能另相加。
+当前 workspace 共 **285** 项测试：core 269 项（62 单元 + 197 集成 + 10 文档测试）、protocol 14 项
+（12 集成 + 2 文档测试）、FFI 2 项集成测试。`cargo test --workspace` 已运行 12 项文档测试，单跑 `--doc` 是在重跑同一批，不能另相加。
 
 - 单元测试贴着实现（62）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
@@ -1164,7 +1188,7 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    已有独立的 `agfm passage` CLI、跨查询复用的进程内窗口分词索引，以及 `build_passage_index` 显式激活、
    随知识新增 / 改正文 / 删除自动维护的持久固定窗口词频索引；仍无语义分块 / 向量 chunk index，决策等其它层缓存 /
    十万级与稳定吞吐压测仍未做；0.9.0 的 `recall_evidence` 会组合多次既有检索 / 关联（各有缓存）并复制入选证据，尚无专门延迟 / 内存基准；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 279 项测试 / demo；macOS 未验证。
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 285 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；0.8.0 已加可选
    `workspace_admission_bytes` 高水位准入，在受检入口达到后拒绝增长性写入且不阻止删除 / 恢复，但允许单次写入跨线；
    0.8.1 已把受限会话单条增长写、自动快照与归档增长纳入检查。它仍不是全层精细字节账本，也没有绝不超线的硬上限 /

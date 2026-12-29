@@ -35,7 +35,7 @@ AgfmEngine *agfm_scoped_engine_open(
 );
 
 /*
- * Execute one JSON protocol request (protocol_version 8).
+ * Execute one JSON protocol request (protocol_version 9).
  * `out_len`, when non-NULL, receives the UTF-8 response length excluding its final NUL.
  * Returns a heap-allocated NUL-terminated JSON string; the caller must release it with
  * agfm_string_free. Protocol errors are JSON responses, not NULL.

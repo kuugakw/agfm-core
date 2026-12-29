@@ -1,6 +1,6 @@
 # AGFM Core 使用手册
 
-> 面向使用者。本文说明已发布 **0.9.0** 各层的能力与行为；命令与参数速查见 [CLI 参考](CLI.md)，
+> 面向使用者。本文说明已发布 **0.10.0** 各层的能力与行为；命令与参数速查见 [CLI 参考](CLI.md)，
 > 配置、数据目录、持久化与兼容性见 [运行与数据](OPERATIONS.md)。文档总索引见 [docs/README](README.md)。
 
 ## 版本范围
@@ -14,8 +14,11 @@
 - **0.8.2（历史发布，协议与错误边界补丁）**：线协议提升为 **v7**（v1–v6 请求拒绝；无新字段 / 命令），正式纳入 0.8.1 的确认字段
   语义收紧；隐藏命名空间名、跨命名空间 ID 归属与向量维度错误脱敏；poisoned 早退、批事务自身备份准入与 staging 补偿失败隔离补强。
   核心 Cargo 版本为 **0.8.2**，随源码的协议 crate 为 0.8.2（`publish = false`），磁盘 schema 仍为 **6**。
-- **0.9.0（当前发布，预算证据回忆）**：新增只读 `recall_evidence`，跨知识整条、固定窗口 passage、Active Episode 与图关联组织
+- **0.9.0（历史发布，预算证据回忆）**：新增只读 `recall_evidence`，跨知识整条、固定窗口 passage、Active Episode 与图关联组织
   可解释证据包；核心与协议 crate 为 **0.9.0**（协议仍 `publish = false`），线协议为 **v8**，磁盘 schema 仍为 **6**。
+- **0.10.0（当前发布，派生证据审计与显式隔离）**：新增只读 `audit_derived_memory` 与显式可重试的
+  `quarantine_invalid_derived_memory`；沿既有 Episode 证据引用识别撤回、更正或缺失来源，不新增存储字段。
+  核心与协议 crate 为 **0.10.0**（协议仍 `publish = false`），线协议为 **v9**，磁盘 schema 仍为 **6**。
 
 | 能力 | 状态 | 章节 |
 |---|---|---|
@@ -27,6 +30,7 @@
 | 宿主 JSON 命令协议 | 0.7.0 发布 v1；0.8.0 v6；0.8.2 v7；0.9.0 协议 crate 0.9.0（`publish = false`）为 **v8**，23 个命令 | [协议参考](PROTOCOL.md) |
 | 资源配额、批量写 / 删事务与 poisoned 隔离 | 0.8.0 已发布；0.8.1 补齐会话 / 门禁 / 配额边界；0.8.2 补齐协议与错误 / 补偿边界 | 第 14 节 |
 | 预算证据回忆 | 0.9.0 已发布；跨层候选、五信号评分、引用 / 理由 / 图路径、确定性预算装入 | 第 15 节 |
+| 派生证据审计与隔离 | 0.10.0 已发布；Retracted / Superseded / Missing 审计、只读预览、显式幂等软归档 | 第 16 节 |
 
 **目录**：0.2.1–0.8.2 已发布 — [1 临时流水](#1-临时流水-staging) · [2 分类归档](#2-分类归档-archival) ·
 [3 精确快照](#3-精确快照-snapshot) · [4 知识库与来源治理](#4-知识库与来源治理) · [5 本地检索](#5-本地检索) ·
@@ -41,6 +45,8 @@
 0.8.0 已发布、0.8.1 收紧门禁与确认字段、0.8.2 提升协议与错误边界 — [14 配额与批写](#14-资源配额批量写与-poisoned-隔离080)
 
 0.9.0 已发布 — [15 预算证据回忆](#15-预算证据回忆090)
+
+0.10.0 已发布 — [16 派生记忆证据审计与显式隔离](#16-派生记忆证据审计与显式隔离0100)
 
 ---
 
@@ -934,3 +940,69 @@ confidence 至少 0.8 为 `high_confidence`、真正计算出的新鲜度至少 
 - passage 是词面检索，纯向量查询仍会额外尝试查询文本的 BM25 passage（可用 `include_passages(false)` 关闭）；
   Graph 种子来自查询文本匹配的既有概念，不增加显式种子入口。
 - 不保证跨来源公平配额或背包最优；宿主需根据真实模型 tokenizer 在估算预算外留安全余量。
+
+---
+
+## 16. 派生记忆证据审计与显式隔离（0.10.0）
+
+**定位**：Episode 撤回 / 更正后，之前显式巩固出的知识仍是独立记录，不会自动被改写；`recall_evidence` 也不会替宿主判断事实真假。
+本节提供显式的来源失效检查：`audit_derived_memory` 只读地回答“哪些知识引用了非 Active 或缺失的 Episode”，
+`quarantine_invalid_derived_memory` 由宿主决定是否把受影响的 Active 知识软归档隔离。它不生成新知识、不取代知识正文，也不删除证据。
+
+### 16.1 只读审计
+
+`MemoryHub::audit_derived_memory() -> DerivedMemoryAudit` 扫描全部知识（含 Archived），只看
+`Evidence.kind == "episode"` 的引用；其他 kind（如 `web`）与没有 Episode 引用的普通知识不参与。
+
+- 引用事件存在且 `EpisodeStatus::Active`：计入 `active_references`，不进入 affected。
+- 事件 `Retracted`：`DerivedEvidenceIssue.state = DerivedEvidenceState::Retracted`，`superseded_by = None`。
+- 事件 `Superseded`：状态为 `DerivedEvidenceState::Superseded`，`superseded_by` 是替代它的新 Episode ID。
+- 引用 trim 后找不到事件或为空白：状态为 `DerivedEvidenceState::Missing`，表示悬空证据引用。
+
+`DerivedMemoryAudit` 字段：`scanned_documents`（知识总数）、`episode_references_checked`（Episode 引用总次数，含重复与有效）、
+`active_references`（仍有效次数）、`affected`（至少一个失效引用的文档，按 `doc_id` 排序）。`DerivedMemoryImpact` 字段：
+`doc_id / namespace / category / status / evidence`；`evidence` 是该文档的失效问题，按 Episode ID 排序去重，重复引用不重复报问题。
+知识可以有混合证据：一条有效、一条缺失时仍列入 affected，但只报告失效项，原证据链全部保留。
+
+审计不写盘、不调用 Episode 检索 / 图关联 / 模型，不改知识或 Episode 状态，也不检查正文真假。Active 来源只说明证据链目前仍有效，
+不是“正文一定正确”的保证。审计会看所有命名空间与归档文档，因此是宿主全权管理操作，不开放给受限会话。
+
+### 16.2 显式隔离
+
+`MemoryHub::quarantine_invalid_derived_memory() -> Result<DerivedQuarantineReport>`：
+
+1. 重新执行审计，报告里的 `audit` 是**动作前快照**。
+2. 只选 `audit.affected` 中 `status == Active` 的文档；已在 Archived 的受影响项计入 `already_archived`，不重复写。
+3. 对每个 Active 受影响文档，把 `status` 设为 `Archived`，`revision + 1`，追加一条 `KnowledgeChange`，`reason` 为
+   `derived_evidence_invalidated`、`previous_text = None`。**正文、完整证据链、来源、provenance、verified、confidence、importance、
+   pinned、TTL 与生命周期锚点均保留**；没有删除、没有撤销验证、没有自动“降权”。
+4. `DerivedQuarantineReport.quarantined` 只列本次实际改动的文档 ID（排序），没有主动修改的受影响文档进入 `already_archived`。
+
+隔离是软归档：默认知识检索、passage 与 `recall_evidence` 不再取用；显式 `get_knowledge` / `list_knowledge` 或
+`SearchOptions::include_archived(true)` 仍可检查，便于审计。用 `update_knowledge_metadata(doc_id, KnowledgeUpdate::new().activate())`
+可以恢复 Active，但它不会修补证据；下一次审计仍会命中。要修复应改写 / 确认知识、补充有效证据或删除，均由宿主决定。
+
+**幂等与失败边界**：第二次隔离通常返回 `quarantined = []`、`already_archived = 受影响且已归档数`，revision 不再变化。
+每个文档单独原子写；若中途 I/O 或配额失败会返回错误，先前已归档项不回滚。方法是可安全重试的：已归档项将被跳过，最终可推进到全部处理。
+隔离写入走当前配额与 workspace 准入；若所有受影响项都已 Archived 或没有 affected，不进行增长写、不要求高水位余量。
+毒化 hub 仍拒绝变更；单独 `audit_derived_memory` 是只读诊断，仍可读取内存状态。
+
+### 16.3 源头更正 / 撤回与调用方式
+
+- `retract_episode` / `correct_episode` 保持只改 Episode 层的既有契约，**不会隐式修改知识**。宿主在源头变更后调用
+  `audit_derived_memory` 查看影响，再决定 `quarantine_invalid_derived_memory`。如果新事件替代旧事实，可对新事件显式调用
+  `remember_from_episode` 生成修正知识；它仍走既有相似 / 冲突确认闸门（例如相近正文可能需 `.confirm(true)`）。
+- 删除 Episode 后引用不会级联删除；下一次审计把它列为 `Missing`，由宿主修复或清理悬空引用。更正后的旧事件为 `Superseded`，
+  新事件仍 Active；仅引用新事件的新知识不会被连带隔离。
+- CLI：`agfm derived audit`（只读）；`agfm derived quarantine`（显式软归档）。全局 `--json` 分别输出完整
+  `DerivedMemoryAudit` / `DerivedQuarantineReport`；人类模式列出扫描数、受影响文档、问题状态与替代事件。
+  两者不接受 `--token` / `AGFM_TOKEN`，属于宿主管理命令。
+- 协议 v9：无参数 `audit_derived_memory` → `result.kind = "derived_memory_audited"`，含 `result.audit`；
+  `quarantine_invalid_derived_memory` → `result.kind = "derived_memory_quarantined"`，含 `result.report`。
+  只在全权 `EngineMemory` 开放；`ScopedEngineMemory` 无论持有何种命名空间权利均得到 `permission_denied`。
+
+### 16.4 不保证什么
+
+- 不自动传播、不自动改写、不自动恢复；审计只沿已有 Episode 证据引用，不解析自然语言或推断未记录的依赖。
+- 不是级联删除、不是跨文档事务、不新增隔离原因字段 / schema；隔离原因仅写在既有 `changes` 审计轨迹中。
+- 不处理主张级时间区间、撤回后过期事实的时间点查询、跨版本擦除，也不自动调整 verified / confidence / importance。

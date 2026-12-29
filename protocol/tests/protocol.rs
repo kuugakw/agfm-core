@@ -666,17 +666,17 @@ fn envelope_parser_rejects_forged_responses_and_handle_owns_the_lock() {
     let dir = tempfile::tempdir().unwrap();
     let mut engine = EngineMemory::open(dir.path()).unwrap();
 
-    let success = engine.execute_json(r#"{"protocol_version":8,"op":"status"}"#);
+    let success = engine.execute_json(r#"{"protocol_version":9,"op":"status"}"#);
     let result = EngineMemory::parse_envelope(&success).unwrap();
     assert_eq!(result["kind"], "status");
 
     let failure = engine
-        .execute_json(r#"{"protocol_version":8,"op":"recall","params":{"query":"x","top_k":0}}"#);
+        .execute_json(r#"{"protocol_version":9,"op":"recall","params":{"query":"x","top_k":0}}"#);
     let error = EngineMemory::parse_envelope(&failure).unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
 
     let wrong_version = EngineMemory::parse_envelope(
-        r#"{"protocol_version":9,"ok":true,"result":{"kind":"status"}}"#,
+        r#"{"protocol_version":10,"ok":true,"result":{"kind":"status"}}"#,
     )
     .unwrap_err();
     assert_eq!(
@@ -684,17 +684,17 @@ fn envelope_parser_rejects_forged_responses_and_handle_owns_the_lock() {
         "unsupported_protocol_version"
     );
 
-    let forged = EngineMemory::parse_envelope(r#"{"protocol_version":8,"ok":true}"#).unwrap_err();
+    let forged = EngineMemory::parse_envelope(r#"{"protocol_version":9,"ok":true}"#).unwrap_err();
     assert_eq!(error_code_from(&forged), "invalid_response");
     let bad_json = EngineMemory::parse_envelope("{").unwrap_err();
     assert_eq!(error_code_from(&bad_json), "invalid_response");
     let dual = EngineMemory::parse_envelope(
-        r#"{"protocol_version":8,"ok":true,"result":{},"error":{"code":"io","message":"x"}}"#,
+        r#"{"protocol_version":9,"ok":true,"result":{},"error":{"code":"io","message":"x"}}"#,
     )
     .unwrap_err();
     assert_eq!(error_code_from(&dual), "invalid_response");
     let forged_error = EngineMemory::parse_envelope(
-        r#"{"protocol_version":8,"ok":false,"error":{"code":"made_up","message":"x"}}"#,
+        r#"{"protocol_version":9,"ok":false,"error":{"code":"made_up","message":"x"}}"#,
     )
     .unwrap_err();
     assert_eq!(error_code_from(&forged_error), "invalid_response");
@@ -1469,7 +1469,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     assert!(ids.contains(&"alpha_batch"));
     assert!(!ids.contains(&"alpha_rollback"));
 
-    for old_version in [5, 6, 7] {
+    for old_version in [5, 6, 7, 8] {
         let request = format!(r#"{{"protocol_version":{old_version},"op":"status"}}"#);
         let bad_version: Value = serde_json::from_str(&scoped.execute_json(&request)).unwrap();
         assert_eq!(bad_version["ok"], false);
@@ -1569,6 +1569,93 @@ fn protocol_v8_recalls_budgeted_evidence_and_enforces_token_scope() {
     );
     assert_eq!(invalid["ok"], false);
     assert_eq!(invalid["error"]["code"], "invalid_input");
+}
+
+#[test]
+fn protocol_v9_audits_and_explicitly_quarantines_invalid_derived_knowledge_as_host_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = {
+        let mut hub = MemoryHub::open(dir.path()).unwrap();
+        let episode = hub
+            .record_episode(agfm_core::EpisodeRequest::new(10, "derived source fact"))
+            .unwrap();
+        hub.remember_from_episode(
+            &episode.episode_id,
+            RememberRequest::new("derived source fact", "ops").doc_id("derived-protocol"),
+        )
+        .unwrap();
+        hub.retract_episode(&episode.episode_id, "wrong source", 20)
+            .unwrap();
+        hub.grant_capability(
+            GrantRequest::new("derived-reader")
+                .right(AccessRight::Read)
+                .namespace("default"),
+        )
+        .unwrap()
+        .token
+    };
+    {
+        let mut engine = EngineMemory::open(dir.path()).unwrap();
+        let audit = ok_result(
+            &mut engine,
+            json!({"protocol_version": PROTOCOL_VERSION, "op": "audit_derived_memory"}),
+        );
+        assert_eq!(audit["kind"], "derived_memory_audited");
+        assert_eq!(audit["audit"]["scanned_documents"], 1);
+        assert_eq!(audit["audit"]["active_references"], 0);
+        assert_eq!(audit["audit"]["affected"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            audit["audit"]["affected"][0]["evidence"][0]["state"],
+            "retracted"
+        );
+        let doc_id = audit["audit"]["affected"][0]["doc_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let quarantined = ok_result(
+            &mut engine,
+            json!({
+                "protocol_version": PROTOCOL_VERSION,
+                "op": "quarantine_invalid_derived_memory"
+            }),
+        );
+        assert_eq!(quarantined["kind"], "derived_memory_quarantined");
+        assert_eq!(quarantined["report"]["quarantined"], json!([doc_id]));
+        assert_eq!(quarantined["report"]["already_archived"], 0);
+        let knowledge = ok_result(
+            &mut engine,
+            json!({
+                "protocol_version": PROTOCOL_VERSION,
+                "op": "get_knowledge",
+                "params": {"doc_id": "derived-protocol"}
+            }),
+        );
+        assert_eq!(knowledge["doc"]["status"], "archived");
+        assert_eq!(
+            knowledge["doc"]["changes"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["reason"],
+            "derived_evidence_invalidated"
+        );
+    }
+    let token_request = json!({"protocol_version": PROTOCOL_VERSION, "op": "audit_derived_memory"});
+    {
+        let mut scoped = ScopedEngineMemory::open(dir.path(), token).unwrap();
+        let denied = scoped_call(&mut scoped, token_request);
+        assert_eq!(denied["ok"], false);
+        assert_eq!(denied["error"]["code"], "permission_denied");
+        let denied_quarantine = scoped_call(
+            &mut scoped,
+            json!({
+                "protocol_version": PROTOCOL_VERSION,
+                "op": "quarantine_invalid_derived_memory"
+            }),
+        );
+        assert_eq!(denied_quarantine["ok"], false);
+        assert_eq!(denied_quarantine["error"]["code"], "permission_denied");
+    }
 }
 
 fn error_code_from(error: &EngineError) -> &'static str {

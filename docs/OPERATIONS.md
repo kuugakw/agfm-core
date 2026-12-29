@@ -4,8 +4,8 @@
 > 功能语义见 [使用手册](USAGE.md)，命令见 [CLI 参考](CLI.md)，设计取舍见 [DESIGN](DESIGN.md)。
 > 文档总索引见 [docs/README](README.md)。
 
-**版本范围**：最新发布 **0.9.0**（核心磁盘 schema **6**，核心 Cargo 版本 **0.9.0**）。0.2.1 是历史发布；0.3.0–0.8.2 已发布（各版本 schema 见发布说明）。0.8.0 增加配额、批事务、poisoned 加固、固定窗口 passage 与持久索引、检索优化和命名属性诊断；0.8.1–0.8.2 补齐确认权、会话门禁、错误脱敏与事务 / 补偿边界；0.9.0 新增只读的有预算跨层证据回忆，支持知识、passage、Active Episode 与图关联的统一评分、理由、引用和确定性装入。均不改 schema 6。
-0.9.0 源码随附协议 crate `agfm-core-protocol` 0.9.0（`publish = false`，协议 v8，23 个命令）与可选 C ABI 预览 crate `agfm-core-ffi` 0.1.0（`publish = false`）；二者都不单独发布到 crates.io，也不新增核心磁盘格式。0.8.2 的协议源码为 0.8.2 / v7。
+**版本范围**：最新发布 **0.10.0**（核心磁盘 schema **6**，核心 Cargo 版本 **0.10.0**）。0.2.1 是历史发布；0.3.0–0.9.0 已发布（各版本 schema 见发布说明）。0.8.x 补齐配额、事务、协议与错误边界；0.9.0 新增只读的预算跨层证据回忆；0.10.0 新增 Episode 派生知识证据审计与显式软归档隔离（Retracted / Superseded / Missing），不自动改写知识。均不改 schema 6。
+0.10.0 源码随附协议 crate `agfm-core-protocol` 0.10.0（`publish = false`，协议 v9，25 个命令）与可选 C ABI 预览 crate `agfm-core-ffi` 0.1.0（`publish = false`）；二者都不单独发布到 crates.io，也不新增核心磁盘格式。0.9.0 的协议源码为 0.9.0 / v8。
 
 ## 1. 配置
 
@@ -260,8 +260,8 @@ cargo test
 cargo run --example demo
 ```
 
-当前 workspace 共 **279** 项测试：core 264 项（62 个单元测试 + 192 个集成测试 + 10 个文档编译测试）
-加独立协议 crate 13 项（11 个集成测试 + 2 个文档编译测试）与可选 FFI crate 2 项集成测试。279 已包含这 12 项文档测试，不能另加一次。文档测试以 `no_run` 只编译不执行，
+当前 workspace 共 **285** 项测试：core 269 项（62 个单元测试 + 197 个集成测试 + 10 个文档编译测试）
+加独立协议 crate 14 项（12 个集成测试 + 2 个文档编译测试）与可选 FFI crate 2 项集成测试。285 已包含这 12 项文档测试，不能另加一次。文档测试以 `no_run` 只编译不执行，
 嵌入的是真实 README / 协议 / 使用手册 / 运行数据 Markdown，避免示例与 API 漂移。
 各版本的测试范围、回归重点与测试文件对应关系统一见 [DESIGN §6](DESIGN.md#6-测试策略)，
 每个版本的新增测试数量见 [CHANGELOG](../CHANGELOG.md)。CI 工作流见
@@ -344,9 +344,12 @@ BM25 mean 25.68ms / p50 26.99 / p95 28.26ms，向量 21.45 / 21.32 / 22.36ms，h
     `token_estimate` 只估算证据正文，不含引用 / 理由 / JSON 元数据，也不是具体模型的真实 tokenizer。跨来源相关度只在各通道内除以本次最高原始分，
     不声称不同通道原始分可直接比较。只取 Active Episode，不回退到撤回 / 更正历史；整条知识或 Episode 超预算时不会截短，固定窗口 passage 可作为知识的大项替代。
     没有语义 chunk、查询改写、重排或模型级压缩；这些仍由宿主在 `EvidencePack` 上完成。
+13. 0.10.0 的派生证据审计只验证 `Evidence{kind:"episode"}` 引用是否仍指向 Active Episode，不证明正文真假、不检查其它 kind 的语义；
+    撤回 / 更正不会自动传播到知识，隔离需显式调用且逐文档原子写、无跨文档回滚。隔离只是软归档，保留证据 / verified，不会修补证据；
+    删除 Episode 留下悬空引用，由审计列为 Missing。没有主张级有效区间 / 时间点查询或完整擦除语义。
 
 **后续方向**统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md#6-路线图与落地状态)（OS 职责顺序与来源）与
-[DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。已发布版本为 0.1.0、0.2.1、0.3.0–0.9.0；
+[DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。已发布版本为 0.1.0、0.2.1、0.3.0–0.10.0；
 0.2.0 是未单独发布、能力随 0.2.1 首次发布的历史里程碑。后续开放问题见 DESIGN §7。
 
 相关文档：[使用手册](USAGE.md) · [CLI 参考](CLI.md) · [设计说明](DESIGN.md) · [共同底座](SHARED_CORE.md) ·

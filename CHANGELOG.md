@@ -1,7 +1,41 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。最新发布版本是 **0.9.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.9.0`）。
+> 按时间倒序记录全部变化。最新发布版本是 **0.10.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.10.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
+
+## agfm-core 0.10.0 — 2026-12-29 · 派生记忆证据审计与显式隔离
+
+0.9.0 之后的新能力版本；核心与随源码协议 crate 为 0.10.0，FFI 预览仍 0.1.0，磁盘 schema 仍 6（无新字段 / 无迁移）。
+面向升级用户的说明见 [0.10.0 发布说明](docs/release-notes-agfm-core-v0.10.0.md)。
+
+### 新增
+
+- **只读派生证据审计**：`MemoryHub::audit_derived_memory() -> DerivedMemoryAudit`。扫描全部知识（含归档）的
+  `Evidence{kind:"episode"}`，区分仍 Active、Retracted、Superseded（带 `superseded_by`）与 Missing；
+  返回检查引用数、有效数及受影响的 `DerivedMemoryImpact`（文档 ID / 命名空间 / 分类 / 状态 / 去重排序的问题证据）。
+  无 Episode 证据的知识不受影响；重复引用不重复报问题；审计不写盘、不改知识、不修改 Episode。
+- **显式可重试隔离**：`MemoryHub::quarantine_invalid_derived_memory() -> Result<DerivedQuarantineReport>` 重新审计后，只把
+  Active 且仍有失效 Episode 引用的知识软归档为 Archived；保留正文、完整证据、来源、verified、confidence、重要性等字段，
+  只递增 revision 并追加 `derived_evidence_invalidated` 变更。`DerivedQuarantineReport { audit, quarantined, already_archived }`
+  的 audit 为动作前快照；再次调用不重复写、不重复递增 revision。默认检索 / passage / 证据回忆排除隔离项，显式归档查询仍可见；
+  `KnowledgeUpdate::activate()` 可恢复，但恢复不会修补失效证据，审计会继续命中。
+- **公开类型**：`DerivedEvidenceState`、`DerivedEvidenceIssue`、`DerivedMemoryImpact`、`DerivedMemoryAudit`、
+  `DerivedQuarantineReport`。不新增 Store、持久字段或后台自动传播；源头撤回 / 更正后由宿主显式审计与决定。
+- **CLI 宿主命令**：`agfm derived audit` 只读预览、`agfm derived quarantine` 显式隔离；`--json` 输出对应报告，
+  人类模式列出文档 / 失效状态 / 替代事件。二者带能力令牌会被拒绝。
+- **协议 v9**：新增无参数 `audit_derived_memory`、`quarantine_invalid_derived_memory`，结果
+  `derived_memory_audited { audit }` / `derived_memory_quarantined { report }`，共 25 个命令；v1–v8 请求拒绝。
+  只对全权 `EngineMemory` 开放，`ScopedEngineMemory` 保持 `permission_denied`。C ABI 头文件 / Rust / ctypes 烟测同步 v9。
+
+### 边界与验证
+
+- 审计只验证证据引用状态，不证明正文真假；混合证据只要有任一失效引用即受影响，但完整证据链保留。缺失引用列为 Missing。
+  `retract_episode` / `correct_episode` 不会隐式修改知识，也不级联删除。隔离逐文档原子写，无跨文档事务；中途失败可重试补齐。
+- 新增 `tests/derived_memory.rs` 3 项、`tests/cli_derived.rs` 2 项与协议第 12 个集成测试，总计 **285** 项通过：
+  62 单元、197 core 集成、10 core 文档、12 协议集成、2 协议文档、2 FFI 集成。fmt / clippy / workspace test 通过；
+  FFI 真实 DLL ctypes 烟测报告 protocol_version=9。
+- 使用手册新增第 16 节；协议 / CLI / 运行数据 / 设计 §3.20 与不变量 / OS 路线图 / 文档索引同步。
+  主张级时间语义、自动巩固 / 遗忘与完整擦除语义仍是后续开放问题。
 
 ## agfm-core 0.9.0 — 2026-12-29 · 预算受限的跨层证据回忆与协议 v8
 

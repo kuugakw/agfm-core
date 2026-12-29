@@ -58,6 +58,7 @@ pub mod config;
 pub mod consolidation;
 pub mod context;
 pub mod decision;
+pub mod derivation;
 pub mod doctor;
 pub mod episode;
 pub mod error;
@@ -93,6 +94,10 @@ pub use consolidation::{
 };
 pub use context::{ContextEntry, ContextInfo, ContextState, ContextWindow};
 pub use decision::{DecisionAudit, DecisionGate, DecisionRequest, DecisionReview, DecisionStore};
+pub use derivation::{
+    DerivedEvidenceIssue, DerivedEvidenceState, DerivedMemoryAudit, DerivedMemoryImpact,
+    DerivedQuarantineReport,
+};
 pub use doctor::{
     diagnose_workspace, diagnose_workspace_with_transaction_alert_after, DoctorReport, HealthIssue,
     DEFAULT_TRANSACTION_RESIDUE_ALERT_AFTER_SECONDS,

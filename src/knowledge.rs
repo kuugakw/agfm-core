@@ -2095,6 +2095,32 @@ impl KnowledgeStore {
         Ok(doc)
     }
 
+    /// 把仍有失效 Episode 证据的 Active 知识软归档为派生记忆隔离状态。
+    ///
+    /// 只改生命周期状态并追加审计变更，不删除正文、证据、验证或置信度字段。
+    pub(crate) fn quarantine_invalid_derived(&mut self, doc_id: &str) -> Result<KnowledgeDoc> {
+        let existing = self
+            .docs
+            .get(doc_id)
+            .cloned()
+            .ok_or_else(|| MemoryError::NotFound(format!("知识条目不存在: {doc_id}")))?;
+        if existing.status != LifecycleStatus::Active {
+            return Ok(existing);
+        }
+        let wall_now = util::now_timestamp();
+        let mut doc = existing;
+        doc.status = LifecycleStatus::Archived;
+        doc.revision = doc.revision.saturating_add(1);
+        doc.updated_at = wall_now.clone();
+        doc.changes.push(KnowledgeChange {
+            at: wall_now,
+            reason: "derived_evidence_invalidated".to_string(),
+            previous_text: None,
+        });
+        self.upsert_doc(doc.clone())?;
+        Ok(doc)
+    }
+
     /// 再次使用 / 接触一条知识：重要度 +1（最高 5）、强化次数 +1、刷新逻辑时钟锚点；
     /// 已软归档的条目会重新激活。`now` 不能早于原有锚点（逻辑时钟不能倒退）。
     ///

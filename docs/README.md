@@ -18,9 +18,13 @@
 
 ## 版本状态
 
-截至 2026-12-29，已发布到 crates.io 并创建 GitHub Release 的版本是 **0.1.0、0.2.1、0.3.0–0.9.0**；最新发布是 **0.9.0**（磁盘 schema 6、协议 v8）。**0.2.0 未单独发布**，其能力随 0.2.1 首次进入发布包。
+截至 2026-12-29，已发布到 crates.io 并创建 GitHub Release 的版本是 **0.1.0、0.2.1、0.3.0–0.10.0**；最新发布是 **0.10.0**（磁盘 schema 6、协议 v9）。**0.2.0 未单独发布**，其能力随 0.2.1 首次进入发布包。
 
-- **最新发布：[0.9.0 — 预算受限的跨层证据回忆](release-notes-agfm-core-v0.9.0.md)**。
+- **最新发布：[0.10.0 — 派生记忆的证据审计与显式隔离](release-notes-agfm-core-v0.10.0.md)**。
+  [0.10.0 crates.io](https://crates.io/crates/agfm-core/0.10.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.10.0)。
+  本版新增只读 `audit_derived_memory` 与显式可重试的 `quarantine_invalid_derived_memory`（CLI `derived audit|quarantine`、协议 v9），
+  沿既有 Episode 证据链识别撤回 / 更正 / 缺失来源，只软归档 Active 受影响知识，保留正文 / 证据 / verified。无存储字段或 schema 变化。
+- 上一发布：[0.9.0 — 预算受限的跨层证据回忆](release-notes-agfm-core-v0.9.0.md)。
   [0.9.0 crates.io](https://crates.io/crates/agfm-core/0.9.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.9.0)。
   本版新增只读 `recall_evidence`（`MemoryHub` / `MemorySession`、`agfm evidence`、协议 v8）：知识整条、固定窗口 passage、Active Episode
   与图关联统一候选，五信号评分、稳定引用 / 理由 / 图路径，确定性贪心装入硬 token 预算。不写盘、不调用模型，磁盘 schema 仍 6。
@@ -37,26 +41,26 @@
   该版收口写侧配额、批量写 / 删事务、固定窗口 passage 与持久索引、检索优化和协议 v6；**不含 0.8.1 的安全与门禁修正**。
 - 历史发布：[0.3.0 — 生命周期与回收](release-notes-agfm-core-v0.3.0.md)、[0.4.0 — 通用事件记忆](release-notes-agfm-core-v0.4.0.md)、[0.5.0 — 概念关系图](release-notes-agfm-core-v0.5.0.md)、[0.6.0 — 全量记忆检查点与时间线分支](release-notes-agfm-core-v0.6.0.md)、[0.7.0 — 版本化宿主命令协议](release-notes-agfm-core-v0.7.0.md)。
   [0.7.0 crates.io](https://crates.io/crates/agfm-core/0.7.0) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.7.0)。
-- 0.9.0 源码随附 `agfm-core-protocol` **0.9.0**（`publish = false`，不单独上 crates.io）与 C ABI 预览 `agfm-core-ffi` 0.1.0（同样不单独发布）。
-  协议从 0.7.0 的 v1（18 个命令）到 v4–v7 的 22 个命令，v8 新增 `recall_evidence` 共 23 个；**v1–v7 请求被拒绝**。
-  C ABI 仍是源码随附的预览，不是已发布的生产 ABI，但 `agfm_protocol_version()` 随 0.9.0 返回 8。
+- 0.10.0 源码随附 `agfm-core-protocol` **0.10.0**（`publish = false`，不单独上 crates.io）与 C ABI 预览 `agfm-core-ffi` 0.1.0（同样不单独发布）。
+  协议从 v1 的 18 个命令到 v8 的 23 个，v9 新增两个派生证据管理命令共 25 个；**v1–v8 请求被拒绝**。
+  C ABI 仍是源码随附的预览，但 `agfm_protocol_version()` 随 0.10.0 返回 9。
 - 0.1.0 是最早的正式发布；0.2.1（schema 2）是历史发布，包含未单独发布的 0.2.0 保护域里程碑。0.6.0 起已声明 schema 6；0.2.x–0.5.x 二进制不能读写 schema 6 workspace。
-  0.7.0–0.8.2 的 schema 6 workspace 可由 0.9.0 直接打开，无需迁移；升级前仍建议备份。
-  `main` 当前等于 0.9.0 发布内容。
+  0.7.0–0.9.0 的 schema 6 workspace 可由 0.10.0 直接打开，无需迁移；升级前仍建议备份。
+  `main` 当前等于 0.10.0 发布内容。
 
 ## 文档地图
 
 | 文档 | 内容 | 主要读者 | 版本范围 |
 |---|---|---|---|
-| [根 README](../README.md) | 定位、当前状态、安装、最小示例、文档入口 | 所有人 | 0.9.0 已发布 |
-| [使用手册](USAGE.md) | 13 层能力的行为、字段与 Rust API + 预算证据回忆、资源 / 协议 / 错误边界 | 使用者 / 集成者 | 第 1–14 节 0.2.1–0.8.2；第 15 节 0.9.0 |
-| [CLI 参考](CLI.md) | `agfm` 安装、全局约定、命令、参数与退出码 | CLI 使用者 | 0.3.0–0.9.0 已发布 |
-| [协议参考](PROTOCOL.md) | 独立 `agfm-core-protocol`：23 个命令、JSON envelope、稳定错误码、版本约定与令牌作用域句柄 | 宿主 / 语言桥接入者 | 0.9.0 随版提供 v8（crate 0.9.0，publish=false） |
-| [运行与数据](OPERATIONS.md) | 配置、目录布局、持久化保证、体检、兼容、测试、限制 | 部署者 / 维护者 | 0.3.0–0.9.0 已发布 |
-| [设计说明](DESIGN.md) | 架构、关键设计决策、不变量、测试策略与开放问题 | 维护者 | 0.9.0 发布状态（版本处已标注） |
-| [OS 方向](OS_DIRECTION.md) | 插件线 / 游戏线的反哺依据、版本排序与路线图 | 维护者 | 0.3.0–0.9.0 已发布 |
+| [根 README](../README.md) | 定位、当前状态、安装、最小示例、文档入口 | 所有人 | 0.10.0 已发布 |
+| [使用手册](USAGE.md) | 13 层能力的行为、字段与 Rust API + 预算证据回忆、派生证据审计、资源 / 协议 / 错误边界 | 使用者 / 集成者 | 第 1–14 节 0.2.1–0.8.2；第 15 节 0.9.0；第 16 节 0.10.0 |
+| [CLI 参考](CLI.md) | `agfm` 安装、全局约定、命令、参数与退出码 | CLI 使用者 | 0.3.0–0.10.0 已发布 |
+| [协议参考](PROTOCOL.md) | 独立 `agfm-core-protocol`：25 个命令、JSON envelope、稳定错误码、版本约定与令牌作用域句柄 | 宿主 / 语言桥接入者 | 0.10.0 随版提供 v9（crate 0.10.0，publish=false） |
+| [运行与数据](OPERATIONS.md) | 配置、目录布局、持久化保证、体检、兼容、测试、限制 | 部署者 / 维护者 | 0.3.0–0.10.0 已发布 |
+| [设计说明](DESIGN.md) | 架构、关键设计决策、不变量、测试策略与开放问题 | 维护者 | 0.10.0 发布状态（版本处已标注） |
+| [OS 方向](OS_DIRECTION.md) | 插件线 / 游戏线的反哺依据、版本排序与路线图 | 维护者 | 0.3.0–0.10.0 已发布 |
 | [共同底座](SHARED_CORE.md) | 与 `ai-game-for-memory` 的共享模块、0.2.1 回灌清单与同步约定 | 维护者 | 0.2.1 对账基线 |
-| [CHANGELOG](../CHANGELOG.md) | 按版本倒序的完整变更记录 | 所有人 | 已发布至 0.9.0 |
+| [CHANGELOG](../CHANGELOG.md) | 按版本倒序的完整变更记录 | 所有人 | 已发布至 0.10.0 |
 | [0.8.0 开发过程记录](development-history-agfm-core-v0.8.0.md) | 发布前增量工程记录原文（状态与测试数是当时快照） | 维护者 | 历史归档，不代表最终状态 |
 | `release-notes-*.md` | 每个发布版本的面向用户说明 | 升级用户 | 见下 |
 
@@ -64,7 +68,8 @@
 
 **`agfm-core`**
 
-- [0.9.0 — 预算受限的跨层证据回忆](release-notes-agfm-core-v0.9.0.md)（最新发布）
+- [0.10.0 — 派生记忆的证据审计与显式隔离](release-notes-agfm-core-v0.10.0.md)（最新发布）
+- [0.9.0 — 预算受限的跨层证据回忆](release-notes-agfm-core-v0.9.0.md)
 - [0.8.2 — 协议 v7 与受限作用域错误边界](release-notes-agfm-core-v0.8.2.md)
 - [0.8.1 — 确认权、会话门禁与配额原子性修正](release-notes-agfm-core-v0.8.1.md)
 - [0.8.0 — 资源有界、事务一致与检索增强](release-notes-agfm-core-v0.8.0.md)

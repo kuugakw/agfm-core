@@ -217,6 +217,11 @@ enum Command {
         #[arg(long)]
         recency_half_life: Option<i64>,
     },
+    /// 审计由 Episode 证据支撑的知识，并可显式软归档隔离失效派生知识（宿主命令）
+    Derived {
+        #[command(subcommand)]
+        command: DerivedCommand,
+    },
     /// 长文档固定窗口检索（仅 BM25；返回字符偏移可核对的 PassageHit）
     Passage {
         /// 查询文本
@@ -619,6 +624,14 @@ enum GraphRelationCommand {
     },
     /// 按精确 relation_id 删除关系
     Remove { relation_id: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum DerivedCommand {
+    /// 只读查看哪些知识引用了已撤回、已更正或缺失的 Episode 证据
+    Audit,
+    /// 显式把仍为 Active 的受影响知识软归档（幂等、可重试）
+    Quarantine,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1727,6 +1740,61 @@ fn run(cli: Cli) -> CliResult {
             };
             report_evidence_pack(&pack, as_json)
         }
+        Command::Derived { command } => match command {
+            DerivedCommand::Audit => {
+                let audit = hub.audit_derived_memory();
+                if as_json {
+                    return emit_json(&audit);
+                }
+                println!(
+                    "派生知识证据审计：扫描 {} 篇知识、{} 条 Episode 引用（有效 {}），{} 篇受影响。",
+                    audit.scanned_documents,
+                    audit.episode_references_checked,
+                    audit.active_references,
+                    audit.affected.len()
+                );
+                for impact in &audit.affected {
+                    println!(
+                        "{} [{}] [{}] status={}",
+                        impact.doc_id,
+                        impact.category,
+                        impact.namespace,
+                        lifecycle_status_label(impact.status)
+                    );
+                    for issue in &impact.evidence {
+                        let state = match issue.state {
+                            agfm_core::DerivedEvidenceState::Retracted => "retracted",
+                            agfm_core::DerivedEvidenceState::Superseded => "superseded",
+                            agfm_core::DerivedEvidenceState::Missing => "missing",
+                        };
+                        match &issue.superseded_by {
+                            Some(replacement) => println!(
+                                "  episode {} state={} superseded_by={}",
+                                issue.episode_id, state, replacement
+                            ),
+                            None => println!("  episode {} state={}", issue.episode_id, state),
+                        }
+                    }
+                }
+                Ok(0)
+            }
+            DerivedCommand::Quarantine => {
+                let report = hub.quarantine_invalid_derived_memory()?;
+                if as_json {
+                    return emit_json(&report);
+                }
+                println!(
+                    "派生知识隔离：新归档 {} 篇，受影响且已归档 {} 篇，审计命中 {} 篇。",
+                    report.quarantined.len(),
+                    report.already_archived,
+                    report.audit.affected.len()
+                );
+                for doc_id in &report.quarantined {
+                    println!("  archived {}", doc_id);
+                }
+                Ok(0)
+            }
+        },
         Command::Passage {
             query,
             top_k,

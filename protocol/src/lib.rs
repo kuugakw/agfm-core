@@ -14,12 +14,12 @@ use std::path::Path;
 
 use agfm_core::{
     ArchivalStats, ArchiveCategory, BatchReport, BatchWrite, CoarseType, ConceptRequest, Config,
-    ContextInfo, Episode, EpisodeHit, EpisodeParticipantRole, EpisodeRequest, EpisodeSearchOptions,
-    Evidence, EvidenceOptions, EvidencePack, EvidenceWeights, KnowledgeDoc, MemoryBranch,
-    MemoryCheckpoint, MemoryError, MemoryHub, MemoryRestoreOptions, MemoryRestoreReport,
-    NamespaceInfo, Provenance, QuotaPolicy, QuotaUsage, RelationRequest, RememberRequest,
-    RememberResult, RiskLevel, SearchHit, SearchMode, SearchOptions, StageOptions, StagingRecord,
-    VerifyStatus,
+    ContextInfo, DerivedMemoryAudit, DerivedQuarantineReport, Episode, EpisodeHit,
+    EpisodeParticipantRole, EpisodeRequest, EpisodeSearchOptions, Evidence, EvidenceOptions,
+    EvidencePack, EvidenceWeights, KnowledgeDoc, MemoryBranch, MemoryCheckpoint, MemoryError,
+    MemoryHub, MemoryRestoreOptions, MemoryRestoreReport, NamespaceInfo, Provenance, QuotaPolicy,
+    QuotaUsage, RelationRequest, RememberRequest, RememberResult, RiskLevel, SearchHit, SearchMode,
+    SearchOptions, StageOptions, StagingRecord, VerifyStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,8 +33,9 @@ use serde_json::Value;
 /// `required_tags` 与可选 passage 参数 / 响应字段。
 /// v7 不新增命令 / 字段，正式纳入确认字段权限收紧、隐藏命名空间错误脱敏与作用域错误映射。
 /// v8 新增只读 `recall_evidence`（第 23 个命令），返回带引用、分数分解和预算统计的跨层证据包。
+/// v9 新增宿主管理命令 `audit_derived_memory` 与 `quarantine_invalid_derived_memory`（共 25 个）。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// 引擎边界的稳定错误码；适合程序分支。`message` 只供日志 / 人读，不保证跨版本稳定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -949,6 +950,10 @@ pub enum EngineCommand {
         /// 证据回忆参数。
         params: RecallEvidenceParams,
     },
+    /// 只读审计由 Episode 证据支撑的知识是否引用已撤回 / 已更正 / 缺失来源（v9，无参数、宿主命令）。
+    AuditDerivedMemory,
+    /// 显式软归档隔离仍为 Active 且证据已失效的派生知识（v9，无参数、宿主命令）。
+    QuarantineInvalidDerivedMemory,
     /// 按 ID 获取一条知识；不存在返回 `null`。
     GetKnowledge {
         /// 文档 ID。
@@ -1074,6 +1079,16 @@ pub enum EngineReply {
     EvidenceRecalled {
         /// 带引用、分数分解、理由与预算统计的证据包。
         pack: EvidencePack,
+    },
+    /// 派生知识证据审计结果（v9）。
+    DerivedMemoryAudited {
+        /// 只读审计报告。
+        audit: DerivedMemoryAudit,
+    },
+    /// 显式隔离结果（v9）。
+    DerivedMemoryQuarantined {
+        /// 动作前审计、实际新归档与原本已归档数量。
+        report: DerivedQuarantineReport,
     },
     /// 按 ID 查询的知识；不存在时 `doc` 为 `null`。
     Knowledge {
@@ -1275,6 +1290,14 @@ impl EngineMemory {
                 let (query, options) = params.into_parts();
                 EngineReply::EvidenceRecalled {
                     pack: self.hub.recall_evidence(&query, &options)?,
+                }
+            }
+            EngineCommand::AuditDerivedMemory => EngineReply::DerivedMemoryAudited {
+                audit: self.hub.audit_derived_memory(),
+            },
+            EngineCommand::QuarantineInvalidDerivedMemory => {
+                EngineReply::DerivedMemoryQuarantined {
+                    report: self.hub.quarantine_invalid_derived_memory()?,
                 }
             }
             EngineCommand::GetKnowledge { params } => EngineReply::Knowledge {

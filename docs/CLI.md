@@ -1,16 +1,16 @@
 # AGFM Core CLI 参考
 
-> 面向使用者。本文是 `agfm` 命令行在 **0.9.0** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
+> 面向使用者。本文是 `agfm` 命令行在 **0.10.0** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
 > 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
 > [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
 
-**状态约定**：0.2.1 是历史发布；0.3.0–0.9.0 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检。0.8.2 不新增 CLI 命令 / 参数，将宿主线协议提升为 v7 并脱敏受限错误正文。0.9.0 新增 `evidence` 只读命令与宿主协议 v8；旧 JSON 客户端需改用 `protocol_version: 8`，协议迁移见协议参考。
+**状态约定**：0.2.1 是历史发布；0.3.0–0.10.0 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检。0.8.2 将宿主线协议提升为 v7 并脱敏受限错误正文。0.9.0 新增 `evidence` 只读命令与协议 v8。0.10.0 新增宿主命令 `derived audit` / `derived quarantine` 与协议 v9；旧 JSON 客户端需改用 `protocol_version: 9`。
 
 ## 安装
 
 ```bash
-# 从 crates.io 安装 v0.9.0（仓库根目录也可用 cargo install --path .）
-cargo install agfm-core --version 0.9.0 --locked
+# 从 crates.io 安装 v0.10.0（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.10.0 --locked
 ```
 
 默认 workspace 是当前目录下的 `agfm_core_data/`。`-w / --workspace` 可放在子命令前后，也可用环境变量
@@ -74,6 +74,8 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm`；需要确认时 human 输出列出可检测的数值 / URL / 开关 / 命名属性差异，`--json` 带可选 `structured_conflicts` |
 | `recall <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--mode hybrid\|bm25\|vector] [--include-archived] [--passages --mode bm25 --passage-chars 400 --passage-overlap 80]` | 检索知识；重复 `--tag` 表示必须全部出现（AND）；`--passages` 返回固定字符窗口 `PassageHit`（仅 BM25，`--top-k` 限窗口数，`--json` 输出数组） |
 | `evidence <query> --token-budget N [--top-k 12] [--candidate-limit 32] [--namespace NS] [--mode hybrid\|bm25\|vector] [--include-archived] [--tag TAG]... [--no-passages] [--no-episodes] [--no-graph] [--graph-max-hops 2] [--passage-chars 400] [--passage-overlap 80] [--now N] [--recency-half-life T]` | 0.9.0：在硬 token 预算内跨知识、passage、Active Episode 与图关联组织可解释证据包。`--json` 输出 `EvidencePack`；默认人类输出含每个条目的分数分解、理由、引用、图路径与正文。只读，令牌可用且只返回可读命名空间 |
+| `derived audit` | 0.10.0：只读审计所有知识（含归档）的 Episode 证据引用，报告 Retracted / Superseded（带替代事件）/ Missing 与受影响文档；`--json` 输出 `DerivedMemoryAudit`。宿主命令，不接受令牌 |
+| `derived quarantine` | 0.10.0：显式把仍为 Active 且有失效 Episode 证据的知识软归档；保留正文 / 证据 / verified 等，只递增 revision 并追加 `derived_evidence_invalidated`。可重复调用，`--json` 输出 `DerivedQuarantineReport`。宿主命令，不接受令牌 |
 | `passage <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--include-archived] [--passage-chars 400] [--passage-overlap 80]` | 独立的长文档固定字符窗口检索（仅 BM25；无需 `--mode`）。沿用 category / namespace / AND 标签 / 归档过滤，`--top-k` 限窗口条数；`--json` 输出顶层 `PassageHit` 数组，带 `--token` 时只返回可读命名空间的窗口且不含 hidden |
 | `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`update` 显式更新元数据 |
 | `knowledge build-passage-index [--passage-chars 400] [--passage-overlap 80]` | 0.8.0：显式预构建并持久化全部知识的 passage 窗口词频索引（`knowledge/.agfm-passage-index/`），最后写 `manifest.json` 激活自动维护；之后获准的新增 / 改正文自动刷新单篇，删除清理对应文件。`--json` 输出 `{passage_chars, overlap_chars, documents, built, reused}`，`built + reused == documents`。宿主命令不接受 `--token`，本身受 poisoned / workspace 高水位准入约束；随后的 `passage` / `recall --passages` 按需只读复用已校验索引，检索本身不写盘 |
@@ -253,6 +255,19 @@ candidates_considered / omitted_by_budget / omitted_by_limit / omitted_duplicate
 CLI 不暴露核心的 `weights`、外部 `query_vector` 或图显式种子；需要这些时用 Rust API / 协议 `recall_evidence`。
 带 `--token` / `AGFM_TOKEN` 时 `evidence` 属于令牌可用命令白名单，未指定命名空间只取可读集合；显式指定无权命名空间返回
 `PermissionDenied`（运行期退出码 1），不输出隐藏计数。无效预算等 `InvalidInput` 同样是运行期退出码 1。
+
+### 0.10 派生记忆证据审计与隔离
+
+`agfm derived audit` 只读，输出 `scanned_documents / episode_references_checked / active_references / affected`；每个 affected 带
+`doc_id / namespace / category / status / evidence`，每条 issue 是 `{episode_id,state,superseded_by?}`，`state` 为
+`retracted / superseded / missing`。重复的 Episode 引用只报一个问题；无 Episode 证据的普通知识不受影响。
+
+`agfm derived quarantine` 重新审计后只归档 affected 中仍为 `active` 的文档，JSON 为
+`{audit, quarantined, already_archived}`，其中 `audit` 是动作前快照。它不改正文、证据、verified、confidence、重要度，
+不删除 Episode，不自动改写；恢复用协议 / Rust 的知识元数据激活，恢复不修补证据，所以再次审计仍会命中。
+再次运行 quarantine 通常得到空 `quarantined` 与相应的 `already_archived`，不会重复递增 revision。
+逐文档写入而并非跨文档事务；失败后安全重试会跳过已完成项。两者是宿主管理命令，带 `--token` / `AGFM_TOKEN` 会被拒绝（退出码 1）。
+核心行为、公式外的边界与示例见 [使用手册第 16 节](USAGE.md#16-派生记忆证据审计与显式隔离0100)。
 
 ## 令牌与命名空间
 
