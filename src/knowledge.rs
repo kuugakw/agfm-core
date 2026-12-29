@@ -160,6 +160,29 @@ fn default_source() -> String {
     "unknown".to_string()
 }
 
+/// 主张槽位时间线上的一条版本；按取代链从最早到最新排列。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClaimTimelineEntry {
+    /// 知识文档 ID。
+    pub doc_id: String,
+    /// 完整正文。
+    pub text: String,
+    /// 分类。
+    pub category: String,
+    /// 生效下界（含）；`None` 表示无下界。
+    pub valid_from: Option<i64>,
+    /// 失效上界（不含）；`None` 表示无上界。
+    pub valid_until: Option<i64>,
+    /// 显式取代的前一版本 ID。
+    pub supersedes: Option<String>,
+    /// 取代本版本的下一版本 ID；链尾为 `None`。
+    pub superseded_by: Option<String>,
+    /// 当前软归档 / 使用状态。
+    pub status: LifecycleStatus,
+    /// 是否经宿主 / 用户验证。
+    pub verified: bool,
+}
+
 fn default_namespace() -> String {
     DEFAULT_NAMESPACE.to_string()
 }
@@ -460,6 +483,8 @@ pub struct KnowledgeUpdate {
     pub status: Option<LifecycleStatus>,
     /// TTL 更新；`Some(None)` 清空已有 TTL（见 [`Self::clear_ttl`]）。
     pub ttl: Option<Option<i64>>,
+    /// 清空指向已擦除旧版本 / 人工断链的 `supersedes` 引用；不会改写正文或有效期。
+    pub clear_supersedes: bool,
 }
 
 impl KnowledgeUpdate {
@@ -581,6 +606,12 @@ impl KnowledgeUpdate {
     /// 清除已有 TTL。
     pub fn clear_ttl(mut self) -> Self {
         self.ttl = Some(None);
+        self
+    }
+
+    /// 清空 `supersedes` 反向引用（例如该旧文档已被硬擦除）；其它字段按本次更新保持不变。
+    pub fn clear_supersedes(mut self) -> Self {
+        self.clear_supersedes = true;
         self
     }
 }
@@ -1432,6 +1463,100 @@ impl KnowledgeStore {
         };
         let shadowed = self.shadowed_claim_ids(as_of);
         self.claim_visible_with_shadow(doc, as_of, &shadowed)
+    }
+
+    /// 返回一个命名空间 / 主张槽位的全部版本（含已软归档和已取代版本），按取代链从旧到新。
+    /// 不按逻辑时钟过滤，也不改变任何文档；槽位不存在返回空列表。
+    pub fn claim_timeline(
+        &self,
+        namespace: &str,
+        claim_key: &str,
+    ) -> Result<Vec<ClaimTimelineEntry>> {
+        validate_namespace_name(namespace)?;
+        let key = claim_key.trim();
+        if key.is_empty() {
+            return Err(MemoryError::InvalidInput(
+                "claim_key 必须为非空字符串".into(),
+            ));
+        }
+        let canonical = text::canonical_text(key);
+        let docs: Vec<&KnowledgeDoc> = self
+            .docs
+            .values()
+            .filter(|doc| {
+                doc.namespace == namespace
+                    && doc
+                        .claim_key
+                        .as_deref()
+                        .is_some_and(|stored| text::canonical_text(stored) == canonical)
+            })
+            .collect();
+        let Some(first) = docs.first() else {
+            return Ok(Vec::new());
+        };
+        let _ = first;
+        let by_id: HashMap<&str, &KnowledgeDoc> =
+            docs.iter().map(|doc| (doc.doc_id.as_str(), *doc)).collect();
+        let mut successor: HashMap<&str, &str> = HashMap::new();
+        for doc in &docs {
+            if let Some(previous) = doc.supersedes.as_deref() {
+                if by_id.contains_key(previous) {
+                    successor.insert(previous, doc.doc_id.as_str());
+                }
+            }
+        }
+        let mut ordered: Vec<&KnowledgeDoc> = Vec::with_capacity(docs.len());
+        let mut visited: HashSet<&str> = HashSet::new();
+        let mut tips: Vec<&KnowledgeDoc> = docs
+            .iter()
+            .copied()
+            .filter(|doc| !successor.contains_key(doc.doc_id.as_str()))
+            .collect();
+        let timeline_sort = |left: &&KnowledgeDoc, right: &&KnowledgeDoc| {
+            left.valid_from
+                .unwrap_or(i64::MIN)
+                .cmp(&right.valid_from.unwrap_or(i64::MIN))
+                .then_with(|| left.doc_id.cmp(&right.doc_id))
+        };
+        tips.sort_by(timeline_sort);
+        for tip in tips {
+            let mut reverse_chain = Vec::new();
+            let mut current = Some(tip);
+            while let Some(doc) = current {
+                if !visited.insert(doc.doc_id.as_str()) {
+                    break;
+                }
+                reverse_chain.push(doc);
+                current = doc
+                    .supersedes
+                    .as_deref()
+                    .and_then(|previous| by_id.get(previous).copied());
+            }
+            ordered.extend(reverse_chain.into_iter().rev());
+        }
+        let mut leftovers: Vec<&KnowledgeDoc> = docs
+            .iter()
+            .copied()
+            .filter(|doc| !visited.contains(doc.doc_id.as_str()))
+            .collect();
+        leftovers.sort_by(timeline_sort);
+        ordered.extend(leftovers);
+        Ok(ordered
+            .into_iter()
+            .map(|doc| ClaimTimelineEntry {
+                doc_id: doc.doc_id.clone(),
+                text: doc.text.clone(),
+                category: doc.category.clone(),
+                valid_from: doc.valid_from,
+                valid_until: doc.valid_until,
+                supersedes: doc.supersedes.clone(),
+                superseded_by: successor
+                    .get(doc.doc_id.as_str())
+                    .map(|id| (*id).to_string()),
+                status: doc.status,
+                verified: doc.verified,
+            })
+            .collect())
     }
 
     /// 打开（或创建）`<workspace>/knowledge/` 并加载全部文档、重建内存索引。
@@ -2303,6 +2428,9 @@ impl KnowledgeStore {
                 doc.ttl = ttl;
                 changed = true;
             }
+        }
+        if update.clear_supersedes && doc.supersedes.take().is_some() {
+            changed = true;
         }
 
         if !changed {

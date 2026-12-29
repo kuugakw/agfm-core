@@ -1,10 +1,10 @@
 # AGFM Core CLI 参考
 
-> 面向使用者。本文是 `agfm` 命令行在 **0.10.0** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
+> 面向使用者。本文是 `agfm` 命令行的参数、默认值与退出码参考：最新发布 **0.10.0**，另标注本地 **0.11.0 未发布**增量；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
 > 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
 > [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
 
-**状态约定**：0.2.1 是历史发布；0.3.0–0.10.0 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检。0.8.2 将宿主线协议提升为 v7 并脱敏受限错误正文。0.9.0 新增 `evidence` 只读命令与协议 v8。0.10.0 新增宿主命令 `derived audit` / `derived quarantine` 与协议 v9；旧 JSON 客户端需改用 `protocol_version: 9`。
+**状态约定**：0.2.1 是历史发布；0.3.0–0.10.0 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检。0.8.2 将宿主线协议提升为 v7 并脱敏受限错误正文。0.9.0 新增 `evidence` 只读命令与协议 v8。0.10.0 新增宿主命令 `derived audit` / `derived quarantine` 与协议 v9。**本地 0.11.0 尚未发布**：新增 `timeline` / `maintain` / `erase`，并为 `remember` 增加主张时间字段、为 `recall` / `passage` / `evidence` 增加 `--as-of`；线协议为 v10（28 个命令），磁盘 schema 7；未推送 tag、未发布。旧已发布客户端仍应使用 v9。
 
 ## 安装
 
@@ -76,6 +76,9 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `evidence <query> --token-budget N [--top-k 12] [--candidate-limit 32] [--namespace NS] [--mode hybrid\|bm25\|vector] [--include-archived] [--tag TAG]... [--no-passages] [--no-episodes] [--no-graph] [--graph-max-hops 2] [--passage-chars 400] [--passage-overlap 80] [--now N] [--recency-half-life T]` | 0.9.0：在硬 token 预算内跨知识、passage、Active Episode 与图关联组织可解释证据包。`--json` 输出 `EvidencePack`；默认人类输出含每个条目的分数分解、理由、引用、图路径与正文。只读，令牌可用且只返回可读命名空间 |
 | `derived audit` | 0.10.0：只读审计所有知识（含归档）的 Episode 证据引用，报告 Retracted / Superseded（带替代事件）/ Missing 与受影响文档；`--json` 输出 `DerivedMemoryAudit`。宿主命令，不接受令牌 |
 | `derived quarantine` | 0.10.0：显式把仍为 Active 且有失效 Episode 证据的知识软归档；保留正文 / 证据 / verified 等，只递增 revision 并追加 `derived_evidence_invalidated`。可重复调用，`--json` 输出 `DerivedQuarantineReport`。宿主命令，不接受令牌 |
+| `timeline <claim_key> [--namespace default]` | 0.11.0 未发布：按取代链旧到新列出槽位全部版本（含归档 / 已取代），标明区间、`superseded_by` 与 verified；`--json` 输出 `ClaimTimelineEntry` 数组。宿主只读命令，不接受令牌 |
+| `maintain --policy FILE` | 0.11.0 未发布：读取完整 `MaintenancePolicy` JSON（now / consolidation / lifecycle / quarantine_invalid_derived），显式运行确定性维护；`--json` 输出 `MaintenanceReport`。宿主命令，不接受令牌 |
+| `erase <doc_id>` | 0.11.0 未发布：不可逆定向硬擦除活知识、证据 / supersedes 引用、相关副本与日志；`--json` 输出 `ErasureReport`。`verified_clean=false` 时仍输出报告但退出码为 3，提示未知残留未清零。宿主命令，不接受令牌 |
 | `passage <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--include-archived] [--passage-chars 400] [--passage-overlap 80]` | 独立的长文档固定字符窗口检索（仅 BM25；无需 `--mode`）。沿用 category / namespace / AND 标签 / 归档过滤，`--top-k` 限窗口条数；`--json` 输出顶层 `PassageHit` 数组，带 `--token` 时只返回可读命名空间的窗口且不含 hidden |
 | `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`update` 显式更新元数据 |
 | `knowledge build-passage-index [--passage-chars 400] [--passage-overlap 80]` | 0.8.0：显式预构建并持久化全部知识的 passage 窗口词频索引（`knowledge/.agfm-passage-index/`），最后写 `manifest.json` 激活自动维护；之后获准的新增 / 改正文自动刷新单篇，删除清理对应文件。`--json` 输出 `{passage_chars, overlap_chars, documents, built, reused}`，`built + reused == documents`。宿主命令不接受 `--token`，本身受 poisoned / workspace 高水位准入约束；随后的 `passage` / `recall --passages` 按需只读复用已校验索引，检索本身不写盘 |
@@ -268,6 +271,27 @@ CLI 不暴露核心的 `weights`、外部 `query_vector` 或图显式种子；�
 再次运行 quarantine 通常得到空 `quarantined` 与相应的 `already_archived`，不会重复递增 revision。
 逐文档写入而并非跨文档事务；失败后安全重试会跳过已完成项。两者是宿主管理命令，带 `--token` / `AGFM_TOKEN` 会被拒绝（退出码 1）。
 核心行为、公式外的边界与示例见 [使用手册第 16 节](USAGE.md#16-派生记忆证据审计与显式隔离0100)。
+
+### 0.11 未发布：主张时间线、确定性维护与定向擦除
+
+**状态：当前本地源码 0.11.0，未发布；不要用这些命令的当前行为替代 0.10.0 稳定参考。** 磁盘 schema 7，打开 schema 6 时由既有流程升级；
+0.10.0 及更早二进制拒绝更高 schema，升级前备份。协议 v10 新增 `claim_timeline` / `run_maintenance` / `erase_knowledge`，
+`remember` 支持 `claim_key / valid_from / valid_until / supersedes`，`recall / passage / evidence` 支持 `--as-of`。
+
+- `remember ... --claim-key K --valid-from N --valid-until M --supersedes PREV`：区间左闭右开，逻辑值由宿主提供。
+  同一命名空间 / 规范化槽位只允许一条当前链尾；后续新断言只能指向链尾，不能分支、回指旧版或跨命名空间。显式取代不再额外要
+  `--confirm` 绕过相似冲突；旧正文不原地改写。`--supersedes` 要求 `--claim-key` 与 `--valid-from`。
+- `recall / passage / evidence ... --as-of T`：只取该时刻有效且未被已生效取代遮蔽的知识 / passage / 图关联候选。默认无 `as_of` 时
+  仍隐藏已取代旧版。`timeline` 不看逻辑时钟，返回完整链（如不存在则为空数组）。
+- `maintain --policy FILE`：策略是完整 JSON（不省略会默认；`consolidation` 可用 null，`lifecycle` 可用 null 或完整三字段对象）。
+  先隔离失效派生知识，再显式巩固 Episode，再生命周期软归档；不会读系统时钟 / 调模型 / 启动线程，不自动确认冲突、不硬删除。
+  非全局事务，失败可重试。协议同类命令 `run_maintenance` 使用相同字段。
+- `erase DOC_ID`：不可逆。删除活文档、脱去其它知识证据引用、清空指向它的 `supersedes` 反向引用；含目标标识的快照 / 检查点副本
+  以及 staging / archival / 审计 / 上下文 / Episode / 图 / workflow 日志采用整份或整类保护性清除。所有数量、删除对象与
+  `residual_files` 都在 JSON 中；报告不干净时输出仍有效但退出码为 **3**，不会伪称完整成功。重复调用安全。
+  它不能控制 workspace 外的备份 / 导出 / 系统日志；未知文件残留必须由宿主清除后再运行。所有新命令不接受 `--token` / `AGFM_TOKEN`。
+
+核心语义、限制和返回类型字段见 [使用手册第 17 节](USAGE.md#17-0110-未发布增量主张时间维护质量与擦除)。
 
 ## 令牌与命名空间
 

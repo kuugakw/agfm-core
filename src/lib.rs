@@ -121,9 +121,10 @@ pub use hub::{
     CleanupReport, HubStats, MemoryHub, FORMAT_NAME, LEGACY_FORMAT_NAME, SCHEMA_VERSION,
 };
 pub use knowledge::{
-    ConflictReason, Evidence, KnowledgeChange, KnowledgeDoc, KnowledgeStore, KnowledgeUpdate,
-    PassageHit, PassageIndexReport, RememberRequest, RememberResult, RememberStatus, SearchHit,
-    SearchOptions, SearchOutcome, StructuredConflict, StructuredConflictKind,
+    ClaimTimelineEntry, ConflictReason, Evidence, KnowledgeChange, KnowledgeDoc, KnowledgeStore,
+    KnowledgeUpdate, PassageHit, PassageIndexReport, RememberRequest, RememberResult,
+    RememberStatus, SearchHit, SearchOptions, SearchOutcome, StructuredConflict,
+    StructuredConflictKind,
 };
 pub use lifecycle::{
     validate_importance, validate_ttl, LifecycleArchiveReason, LifecycleArchivedItem,

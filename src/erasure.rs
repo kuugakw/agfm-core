@@ -17,6 +17,8 @@ pub struct ErasureReport {
     pub doc_removed: bool,
     /// 从其它知识证据链中移除的、引用该 ID 的证据条数。
     pub evidence_references_scrubbed: usize,
+    /// 从后续版本 / 其它知识中清空的、指向被擦除版本的 `supersedes` 引用条数。
+    pub supersedes_references_cleared: usize,
     /// 因包含目标标识而整批清除的 staging 临时流水文件数。
     pub staging_files_cleared: usize,
     /// 因包含目标标识而整批清除的 archival 归档文件数。

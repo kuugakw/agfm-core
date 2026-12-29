@@ -24,12 +24,17 @@
   删除含目标 ID 的快照 / 全量检查点副本；含目标 ID 的 staging / archival / 访问审计 / 上下文 / Episode / 图 / workflow 日志
   保护性整类清除并逐项报告。末尾扫描 workspace 常规文件，`residual_files` 列出未知残留且 `verified_clean` 只有为空才成立。
   不控制 workspace 外备份 / 导出 / 系统日志，不伪称已清除残留。重启、原始文件扫描、未知残留与保护性 Episode 清除均有测试。
-- 当前未发布 workspace 共 **300** 项测试通过；fmt / 严格 clippy 通过。版本仍未推送 tag、未发布 crate、未创建 GitHub Release。
+- **协议 v10 / CLI 收口**：新增宿主命令 `run_maintenance`、`erase_knowledge`、`claim_timeline`（共 28 个命令）；
+  新增 `MemoryHub::claim_timeline` / `ClaimTimelineEntry`、`KnowledgeUpdate::clear_supersedes()`；擦除后续版本的 `supersedes`
+  反向引用并报告数量。CLI 新增 `timeline` / `maintain --policy FILE` / `erase DOC_ID`；擦除不干净仍输出报告且退出码 3。
+  同步更新协议、CLI、使用手册与开发说明。
+- 当前未发布 workspace 共 **303** 项测试通过；fmt / 严格 clippy 通过。版本仍未推送 tag、未发布 crate、未创建 GitHub Release。
 
-### 发布前收口（仍属未发布 0.11.0）
+### 边界与未发布状态
 
-- 目前核心能力与测试已就位；协议 / CLI 的完整维护、擦除与时间线命令面、质量示例纳入自动门禁、全量文档回头审计与最终门禁计数尚待收口。
-- 擦除无法支配 workspace 外副本；具体边界见 [0.11.0 开发说明](docs/release-notes-agfm-core-v0.11.0.md)。
+- 核心与协议 / CLI 的本轮能力已实现并测试；质量示例由 `--all-targets` 编译门禁覆盖，测试验证同一固定基准。
+  0.11.0 **仍未发布**；等维护者明确说“发”才推送 / tag / 发布。
+- 擦除无法支配 workspace 外副本；维护不是后台调度器、质量基准不是语义裁判。具体边界见 [0.11.0 开发说明](docs/release-notes-agfm-core-v0.11.0.md)。
 
 ## agfm-core 0.10.0 — 2026-12-29 · 派生记忆证据审计与显式隔离
 

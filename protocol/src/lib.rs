@@ -13,18 +13,20 @@ use std::fmt;
 use std::path::Path;
 
 use agfm_core::{
-    ArchivalStats, ArchiveCategory, BatchReport, BatchWrite, CoarseType, ConceptRequest, Config,
-    ContextInfo, DerivedMemoryAudit, DerivedQuarantineReport, Episode, EpisodeHit,
-    EpisodeParticipantRole, EpisodeRequest, EpisodeSearchOptions, Evidence, EvidenceOptions,
-    EvidencePack, EvidenceWeights, KnowledgeDoc, MemoryBranch, MemoryCheckpoint, MemoryError,
-    MemoryHub, MemoryRestoreOptions, MemoryRestoreReport, NamespaceInfo, Provenance, QuotaPolicy,
-    QuotaUsage, RelationRequest, RememberRequest, RememberResult, RiskLevel, SearchHit, SearchMode,
-    SearchOptions, StageOptions, StagingRecord, VerifyStatus,
+    ArchivalStats, ArchiveCategory, BatchReport, BatchWrite, ClaimTimelineEntry, CoarseType,
+    ConceptRequest, Config, ConsolidationPolicy, ContextInfo, DerivedMemoryAudit,
+    DerivedQuarantineReport, Episode, EpisodeHit, EpisodeParticipantRole, EpisodeRequest,
+    EpisodeSearchOptions, ErasureReport, Evidence, EvidenceOptions, EvidencePack, EvidenceWeights,
+    KnowledgeDoc, LifecyclePolicy, MaintenancePolicy, MaintenanceReport, MemoryBranch,
+    MemoryCheckpoint, MemoryError, MemoryHub, MemoryRestoreOptions, MemoryRestoreReport,
+    NamespaceInfo, Provenance, QuotaPolicy, QuotaUsage, RelationRequest, RememberRequest,
+    RememberResult, RiskLevel, SearchHit, SearchMode, SearchOptions, StageOptions, StagingRecord,
+    VerifyStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前 JSON 线协议版本（v7）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
+/// 当前 JSON 线协议版本（未发布 0.11.0 为 v10）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
 ///
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
 /// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测；
@@ -34,7 +36,8 @@ use serde_json::Value;
 /// v7 不新增命令 / 字段，正式纳入确认字段权限收紧、隐藏命名空间错误脱敏与作用域错误映射。
 /// v8 新增只读 `recall_evidence`（第 23 个命令），返回带引用、分数分解和预算统计的跨层证据包。
 /// v9 新增宿主管理命令 `audit_derived_memory` 与 `quarantine_invalid_derived_memory`（共 25 个）。
-/// v10 为知识写入与检索增加主张级时间元数据 / as_of（未发布 0.11.0 增量）。
+/// v10 为知识写入与检索增加主张级时间元数据 / as_of，并新增宿主管理的 `run_maintenance`、
+/// `erase_knowledge`、`claim_timeline`（共 28 个命令；未发布 0.11.0 增量）。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
 pub const PROTOCOL_VERSION: u32 = 10;
 
@@ -936,6 +939,52 @@ pub struct CheckpointDeleteParams {
     pub checkpoint_id: String,
 }
 
+/// `run_maintenance` 的参数：逻辑时钟与可独立关闭的维护步骤（v10）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunMaintenanceParams {
+    /// 宿主提供的逻辑时钟；不读取系统时间。
+    pub now: i64,
+    /// 可选 Episode → 知识显式巩固策略；省略跳过。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consolidation: Option<ConsolidationPolicy>,
+    /// 可选生命周期衰减 / TTL 软归档策略；省略跳过。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<LifecyclePolicy>,
+    /// 是否先保护性软归档失效 Episode 来源的 Active 派生知识。
+    #[serde(default)]
+    pub quarantine_invalid_derived: bool,
+}
+
+impl RunMaintenanceParams {
+    fn into_policy(self) -> MaintenancePolicy {
+        let mut policy = MaintenancePolicy::new(self.now);
+        if let Some(consolidation) = self.consolidation {
+            policy = policy.consolidation(consolidation);
+        }
+        if let Some(lifecycle) = self.lifecycle {
+            policy = policy.lifecycle(lifecycle);
+        }
+        policy.quarantine_invalid_derived(self.quarantine_invalid_derived)
+    }
+}
+
+/// `erase_knowledge` 的参数（v10，宿主管理命令）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EraseKnowledgeParams {
+    /// 要定向硬擦除的知识文档 ID。
+    pub doc_id: String,
+}
+
+/// `claim_timeline` 的参数（v10，宿主管理命令）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaimTimelineParams {
+    /// 主张槽位键（非空）。
+    pub claim_key: String,
+    /// 命名空间；省略使用 `default`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+}
+
 /// `set_quota_policy` 的参数（v3 新增）；`policy` 里省略的可选字段按 `None` 处理。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetQuotaPolicyParams {
@@ -991,6 +1040,21 @@ pub enum EngineCommand {
     AuditDerivedMemory,
     /// 显式软归档隔离仍为 Active 且证据已失效的派生知识（v9，无参数、宿主命令）。
     QuarantineInvalidDerivedMemory,
+    /// 显式运行一次确定性的派生隔离 / Episode 巩固 / 生命周期软归档维护（v10，宿主命令）。
+    RunMaintenance {
+        /// 维护策略与逻辑时钟。
+        params: RunMaintenanceParams,
+    },
+    /// 定向硬擦除知识、证据引用、相关副本与日志，并返回统一残留报告（v10，宿主命令）。
+    EraseKnowledge {
+        /// 目标知识文档 ID。
+        params: EraseKnowledgeParams,
+    },
+    /// 按取代链旧到新列出一个主张槽位的全部版本（v10，宿主命令）。
+    ClaimTimeline {
+        /// 命名空间与主张键。
+        params: ClaimTimelineParams,
+    },
     /// 按 ID 获取一条知识；不存在返回 `null`。
     GetKnowledge {
         /// 文档 ID。
@@ -1126,6 +1190,25 @@ pub enum EngineReply {
     DerivedMemoryQuarantined {
         /// 动作前审计、实际新归档与原本已归档数量。
         report: DerivedQuarantineReport,
+    },
+    /// 一次确定性维护的完整报告（v10）。
+    MaintenanceRun {
+        /// 各启用步骤的报告。
+        report: MaintenanceReport,
+    },
+    /// 定向硬擦除报告（v10）。
+    KnowledgeErased {
+        /// 清除范围、数量与统一残留报告。
+        report: ErasureReport,
+    },
+    /// 一个主张槽位的完整版本链（v10）。
+    ClaimTimeline {
+        /// 使用的命名空间。
+        namespace: String,
+        /// 规范化前的请求主张键。
+        claim_key: String,
+        /// 旧到新的全部版本；不存在为空。
+        entries: Vec<ClaimTimelineEntry>,
     },
     /// 按 ID 查询的知识；不存在时 `doc` 为 `null`。
     Knowledge {
@@ -1335,6 +1418,21 @@ impl EngineMemory {
             EngineCommand::QuarantineInvalidDerivedMemory => {
                 EngineReply::DerivedMemoryQuarantined {
                     report: self.hub.quarantine_invalid_derived_memory()?,
+                }
+            }
+            EngineCommand::RunMaintenance { params } => EngineReply::MaintenanceRun {
+                report: self.hub.run_maintenance(&params.into_policy())?,
+            },
+            EngineCommand::EraseKnowledge { params } => EngineReply::KnowledgeErased {
+                report: self.hub.erase_knowledge(&params.doc_id)?,
+            },
+            EngineCommand::ClaimTimeline { params } => {
+                let namespace = params.namespace.unwrap_or_else(|| "default".to_string());
+                let entries = self.hub.claim_timeline(&namespace, &params.claim_key)?;
+                EngineReply::ClaimTimeline {
+                    namespace,
+                    claim_key: params.claim_key,
+                    entries,
                 }
             }
             EngineCommand::GetKnowledge { params } => EngineReply::Knowledge {

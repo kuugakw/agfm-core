@@ -61,9 +61,24 @@
   调用方应清除后再调用复核。第三方已复制到 workspace 外的导出、备份和系统日志不在本方法控制内，也没有不可逆加密粉粹或按人 / 主题的编排。
 - 0.11.0 中所有已实现能力仍属未发布；上述“保护性整类清除”是删除知识时遇到副本的策略，不是独立的整库清理工具。
 
-## 收口与边界
+## 协议 v10 与 CLI / 文档收口
 
-- 核心库已实现本轮要求的主张时间语义、确定性维护、质量基准与定向擦除 / 残留报告，并有测试验证；尚待发布前线协议 / CLI
-  的维护、擦除与时间线命令面整合、全量文档回头审计、最终门禁计数和用户明确说“发”。这些均属 0.11.0 未发布状态，不影响“未发布”约束。
-- 擦除无法控制 workspace 外的备份 / 导出 / 系统日志；调用方必须结合 `residual_files` 与自身保留策略。时间 / 维护 / 质量 / 擦除的新接口
-  当前先开放核心 API 与已有 CLI 的 `as_of` / 主张写入，不把所有新核心 API 宣称成已有稳定协议命令。
+- `PROTOCOL_VERSION = 10`（未发布，共 28 个命令）：在已有主张元数据 / `as_of` 基础上新增宿主管理命令：
+  `run_maintenance` → `maintenance_run { report }`；`erase_knowledge` → `knowledge_erased { report }`；
+  `claim_timeline` → `claim_timeline { namespace, claim_key, entries }`。作用域 `ScopedEngineMemory` 一律拒绝这些管理命令。
+- CLI 新增：`timeline CLAIM_KEY [--namespace default]`（只读完整版本链）；`maintain --policy FILE`（完整 `MaintenancePolicy` JSON，
+  未启用步骤 null）；`erase DOC_ID`（不可逆，`--json` 输出 `ErasureReport`，`verified_clean=false` 时退出码 **3**）。
+  `remember` 新增 `--claim-key / --valid-from / --valid-until / --supersedes`；`recall` / `passage` / `evidence` 新增 `--as-of`。
+  新宿主命令不接受 `--token` / `AGFM_TOKEN`。
+- 核心新增 `MemoryHub::claim_timeline` / `ClaimTimelineEntry`；`erase_knowledge` 清空指向已擦除版本的 `supersedes`
+  反向引用并报告 `supersedes_references_cleared`；`KnowledgeUpdate::clear_supersedes()` 是显式脱引用手段。
+- 文档同步：[协议参考](PROTOCOL.md) v10 命令与安全边界、[CLI 参考](CLI.md) 新命令与退出码、[使用手册](USAGE.md) 第 17 节、
+  [CHANGELOG](../CHANGELOG.md) 与本文。最新已发布版仍是 0.10.0。
+- 验证：全 workspace **303** 项测试通过（含协议维护 / 擦除 / 时间线 roundtrip、CLI 端到端含退出码 3、核心时间线顺序），
+  fmt 与严格 clippy `--all-targets -D warnings` 通过；`memory_quality` 示例输出可重复健康基线。
+
+## 边界与发布状态
+
+- 上述内容全部是本地未发布 0.11.0；**未推送 tag、未发布 crates.io、未创建 GitHub Release**。只有维护者明确说“发”才执行发布。
+- 擦除无法控制 workspace 外的备份 / 导出 / 系统日志；调用方必须结合 `residual_files` 与自身保留策略。维护不是后台调度器；
+  质量基准不是语义裁判；时间线不推断矛盾；这些边界已在对应文档中明确。

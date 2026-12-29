@@ -240,6 +240,25 @@ enum Command {
         #[command(subcommand)]
         command: DerivedCommand,
     },
+    /// 查看一个主张槽位的完整取代链时间线（宿主 / 只读）
+    Timeline {
+        /// 主张键（非空）
+        claim_key: String,
+        /// 命名空间
+        #[arg(long, default_value = "default")]
+        namespace: String,
+    },
+    /// 运行一次确定性维护：派生隔离、Episode 巩固、生命周期软归档（宿主命令）
+    Maintain {
+        /// 维护策略 JSON 文件路径：{now, consolidation?, lifecycle?, quarantine_invalid_derived}
+        #[arg(long, value_name = "FILE")]
+        policy: PathBuf,
+    },
+    /// 定向硬擦除知识、证据引用与副本并返回统一残留报告（宿主命令，不可逆）
+    Erase {
+        /// 要擦除的知识文档 ID
+        doc_id: String,
+    },
     /// 长文档固定窗口检索（仅 BM25；返回字符偏移可核对的 PassageHit）
     Passage {
         /// 查询文本
@@ -1784,6 +1803,129 @@ fn run(cli: Cli) -> CliResult {
                 hub.recall_evidence(&query, &options)?
             };
             report_evidence_pack(&pack, as_json)
+        }
+        Command::Timeline {
+            claim_key,
+            namespace,
+        } => {
+            let entries = hub.claim_timeline(&namespace, &claim_key)?;
+            if as_json {
+                return emit_json(&entries);
+            }
+            println!(
+                "主张时间线 namespace={} claim_key={}：{} 个版本",
+                namespace,
+                claim_key,
+                entries.len()
+            );
+            for entry in entries {
+                let from = entry
+                    .valid_from
+                    .map_or_else(|| "-∞".to_string(), |value| value.to_string());
+                let until = entry
+                    .valid_until
+                    .map_or_else(|| "+∞".to_string(), |value| value.to_string());
+                println!(
+                    "- {} [{}, {}) status={} verified={} supersedes={} superseded_by={}",
+                    entry.doc_id,
+                    from,
+                    until,
+                    lifecycle_status_label(entry.status),
+                    entry.verified,
+                    entry.supersedes.as_deref().unwrap_or("（无）"),
+                    entry.superseded_by.as_deref().unwrap_or("（无）"),
+                );
+                println!("  {}", entry.text.replace('\n', " ⏎ "));
+            }
+            Ok(0)
+        }
+        Command::Maintain { policy } => {
+            let raw = std::fs::read_to_string(&policy).map_err(|err| {
+                MemoryError::Config(format!("读取维护策略文件 {} 失败: {err}", policy.display()))
+            })?;
+            let policy: agfm_core::MaintenancePolicy = serde_json::from_str(&raw)
+                .map_err(|err| MemoryError::Config(format!("解析维护策略 JSON 失败: {err}")))?;
+            let report = hub.run_maintenance(&policy)?;
+            if as_json {
+                return emit_json(&report);
+            }
+            println!("确定性维护完成：逻辑时钟 now={}", report.now);
+            if let Some(derived) = &report.derived {
+                println!(
+                    "  派生知识隔离：新归档 {} 篇，审计影响 {} 篇",
+                    derived.quarantined.len(),
+                    derived.audit.affected.len()
+                );
+            } else {
+                println!("  派生知识隔离：未启用");
+            }
+            if let Some(consolidation) = &report.consolidation {
+                println!(
+                    "  Episode 巩固：扫描 {}，新建 {}，关联既有 {}，需确认 {}",
+                    consolidation.scanned_episodes,
+                    consolidation.created,
+                    consolidation.linked_existing,
+                    consolidation.needs_confirmation
+                );
+            } else {
+                println!("  Episode 巩固：未启用");
+            }
+            if let Some(lifecycle) = &report.lifecycle {
+                println!(
+                    "  生命周期软归档：本次归档 {} 篇，当前 Active {}，Archived {}",
+                    lifecycle.archived.len(),
+                    lifecycle.active,
+                    lifecycle.archived_total
+                );
+            } else {
+                println!("  生命周期软归档：未启用");
+            }
+            Ok(0)
+        }
+        Command::Erase { doc_id } => {
+            let report = hub.erase_knowledge(&doc_id)?;
+            let clean = report.verified_clean;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "定向硬擦除 {}：活文档删除={}，证据引用脱去={}，supersedes 引用清理={}",
+                    report.doc_id,
+                    report.doc_removed,
+                    report.evidence_references_scrubbed,
+                    report.supersedes_references_cleared
+                );
+                println!(
+                    "  副本清除：staging {} 文件，archival {} 文件，访问审计 {} 条，上下文 {} 条，快照 {}，检查点历史清空={}（{} 个）",
+                    report.staging_files_cleared,
+                    report.archival_files_cleared,
+                    report.access_audit_events_cleared,
+                    report.context_entries_cleared,
+                    report.snapshots_deleted.len(),
+                    report.checkpoint_history_cleared,
+                    report.checkpoints_deleted.len()
+                );
+                println!(
+                    "  保护性整类清除：Episode={}（孤儿证据引用 {}），图={}，审查文件 {}，行为文件 {}",
+                    report.episodes_history_cleared,
+                    report.episode_evidence_references_scrubbed,
+                    report.graph_history_cleared,
+                    report.review_files_cleared,
+                    report.behavior_files_cleared
+                );
+                println!(
+                    "  统一残留复核：verified_clean={}，剩余 {} 个文件",
+                    report.verified_clean,
+                    report.residual_files.len()
+                );
+                for residual in &report.residual_files {
+                    println!("    {residual}");
+                }
+                if !clean {
+                    println!("仍有残留：这不是完整擦除成功；请清除列出的副本后重新运行确认。");
+                }
+            }
+            Ok(if clean { 0 } else { EXIT_NEEDS_ACTION })
         }
         Command::Derived { command } => match command {
             DerivedCommand::Audit => {

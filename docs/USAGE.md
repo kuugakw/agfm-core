@@ -19,6 +19,10 @@
 - **0.10.0（当前发布，派生证据审计与显式隔离）**：新增只读 `audit_derived_memory` 与显式可重试的
   `quarantine_invalid_derived_memory`；沿既有 Episode 证据引用识别撤回、更正或缺失来源，不新增存储字段。
   核心与协议 crate 为 **0.10.0**（协议仍 `publish = false`），线协议为 **v9**，磁盘 schema 仍为 **6**。
+- **0.11.0（当前本地开发，未发布）**：新增主张级有效区间 / 取代链 / `as_of` 时间点查询与完整主张时间线；
+  显式确定性的派生隔离 + Episode 巩固 + 生命周期软归档维护；固定语料记忆质量基准；定向知识硬擦除及统一残留报告。
+  本地源码 Cargo 版本为 **0.11.0**，磁盘 schema 升为 **7**（schema 6 自动升级），线协议为 **v10（28 个命令）**。
+  **未推送 tag、未发布 crates.io、未创建 GitHub Release**；发布前收口与边界见 [0.11.0 开发说明](release-notes-agfm-core-v0.11.0.md)。
 
 | 能力 | 状态 | 章节 |
 |---|---|---|
@@ -31,6 +35,7 @@
 | 资源配额、批量写 / 删事务与 poisoned 隔离 | 0.8.0 已发布；0.8.1 补齐会话 / 门禁 / 配额边界；0.8.2 补齐协议与错误 / 补偿边界 | 第 14 节 |
 | 预算证据回忆 | 0.9.0 已发布；跨层候选、五信号评分、引用 / 理由 / 图路径、确定性预算装入 | 第 15 节 |
 | 派生证据审计与隔离 | 0.10.0 已发布；Retracted / Superseded / Missing 审计、只读预览、显式幂等软归档 | 第 16 节 |
+| 主张时间、确定性维护、质量基准、定向硬擦除与残留报告 | 0.11.0 本地开发，未发布 | 第 17 节 |
 
 **目录**：0.2.1–0.8.2 已发布 — [1 临时流水](#1-临时流水-staging) · [2 分类归档](#2-分类归档-archival) ·
 [3 精确快照](#3-精确快照-snapshot) · [4 知识库与来源治理](#4-知识库与来源治理) · [5 本地检索](#5-本地检索) ·
@@ -1006,3 +1011,52 @@ confidence 至少 0.8 为 `high_confidence`、真正计算出的新鲜度至少 
 - 不自动传播、不自动改写、不自动恢复；审计只沿已有 Episode 证据引用，不解析自然语言或推断未记录的依赖。
 - 不是级联删除、不是跨文档事务、不新增隔离原因字段 / schema；隔离原因仅写在既有 `changes` 审计轨迹中。
 - 不处理主张级时间区间、撤回后过期事实的时间点查询、跨版本擦除，也不自动调整 verified / confidence / importance。
+
+## 17. 0.11.0 未发布增量：主张时间、维护、质量与擦除
+
+本节描述当前本地源码，不表示 0.11.0 已发布。稳定安装示例和已发布能力仍以 0.10.0 为准。
+
+### 17.1 主张级时间语义
+
+- `RememberRequest` / `KnowledgeDoc` 可选 `claim_key`、`valid_from`、`valid_until`、`supersedes`，普通知识保持省略。
+  `valid_from` 含端、`valid_until` 不含端；逻辑时钟由宿主提供，不读系统时间。
+- 同一命名空间规范化后的 `claim_key` 是单值槽位。新断言须显式 `supersedes` **当前链尾** 并给 `valid_from`；不能分支、
+  回写旧链尾、早于旧下界或跨命名空间 / 跨槽位取代。新文本不会原地改写旧文档；显式取代不再要求额外相似冲突 `confirm`。
+- `SearchOptions::as_of(t)`、`EvidenceOptions::as_of(t)`、CLI `recall/passage/evidence --as-of T` 只取该时刻有效版本。
+  取代自新版本 `valid_from` 起永久遮蔽旧值，新版本过期不复活旧值。无 `as_of` 时默认隐藏已被取代旧版，但不按区间判断到期。
+- `MemoryHub::claim_timeline(namespace, claim_key)` / CLI `timeline` / 协议 `claim_timeline` 返回旧到新的完整链，
+  含归档与已取代版本，标明 `superseded_by`；槽位不存在返回空集。不是模型推理或矛盾检测。
+
+```bash
+agfm remember "服务默认端口是 8080" --category ops --doc-id port-v1 --claim-key service.port --valid-from 0 --valid-until 20
+agfm remember "服务默认端口是 8443" --category ops --doc-id port-v2 --claim-key service.port --valid-from 10 --supersedes port-v1
+agfm recall "服务默认端口" --as-of 15 --mode bm25
+agfm timeline service.port --namespace default
+```
+
+### 17.2 显式确定性维护
+
+- `MemoryHub::run_maintenance(&MaintenancePolicy) -> Result<MaintenanceReport>`；CLI `maintain --policy FILE`；协议 `run_maintenance`。
+  策略 JSON 形状为 `{now, consolidation?, lifecycle?, quarantine_invalid_derived}`，未启用的步骤 `None`。
+- 固定顺序：失效 Episode 来源的 Active 派生知识软归档隔离 → 显式 Episode 巩固（不自动确认冲突）→ 生命周期衰减 / TTL 软归档。
+  不启动后台线程、不读墙钟、不调用模型、不自动硬删除。各步不是全局事务，失败后可重试；不是自动调度器，宿主定时调用。
+- `MaintenanceReport` 保存各步原报告；CLI / 协议 `--json` / reply 可直接读取。详细策略字段见协议参考与 Rust API 文档。
+
+### 17.3 可重复质量评估
+
+- `run_memory_quality_suite(&empty_workspace)` 或 `cargo run --example memory_quality -- --json` 在空 workspace 写入固定语料。
+  报告 `correct_injections`、`omissions`、`stale_reuses`、`recurrences`、`irrelevant_items`、`noise_rate_bps`、
+  `poison_exposures`、`poisoning_precedence_violations` 与 `passed/failures`。故意遗漏探针使健康基线遗漏为 1。
+- 这是确定性黑盒回归基准（当前契约 `agfm-memory-quality-v1`），不是统计显著实验、语义裁判、线上 SLA 或所有提示注入检测器。
+  当前固定语料噪声 8/12 项（6667 bps）如实公开，不隐藏失败；健康不变式为过时复用 / 复发 / 投毒越序均为 0。
+
+### 17.4 定向硬擦除与统一残留报告
+
+- `MemoryHub::erase_knowledge(doc_id)`、CLI `erase DOC_ID`、协议 `erase_knowledge` 是不可逆硬擦除，不是软归档。
+  删除活文档，移除其它知识中对它的证据引用，并清空指向它的 `supersedes` 反向引用（保留后续正文和有效期）。
+- 含目标 ID 的快照整份删除；检查点历史任一命中就保护性清空全部；staging / archival / 访问审计 / 上下文 / Episode / 图 /
+  workflow 日志命中时整类清除。`ErasureReport` 逐项报告数量与删除的快照 / 检查点；这些是隐私优先的超集清除，可能影响无关记忆。
+- 末尾扫描 workspace 常规文件得到 `residual_files`；只有空且活文档 / 引用不再命中才 `verified_clean=true`。未知导出等残留
+  不会被偷偷假装清零：CLI 在非干净时输出报告并以退出码 **3** 结束，调用方须清除后重试。重复擦除安全。
+- 不控制 workspace 外的备份 / 导出 / 系统日志，也没有跨主体语义级联 / 按人主题编排或不可逆加密粉粹。协议只对全权句柄开放，
+  令牌作用域及 CLI `--token` 一律拒绝。发布前完整边界见 [0.11.0 开发说明](release-notes-agfm-core-v0.11.0.md)。

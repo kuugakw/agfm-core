@@ -1,19 +1,21 @@
-# AGFM Core 协议参考（0.10.0 当前 v9；0.9.0 为 v8；0.7.0 为 v1）
+# AGFM Core 协议参考（0.11.0 开发中 v10；0.10.0 发布版为 v9）
 
 > 面向宿主 / 语言桥的接入者。文档总索引见 [docs/README](README.md)；
 > 功能语义见 [使用手册](USAGE.md)，CLI 见 [CLI 参考](CLI.md)。
 
 **状态**：0.7.0 发布了协议 **v1**（18 个命令；源码在 `protocol/`，协议 crate 0.1.0，`publish = false`，不单独发布到 crates.io）。
 0.8.0 随源码发布独立 opt-in crate [`agfm-core-protocol`](https://github.com/kuugakw/agfm-core/blob/main/protocol/Cargo.toml) 与线协议 v6；
-**0.10.0 当前协议为 `protocol_version = 9`**，协议 crate 与核心 Cargo 版本均为 **0.10.0**（协议仍 `publish = false`，不随核心包进入 crates.io 发布物）。
+**最新发布核心 0.10.0 的协议为 v9；本地未发布 0.11.0 源码当前协议为 `protocol_version = 10`**。协议 crate 与核心 Cargo 版本均为 **0.11.0（未发布）**（协议仍 `publish = false`，不随核心包进入 crates.io 发布物）。在用户明确说“发”之前，0.11.0 不推送 tag、不发布 crates.io、不创建 GitHub Release。
 0.8.1 曾把确认字段权限收紧留在 v6，该选择已被 0.8.2 纠正：v7 不新增字段 / 命令，正式纳入 0.8.1 的确认字段语义和本版作用域错误边界。
 0.7.0 引入协议 v1（18 个命令）；v2 增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 增加
 `get_quota` 与 `set_quota_policy`（21 个）；v4 增加 `get_workspace_usage`（共 22 个命令）；v5 为
 `write_batch` 增加知识 / Episode 删除操作；v6 为 `write_batch` 增加概念图写入 / 删除操作，并为检索增加
 `required_tags` 与可选 passage 参数 / 响应字段。
 v7 保持同形并提高版本，纳入 0.8.1 的确认字段权限收紧与 0.8.2 的作用域错误边界；v8 新增只读 `recall_evidence`（第 23 个）；
-v9 新增宿主管理命令 `audit_derived_memory` / `quarantine_invalid_derived_memory`（共 25 个）。v1–v8 请求与响应被明确拒绝。
-0.8.0 的写侧配额（含知识 + Episode 合计字节）可通过 `open_with_config` 的 `Config.quotas` 设置，也可在 v9 中读取 /
+v9 新增宿主管理命令 `audit_derived_memory` / `quarantine_invalid_derived_memory`（共 25 个）。v10 为知识写入与检索增加主张级
+`claim_key / valid_from / valid_until / supersedes / as_of`，并新增宿主命令 `run_maintenance` / `erase_knowledge` / `claim_timeline`
+（共 28 个）。v1–v9 请求与响应被明确拒绝。
+0.8.0 的写侧配额（含知识 + Episode 合计字节）可通过 `open_with_config` 的 `Config.quotas` 设置，也可在 v10 中读取 /
 替换；超限返回 `quota_exceeded`。poisoned 加固不改变命令集合。
 
 ## 定位与边界
@@ -39,7 +41,7 @@ MemoryHub（agfm-core）→ 原有 JSON / JSONL workspace
 - **`EngineMemory` 不是安全沙箱**。它持有宿主全权 `MemoryHub`，`hub()` 可只读访问全部数据；不要把整个句柄暴露给
   只应拿到某张令牌 / 某个命名空间的不可信模型。仅持能力令牌时改用下文 [`ScopedEngineMemory`](#受限令牌句柄-scopedenginememoryrust-api)：
   它在协议命令层经核心 `MemorySession` 校验每次操作；但仍是同进程 Rust API，不是操作系统沙箱。
-- **不是完整 API 镜像**。当前 v9 只覆盖“写入 → 检索 / 预算证据回忆 / 派生证据管理 → 保护检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测”的宿主闭环；高级能力仍用原生 Rust API。
+- **不是完整 API 镜像**。当前未发布 v10 覆盖“写入（含主张时间）→ 检索 / 时间点检索 / 预算证据回忆 → 派生证据管理 → 显式维护 / 定向擦除 / 主张时间线 → 保护检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测”的宿主闭环；高级能力仍用原生 Rust API。
 
 ## 快速开始
 
@@ -49,9 +51,9 @@ use agfm_core_protocol::EngineMemory;
 fn main() -> Result<(), agfm_core_protocol::EngineError> {
     let mut engine = EngineMemory::open("project_memory")?;
 
-// JSON 线协议：请求必须带当前的 protocol_version（当前为 8）
+// JSON 线协议：请求必须带当前的 protocol_version（未发布 0.11.0 当前为 10）
     let reply = engine.execute_json(r#"{
-"protocol_version": 9,
+"protocol_version": 10,
         "op": "remember",
         "params": {"text": "项目默认端口是 8080", "category": "project_facts"}
     }"#);
@@ -140,7 +142,7 @@ assert!(wire.contains(r#""protocol_version":10"#));
 
 ```json
 {
-    "protocol_version": 9,
+    "protocol_version": 10,
   "op": "remember",
   "params": {
     "text": "项目默认端口是 8080",
@@ -154,7 +156,7 @@ assert!(wire.contains(r#""protocol_version":10"#));
 
 ```json
 {
-    "protocol_version": 9,
+    "protocol_version": 10,
   "ok": true,
   "result": {"kind": "remembered", "result": {"status": "created", "doc": {}}}
 }
@@ -164,7 +166,7 @@ assert!(wire.contains(r#""protocol_version":10"#));
 
 ```json
 {
-    "protocol_version": 9,
+    "protocol_version": 10,
   "ok": false,
   "error": {"code": "invalid_input", "message": "输入无效: top_k 必须大于 0"}
 }
@@ -185,7 +187,7 @@ assert!(wire.contains(r#""protocol_version":10"#));
 
 ## 命令一览
 
-下表是 `op` 的完整 v9 集合（25 个）。参数与结果字段名均为 JSON 的 snake_case；`?` 表示可选。
+下表是 `op` 的完整 v10 集合（28 个）。参数与结果字段名均为 JSON 的 snake_case；`?` 表示可选。
 Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注释就是线格式说明。
 
 | `op` | `params` | 成功 `result.kind` 与字段 |
@@ -201,6 +203,9 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 | `recall_evidence`（v8） | `RecallEvidenceParams` | `evidence_recalled { pack }`：`EvidencePack`，含预算、四项计数、权重回显与按选择顺序排列的 `items` |
 | `audit_derived_memory`（v9） | 无 | `derived_memory_audited { audit }`：只读审计所有知识的 Episode 证据；`audit` 为 `DerivedMemoryAudit`。仅全权句柄 |
 | `quarantine_invalid_derived_memory`（v9） | 无 | `derived_memory_quarantined { report }`：显式软归档仍 Active 的受影响知识；`report` 为 `DerivedQuarantineReport`。仅全权句柄 |
+| `run_maintenance`（v10） | `RunMaintenanceParams { now, consolidation?, lifecycle?, quarantine_invalid_derived? }` | `maintenance_run { report }`：`MaintenanceReport { now, derived?, consolidation?, lifecycle? }`；每步显式启用，未启用为 null。仅全权句柄 |
+| `erase_knowledge`（v10） | `{ doc_id }` | `knowledge_erased { report }`：`ErasureReport`，含删除 / 脱引用 / 整类清除计数与 `residual_files` / `verified_clean`。不可逆，仅全权句柄 |
+| `claim_timeline`（v10） | `{ claim_key, namespace? }` | `claim_timeline { namespace, claim_key, entries }`：命名空间缺省 `default`；`entries` 按取代链旧到新返回全部版本。仅全权句柄 |
 | `get_knowledge` | `{ doc_id }` | `knowledge { doc }`：不存在时 `doc: null` |
 | `list_knowledge` | `{ category? }`（可省略） | `knowledge_list { docs }`：`KnowledgeDoc` 数组 |
 | `confirm_knowledge` | `{ doc_id }` | `knowledge_confirmed { doc }` |
@@ -224,17 +229,20 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 - **`remember`**：`text` 必填；`category` 缺省 `"general"`；其余默认保持核心语义（`provenance=model`、`verified=false`、
   `source=unknown`、未固定、无 TTL、`confirm=false`）。支持字段：`doc_id? / namespace? / source? / provenance? /
   verified? / confidence? / tags? / concepts? / evidence? / vector? / importance? / pinned? / ttl? /
-  last_reinforced_at? / confirm?`。是否需确认由核心 `RememberResult.status` 返回，协议不自动确认。
+  last_reinforced_at? / claim_key? / valid_from? / valid_until? / supersedes? / confirm?`。是否需确认由核心
+  `RememberResult.status` 返回，协议不自动确认；显式 `supersedes` 是链尾替换确认，仍受核心链校验。时间逻辑值由宿主提供。
 - **`recall`**：`query` 必填；`top_k?`、`category?`、`namespace?`、`mode?`（`hybrid` 默认 / `bm25` / `vector`）、
   `query_vector?`、`include_archived?`（默认 `false`）、`required_tags?`（默认空；AND，trim 后精确匹配，空标签
-  `invalid_input`）、`passages?`（默认 `false`）、`passage_chars?`（默认 400）、`passage_overlap?`（默认 80）。
+  `invalid_input`）、`passages?`（默认 `false`）、`passage_chars?`（默认 400）、`passage_overlap?`（默认 80）、
+  `as_of?`（逻辑时间点；仅 v10 生效，按有效区间及已生效取代过滤）。v10 的知识写入 / 检索新增字段在 v9 请求中不存在，
+  因此旧版本请求被版本闸门整体拒绝。
   `top_k=0` 是核心 `invalid_input`。`required_tags`、三个 passage 字段都是 v6 内新增的可选字段，旧请求省略
   等同原行为。`passages=true` 时只支持 `mode=bm25` 且无 `query_vector`，否则 `invalid_input`；`top_k` 限制窗口数，
   沿用其它过滤；成功返回 `recalled { hits: [], passages: PassageHit[] }`。`passages=false` 的旧响应没有 `passages` 字段。
 - **`recall_evidence`（v8，只读）**：`query` 与非零 `token_budget` 必填；其余字段均可省略：
   `top_k?`（12）、`candidate_limit?`（每来源 32）、`namespace?`、`mode?`（hybrid）、`query_vector?`、`include_archived?`（false）、
   `required_tags?`（空）、`include_passages? / include_episodes? / include_graph?`（均 true）、`graph_max_hops?`（2，1..=8）、
-  `passage_chars?`（400）、`passage_overlap?`（80）、`now?`、`recency_half_life?`（> 0）、`weights?`
+  `passage_chars?`（400）、`passage_overlap?`（80）、`now?`、`recency_half_life?`（> 0）、`as_of?`（v10；Episode 不受影响）、`weights?`
   （`EvidenceWeights { relevance, importance, trust, confidence, recency }`，默认 `0.65 / 0.15 / 0.10 / 0.05 / 0.05`）。
   传入参数后值覆盖默认；受令牌限制时只能得到可读命名空间候选，显式指定范围外命名空间返回 `permission_denied`。
   评分公式、候选归一化、阈值理由、贪心 / 同文档去重与估算预算边界详见 [使用手册第 15 节](USAGE.md#15-预算证据回忆090)。
@@ -246,6 +254,18 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
   verified / confidence / 来源 / 重要性，只 `revision + 1` 并追加 `derived_evidence_invalidated`。
   结果 `report { audit, quarantined, already_archived }`，`audit` 为动作前快照，`quarantined` 仅列本次实际修改项。
   重复调用幂等、可重试；不是跨文档事务。仅全权句柄，令牌作用域一律 `permission_denied`。详见 [使用手册第 16 节](USAGE.md#16-派生记忆证据审计与显式隔离0100)。
+- **`run_maintenance`（v10）**：`now` 必填。`consolidation?` 为完整 `ConsolidationPolicy`（`min_importance / category / namespace /
+  episode_kinds / from_occurred_at / to_occurred_at / max_items` 均按核心 JSON 形状）；`lifecycle?` 为
+  `{stale_after, archive_at_or_below, archive_expired}`；`quarantine_invalid_derived?` 默认 false。省略的步骤不执行。
+  固定顺序隔离失效派生知识 → 显式 Episode 巩固 → 生命周期软归档；不读系统时钟 / 不调用模型 / 不启动后台线程。
+  各步骤之间不是跨步骤事务，失败可重试；与核心 `MemoryHub::run_maintenance` 共享同一规则。
+- **`erase_knowledge`（v10）**：`doc_id` 非空必填。删除活知识、脱去它其它知识中的证据引用并清空指向它的 `supersedes` 引用；
+  含目标标识的快照 / 归档日志 / staging / 审计 / 上下文等整类清除，超集会在 `ErasureReport` 逐项报告。末尾扫描 workspace
+  常规文件并用 `residual_files` 报告未处理的未知残留；只有为空时 `verified_clean=true`。这条命令**不可逆**，不能当软归档；
+  workspace 外备份 / 导出 / 系统日志不受控制。仅全权句柄，作用域句柄返回 `permission_denied`。
+- **`claim_timeline`（v10）**：`claim_key` 必填、`namespace?` 省略 `default`。返回该槽位全部版本（含归档、已取代），
+  按取代链旧到新，每条含 `doc_id / text / category / valid_from / valid_until / supersedes / superseded_by / status / verified`。
+  不按逻辑时钟隐藏版本、不读全部历史审计。槽位不存在返回空数组；仅全权句柄。
 - **`record_episode`**：`occurred_at` 与 `summary` 必填；`kind` 缺省 `"event"`，`importance` 缺省 `3`；
   `episode_id? / namespace? / participants? / participant_roles?`（元素形如 `{"participant":"user","role":"actor"}`）`/
   caused_by? / location? / tags? / source? / details?`。逻辑时钟由宿主定义单位；不自动摘要 / 巩固。
@@ -329,11 +349,11 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 
 [`protocol/ffi`](https://github.com/kuugakw/agfm-core/tree/main/protocol/ffi) 是独立、`publish = false` 的 `agfm-core-ffi` 0.1.0 crate，
 把同一套 JSON 请求 / 响应薄封为 C ABI（`rlib` / `cdylib` / `staticlib`）。它不新增命令、线字段或存储，
-协议版本是 v9；C ABI 版本与协议版本分开。
+未发布 0.11.0 的协议版本是 v10（最新发布 0.10.0 为 v9）；C ABI 版本与协议版本分开。
 
 六个导出函数：
 
-- `agfm_protocol_version()`：返回协议版本 `9`。
+- `agfm_protocol_version()`：当前未发布源码返回协议版本 `10`。
 - `agfm_engine_open(path, out_error)` / `agfm_scoped_engine_open(path, token, out_error)`：打开全权或
   令牌作用域句柄；失败返回 NULL 并用 `out_error` 给出分配的 UTF-8 错误（可传 NULL）。
 - `agfm_engine_execute_json(engine, request, out_len)`：提交一个 JSON 请求，返回分配的 NUL 结尾 JSON；
@@ -349,7 +369,7 @@ ABI 版本协商 / 异步泵；升级 ABI 需重新对接。头文件与 C 示�
 
 ## 版本与兼容约定
 
-- 当前 `PROTOCOL_VERSION = 9`。会改变线格式或命令语义的修改必须提升协议版本；旧版本请求 / 响应继续被拒绝，
+- 当前未发布源码 `PROTOCOL_VERSION = 10`。会改变线格式或命令语义的修改必须提升协议版本；旧版本请求 / 响应继续被拒绝，
   不会悄悄按新语义执行。v2 相对 v1 新增 `write_batch` 与 `quota_exceeded`（18 → 19 个命令）；
   v3 相对 v2 新增 `get_quota` 与 `set_quota_policy`（19 → 21 个命令）；v4 相对 v3 新增 `get_workspace_usage`
   （21 → 22 个命令）；v5 相对 v4 为 `write_batch` 增加 `remove_knowledge` / `remove_episode` 操作与对应 outcome；
@@ -358,20 +378,21 @@ ABI 版本协商 / 异步泵；升级 ABI 需重新对接。头文件与 C 示�
   v7 不新增字段 / 命令，正式纳入 0.8.1 的确认字段权限收紧、隐藏命名空间错误脱敏与作用域错误映射（命令数仍 22）；
   v8 相对 v7 新增只读 `recall_evidence` 与 `evidence_recalled` 响应（22 → 23 个命令），保留 v7 的所有请求字段与结果语义。
   v9 相对 v8 新增宿主管理 `audit_derived_memory` / `quarantine_invalid_derived_memory` 与对应结果（23 → 25 个命令），
-  保留 v8 的所有请求字段与结果语义。v1–v8 请求 / 响应现在因版本不匹配被拒绝，
+  保留 v8 的所有请求字段与结果语义。v10 为知识写入与检索新增主张时间字段 / `as_of`，并新增 `run_maintenance` /
+  `erase_knowledge` / `claim_timeline` 与对应结果（25 → 28 个命令）；v1–v9 请求 / 响应现在因版本不匹配被拒绝，
   不提供多版本协商。响应的 `protocol_version` 和 `op` / `kind` / `params` / 结果字段名一起构成契约。
-- 协议 crate 的包版本（当前 `0.10.0`，0.9.0 发布时为 `0.9.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
+- 协议 crate 的包版本（当前未发布 `0.11.0`，最新发布 `0.10.0` 时为 `0.10.0`）与 `protocol_version` 是两套独立版本：前者是代码发布节奏，后者是跨语言 ABI。
 - 向现有命令集合新增命令、字段或枚举值都是线协议变更，需提升 `PROTOCOL_VERSION` 并同步更新本文件与测试；
   在发布前可调整实现细节，但不得悄悄改变已记录的字段 / 错误码含义。
 - `encode_command` 是规范请求编码器（总会加入 `protocol_version`）；`parse_envelope` 只返回成功信封的 `result`，
   且拒绝版本不匹配或形状伪造的响应。二者都不取代调用方对原始响应的版本检查。
 
-## v9 不覆盖（继续用原生 API）
+## v10 不覆盖（继续用原生 API）
 
-概念图联想 / 其它管理（批量 upsert / relate / remove / unrelate 已通过 `write_batch` 暴露）、生命周期清扫、
-显式知识元数据更新 / 删除、Episode 撤回 / 更正 / 显式巩固、决策审查、行为三态、
-普通快照 CRUD、能力令牌签发 / 撤销 / 审计、命名空间查询、doctor 等不在这 25 个命令内。这些能力继续使用
-`agfm-core` 的 Rust API 或 `agfm` CLI；`QuotaPolicy` 可通过 v9 的 `get_quota` / `set_quota_policy` 读取 / 运行时替换
+概念图联想 / 其它管理（批量 upsert / relate / remove / unrelate 已通过 `write_batch` 暴露）、生命周期只读预览 /
+显式知识元数据更新 / 单独软归档 / 普通 remove、Episode 撤回 / 更正 / 显式巩固、决策审查、行为三态、
+普通快照 CRUD、能力令牌签发 / 撤销 / 审计、命名空间查询、doctor、完整维护策略独立 CLI 门禁等不在这 28 个命令内。这些能力继续使用
+`agfm-core` 的 Rust API 或 `agfm` CLI；`QuotaPolicy` 可通过 v10 的 `get_quota` / `set_quota_policy` 读取 / 运行时替换
 （默认仅当前句柄、不持久化；`EngineMemory::open_with_config` 可启用 `Config.persist_quota_policy` 写入
 `quota_policy.json`；默认重开以 `Config.quotas` 为准；超限返回 `quota_exceeded`）。需要新的线协议能力时按上面的版本规则扩展，
 而不是向现有命令塞未声明字段。

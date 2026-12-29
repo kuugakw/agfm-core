@@ -334,3 +334,46 @@ fn crossing_timeline_does_not_revive_or_degenerate_on_boundary() {
     assert!(ids(&hub, "threshold", Some(i64::MAX)).is_empty());
     assert!(hub.get_knowledge("zero").is_some());
 }
+
+#[test]
+fn claim_timeline_follows_supersedes_chain_not_lexical_order_and_handles_absent_slots() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    // 相同生效时刻：按取代链而不是 doc_id 字典序排列。
+    hub.remember(
+        RememberRequest::new("timeline value first", "ops")
+            .doc_id("z-first")
+            .claim_key(" timeline.order ")
+            .valid_from(10),
+    )
+    .unwrap();
+    hub.remember(
+        RememberRequest::new("timeline value second", "ops")
+            .doc_id("a-second")
+            .claim_key("timeline.order")
+            .valid_from(10)
+            .supersedes("z-first"),
+    )
+    .unwrap();
+    let timeline = hub.claim_timeline("default", "timeline.order").unwrap();
+    assert_eq!(timeline.len(), 2);
+    assert_eq!(timeline[0].doc_id, "z-first");
+    assert_eq!(timeline[0].superseded_by.as_deref(), Some("a-second"));
+    assert_eq!(timeline[1].doc_id, "a-second");
+    assert_eq!(timeline[1].supersedes.as_deref(), Some("z-first"));
+    assert_eq!(timeline[1].superseded_by, None);
+    assert_eq!(timeline[0].valid_from, Some(10));
+    assert_eq!(timeline[0].text, "timeline value first");
+    assert!(hub
+        .claim_timeline("default", "missing.slot")
+        .unwrap()
+        .is_empty());
+    assert!(matches!(
+        hub.claim_timeline("default", "  "),
+        Err(MemoryError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        hub.claim_timeline("bad/name", "timeline.order"),
+        Err(MemoryError::InvalidInput(_))
+    ));
+}

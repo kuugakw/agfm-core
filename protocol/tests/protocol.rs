@@ -1737,6 +1737,116 @@ fn protocol_v10_persists_claim_intervals_and_recalls_at_a_logical_time() {
         .all(|item| item["citation"]["document_id"] == "claim-old"));
 }
 
+#[test]
+fn protocol_v10_runs_maintenance_reads_timeline_and_erases_with_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = EngineMemory::open(dir.path()).unwrap();
+    for (id, text, valid_from, valid_until, supersedes) in [
+        (
+            "timeline-old",
+            "protocol timeline value old",
+            0,
+            Some(20),
+            None,
+        ),
+        (
+            "timeline-new",
+            "protocol timeline value new",
+            10,
+            None,
+            Some("timeline-old"),
+        ),
+    ] {
+        let mut params = json!({
+            "text": text, "category": "ops", "doc_id": id, "claim_key": "protocol.timeline",
+            "valid_from": valid_from,
+        });
+        if let Some(until) = valid_until {
+            params["valid_until"] = json!(until);
+        }
+        if let Some(previous) = supersedes {
+            params["supersedes"] = json!(previous);
+        }
+        ok_result(
+            &mut engine,
+            json!({"protocol_version": PROTOCOL_VERSION, "op": "remember", "params": params}),
+        );
+    }
+    ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION, "op": "remember",
+            "params": {
+                "text": "protocol maintenance expires", "category": "ops", "doc_id": "expires",
+                "last_reinforced_at": 0, "ttl": 5
+            }
+        }),
+    );
+    let timeline = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION, "op": "claim_timeline",
+            "params": {"claim_key": "protocol.timeline"}
+        }),
+    );
+    assert_eq!(timeline["namespace"], "default");
+    let entries = timeline["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["doc_id"], "timeline-old");
+    assert_eq!(entries[0]["superseded_by"], "timeline-new");
+    assert_eq!(entries[1]["doc_id"], "timeline-new");
+    assert_eq!(entries[1]["supersedes"], "timeline-old");
+    assert!(entries[1]["superseded_by"].is_null());
+
+    let maintenance = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION, "op": "run_maintenance",
+            "params": {
+                "now": 100, "quarantine_invalid_derived": false,
+                "lifecycle": {"stale_after": 10, "archive_at_or_below": 1, "archive_expired": true}
+            }
+        }),
+    );
+    let maintenance = &maintenance["report"];
+    assert_eq!(maintenance["now"], 100);
+    assert!(maintenance["consolidation"].is_null());
+    assert_eq!(maintenance["lifecycle"]["archived"][0]["doc_id"], "expires");
+    assert_eq!(maintenance["lifecycle"]["applied"], true);
+
+    let erased = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION, "op": "erase_knowledge",
+            "params": {"doc_id": "timeline-old"}
+        }),
+    );
+    let erased = &erased["report"];
+    assert_eq!(erased["doc_id"], "timeline-old");
+    assert_eq!(erased["doc_removed"], true);
+    assert_eq!(
+        erased["verified_clean"], true,
+        "residual={}",
+        erased["residual_files"]
+    );
+    assert!(erased["residual_files"].as_array().unwrap().is_empty());
+    let after = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION, "op": "claim_timeline",
+            "params": {"claim_key": "protocol.timeline"}
+        }),
+    );
+    let after_entries = after["entries"].as_array().unwrap();
+    assert_eq!(after_entries.len(), 1);
+    assert_eq!(after_entries[0]["doc_id"], "timeline-new");
+    // 参数错误以协议错误返回，不导致进程崩溃。
+    let denied = engine.execute_json(&json!({
+        "protocol_version": PROTOCOL_VERSION, "op": "erase_knowledge", "params": {"doc_id": "  "}
+    }).to_string());
+    assert!(denied.contains("invalid_input"));
+}
+
 fn error_code_from(error: &EngineError) -> &'static str {
     error.code.as_str()
 }

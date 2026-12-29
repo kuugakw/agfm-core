@@ -1168,6 +1168,7 @@ impl MemoryHub {
             };
         let doc_removed = self.knowledge.remove(doc_id)?;
         let mut evidence_references_scrubbed = 0usize;
+        let mut supersedes_references_cleared = 0usize;
         let mut episode_evidence_references_scrubbed = 0usize;
         for doc in self.knowledge.list(None) {
             let before = doc.evidence.len();
@@ -1181,7 +1182,9 @@ impl MemoryHub {
                 })
                 .cloned()
                 .collect();
-            if evidence.len() != before {
+            let evidence_changed = evidence.len() != before;
+            let supersedes_changed = doc.supersedes.as_deref() == Some(doc_id);
+            if evidence_changed {
                 evidence_references_scrubbed += doc
                     .evidence
                     .iter()
@@ -1191,10 +1194,17 @@ impl MemoryHub {
                     episode_evidence_references_scrubbed +=
                         doc.evidence.iter().filter(|e| e.kind == "episode").count();
                 }
-                self.knowledge.update_metadata(
-                    &doc.doc_id,
-                    crate::knowledge::KnowledgeUpdate::new().evidence(evidence),
-                )?;
+            }
+            if evidence_changed || supersedes_changed {
+                let mut update = crate::knowledge::KnowledgeUpdate::new();
+                if evidence_changed {
+                    update = update.evidence(evidence);
+                }
+                if supersedes_changed {
+                    supersedes_references_cleared += 1;
+                    update = update.clear_supersedes();
+                }
+                self.knowledge.update_metadata(&doc.doc_id, update)?;
             }
         }
         let review_files_cleared = if crate::erasure::dir_contains_identifier(
@@ -1247,6 +1257,7 @@ impl MemoryHub {
             doc_id: doc_id.to_string(),
             doc_removed,
             evidence_references_scrubbed,
+            supersedes_references_cleared,
             staging_files_cleared,
             archival_files_cleared,
             access_audit_events_cleared,
@@ -1262,6 +1273,15 @@ impl MemoryHub {
             residual_files,
             verified_clean,
         })
+    }
+
+    /// 读取某命名空间内一个主张槽位的完整版本时间线（含归档和已被取代版本）。
+    pub fn claim_timeline(
+        &self,
+        namespace: &str,
+        claim_key: &str,
+    ) -> Result<Vec<crate::knowledge::ClaimTimelineEntry>> {
+        self.knowledge.claim_timeline(namespace, claim_key)
     }
 
     /// 当前写侧配额策略（只读）。
