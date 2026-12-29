@@ -7,6 +7,8 @@
 **版本范围**：最新发布 **0.10.0**（核心磁盘 schema **6**，核心 Cargo 版本 **0.10.0**）。0.2.1 是历史发布；0.3.0–0.9.0 已发布（各版本 schema 见发布说明）。0.8.x 补齐配额、事务、协议与错误边界；0.9.0 新增只读的预算跨层证据回忆；0.10.0 新增 Episode 派生知识证据审计与显式软归档隔离（Retracted / Superseded / Missing），不自动改写知识。均不改 schema 6。
 0.10.0 源码随附协议 crate `agfm-core-protocol` 0.10.0（`publish = false`，协议 v9，25 个命令）与可选 C ABI 预览 crate `agfm-core-ffi` 0.1.0（`publish = false`）；二者都不单独发布到 crates.io，也不新增核心磁盘格式。0.9.0 的协议源码为 0.9.0 / v8。
 
+> **本地未发布 0.11.0 预览**：Cargo 版本 0.11.0，磁盘 schema **7**，协议 **v10**（28 个命令）；未推送 tag、未发布 crates.io、未创建 GitHub Release。运行与升级行为见[0.11.0 预览指南的兼容与升级](release-notes-agfm-core-v0.11.0.md#兼容与升级)。下面未标预览的行为仍以最新发布 0.10.0 为基线。
+
 ## 1. 配置
 
 ```rust,no_run
@@ -53,7 +55,7 @@ Ok(())
 
 ## 2. 数据目录与持久化
 
-下面的布局以 **0.8.1（schema 6）** 为准。已发布的 **0.2.1** 没有 `episodes/`、`graph/`、`checkpoints/` 与知识生命周期字段。
+布局沿用 **0.8.1 起的分区**；最新发布 0.10.0 的 `meta.json` 为 schema 6，本地未发布 0.11.0 为 schema 7（没有新增目录，只增加知识可选字段）。已发布的 **0.2.1** 没有 `episodes/`、`graph/`、`checkpoints/` 与知识生命周期字段。
 
 ```text
 my_workspace/
@@ -232,6 +234,9 @@ workspace，不受此限制。`busy=true` 只表示没有扫描，不代表数�
 - **schema v5 → v6（0.6.0）**：workspace 新增 `checkpoints/` 目录（全量记忆检查点与时间线分支）；
   旧数据目录与知识字段不变。打开 v5 workspace 自动把 `meta.json` 的 `schema_version` 写为 6；0.6 之前的二进制会拒绝 schema v6，
   避免旧版本的 `clear_all` / 恢复流程忽略新目录。检查点只含业务数据，不含 `access/`、`meta.json` 与锁。
+- **schema v6 → v7（本地 0.11.0，未发布）**：知识新增可省略的 `claim_key / valid_from / valid_until / supersedes`。
+  旧知识读取为普通无时间知识，现有目录和其它记录不变。打开 schema 6 workspace 自动把 `meta.json` 写为 7；0.10.0 及更早二进制会拒绝
+  更高 schema，避免读入后写回时丢失时间字段。释放前应备份整个 workspace；若还需要回退写入，不要用旧二进制打开已升级目录。
 - **其它磁盘内容**：staging、archival、snapshots、workflow 与 `context_state.json` 的格式未变。
 
 原包 `ai-game-for-memory` 继续独立开发；其 0.1.0–0.1.2 发布记录作为 `agfm-core` 的共同历史来源保留。
@@ -347,6 +352,13 @@ BM25 mean 25.68ms / p50 26.99 / p95 28.26ms，向量 21.45 / 21.32 / 22.36ms，h
 13. 0.10.0 的派生证据审计只验证 `Evidence{kind:"episode"}` 引用是否仍指向 Active Episode，不证明正文真假、不检查其它 kind 的语义；
     撤回 / 更正不会自动传播到知识，隔离需显式调用且逐文档原子写、无跨文档回滚。隔离只是软归档，保留证据 / verified，不会修补证据；
     删除 Episode 留下悬空引用，由审计列为 Missing。没有主张级有效区间 / 时间点查询或完整擦除语义。
+14. 本地 0.11.0 预览的 `as_of` 只过滤知识与知识派生候选，不回放 Episode，也不推断矛盾；`claim_key` 分组和逻辑时钟由宿主约定。
+    同槽位只能单线取代，不支持多值、分支 / 合并或自动抽取主张。
+15. 本地 0.11.0 的 `run_maintenance` 是宿主显式调用的确定性例程，不是后台调度器；步骤间无全局事务，不调用模型、不自动确认冲突、
+    不硬删除。质量基准是固定语料的回归检查，不是语义质量裁判或生产 SLA。
+16. 本地 0.11.0 的定向 `erase_knowledge` 是隐私优先的硬清除，可能在保护性策略下整类删除无关的 staging / archival / 审计 / Episode /
+    图 / workflow 记录；并不控制 workspace 外的备份、导出或系统日志。`residual_files` 非空或 `verified_clean=false` 时必须继续处理，
+    CLI 对此返回退出码 3。它也不是按人或主题的跨主体数据销毁编排，不对能力授权元数据做清除。
 
 **后续方向**统一维护在 [OS_DIRECTION §6](OS_DIRECTION.md#6-路线图与落地状态)（OS 职责顺序与来源）与
 [DESIGN §7](DESIGN.md#7-后续工作开放问题)（开放设计问题）。已发布版本为 0.1.0、0.2.1、0.3.0–0.10.0；

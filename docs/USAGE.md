@@ -22,7 +22,7 @@
 - **0.11.0（当前本地开发，未发布）**：新增主张级有效区间 / 取代链 / `as_of` 时间点查询与完整主张时间线；
   显式确定性的派生隔离 + Episode 巩固 + 生命周期软归档维护；固定语料记忆质量基准；定向知识硬擦除及统一残留报告。
   本地源码 Cargo 版本为 **0.11.0**，磁盘 schema 升为 **7**（schema 6 自动升级），线协议为 **v10（28 个命令）**。
-  **未推送 tag、未发布 crates.io、未创建 GitHub Release**；发布前收口与边界见 [0.11.0 开发说明](release-notes-agfm-core-v0.11.0.md)。
+  **未推送 tag、未发布 crates.io、未创建 GitHub Release**；用法、边界与升级见 [0.11.0 预览指南](release-notes-agfm-core-v0.11.0.md)。
 
 | 能力 | 状态 | 章节 |
 |---|---|---|
@@ -1059,4 +1059,4 @@ agfm timeline service.port --namespace default
 - 末尾扫描 workspace 常规文件得到 `residual_files`；只有空且活文档 / 引用不再命中才 `verified_clean=true`。未知导出等残留
   不会被偷偷假装清零：CLI 在非干净时输出报告并以退出码 **3** 结束，调用方须清除后重试。重复擦除安全。
 - 不控制 workspace 外的备份 / 导出 / 系统日志，也没有跨主体语义级联 / 按人主题编排或不可逆加密粉粹。协议只对全权句柄开放，
-  令牌作用域及 CLI `--token` 一律拒绝。发布前完整边界见 [0.11.0 开发说明](release-notes-agfm-core-v0.11.0.md)。
+  令牌作用域及 CLI `--token` 一律拒绝。完整边界见 [0.11.0 预览指南](release-notes-agfm-core-v0.11.0.md)。

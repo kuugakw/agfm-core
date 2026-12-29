@@ -6,7 +6,7 @@
 ## agfm-core 0.11.0 — 开发中，尚未发布
 
 > 当前本地源码版本为 0.11.0、schema 7、协议 v10，**未推送 tag、未发布 crates.io、未创建 GitHub Release**。
-> 只有在维护者明确说“发”后才发布。进度与边界见 [0.11.0 开发说明](docs/release-notes-agfm-core-v0.11.0.md)。
+> 只有在维护者明确说“发”后才发布。用法、边界与升级见 [0.11.0 预览指南](docs/release-notes-agfm-core-v0.11.0.md)。
 
 ### 已实现（未发布增量）
 
@@ -17,7 +17,7 @@
 - **schema 7**：仅增加可省略字段；schema 6 自动升级，旧二进制拒绝更高版本以免丢字段。
 - **确定性维护**：`MaintenancePolicy` / `MaintenanceReport`、`MemoryHub::run_maintenance` 由宿主显式周期调用，
   固定顺序隔离失效派生知识 → 显式 Episode 巩固 → 生命周期软归档。无后台线程 / 模型 / 硬删除 / 全局事务。
-- 新增 `tests/temporal_claims.rs` 5 项、`tests/maintenance.rs` 3 项与协议 v10 时间字段测试；相关测试通过，但完整门禁计数与文档收口待剩余功能完成。
+- 新增 `tests/temporal_claims.rs`、`tests/maintenance.rs` 与协议 v10 时间字段测试，覆盖有效区间、取代链、失败原子性、时间点证据包和维护幂等。
 - **记忆质量基准**：`run_memory_quality_suite`、`MemoryQualityReport` 与 `examples/memory_quality.rs`；固定语料报告正确注入、
   故意遗漏、过时复用、更正后复发、噪声率与投毒排序越序。当前健康基线 4 正确 / 1 故意遗漏，过时 / 复发 / 越序均为 0，噪声 8/12 项。
 - **定向知识硬擦除与残留报告**：`MemoryHub::erase_knowledge` / `ErasureReport` 删除活知识、脱去其它知识的证据引用，
@@ -29,12 +29,14 @@
   反向引用并报告数量。CLI 新增 `timeline` / `maintain --policy FILE` / `erase DOC_ID`；擦除不干净仍输出报告且退出码 3。
   同步更新协议、CLI、使用手册与开发说明。
 - 当前未发布 workspace 共 **303** 项测试通过；fmt / 严格 clippy 通过。版本仍未推送 tag、未发布 crate、未创建 GitHub Release。
+- **文档入口重写**：根 README 聚焦版本状态、快速开始与导航；文档索引清理当前主线与历史混排；0.11.0 文档改为任务导向的预览指南，
+  增加最短上手路径、接口速查、主张时间示例、维护策略完整 JSON、质量指标解释、`ErasureReport` 字段表与不可逆警告；补齐 OPERATIONS 的 schema 7 与预览边界。
 
 ### 边界与未发布状态
 
 - 核心与协议 / CLI 的本轮能力已实现并测试；质量示例由 `--all-targets` 编译门禁覆盖，测试验证同一固定基准。
   0.11.0 **仍未发布**；等维护者明确说“发”才推送 / tag / 发布。
-- 擦除无法支配 workspace 外副本；维护不是后台调度器、质量基准不是语义裁判。具体边界见 [0.11.0 开发说明](docs/release-notes-agfm-core-v0.11.0.md)。
+- 擦除无法支配 workspace 外副本；维护不是后台调度器、质量基准不是语义裁判。具体边界见 [0.11.0 预览指南](docs/release-notes-agfm-core-v0.11.0.md)。
 
 ## agfm-core 0.10.0 — 2026-12-29 · 派生记忆证据审计与显式隔离
 
