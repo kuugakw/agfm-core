@@ -1,7 +1,29 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。最新发布版本是 **0.10.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.10.0`）。
+> 按时间倒序记录全部变化。最新已发布版本是 **0.10.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.10.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
+
+## agfm-core 0.11.0 — 开发中，尚未发布
+
+> 当前本地源码版本为 0.11.0、schema 7、协议 v10，**未推送 tag、未发布 crates.io、未创建 GitHub Release**。
+> 只有在维护者明确说“发”后才发布。进度与边界见 [0.11.0 开发说明](docs/release-notes-agfm-core-v0.11.0.md)。
+
+### 已实现（未发布增量）
+
+- **主张级时间语义**：`RememberRequest` / `KnowledgeDoc` 新增可选 `claim_key / valid_from / valid_until / supersedes`；
+  `[valid_from, valid_until)` 左闭右开，取代链同命名空间、同规范化槽位、单链尾、仅前进，显式 supersedes 不修改旧文档；
+  取代自新主张下界生效并永久遮蔽旧值，过期不复活。默认当前检索隐藏已被取代旧主张。
+  `SearchOptions::as_of`、`EvidenceOptions::as_of`、CLI `--as-of` 与协议 v10 `as_of` 接入知识 / passage / 证据包；CLI / 协议 remember 可写时间元数据。
+- **schema 7**：仅增加可省略字段；schema 6 自动升级，旧二进制拒绝更高版本以免丢字段。
+- **确定性维护**：`MaintenancePolicy` / `MaintenanceReport`、`MemoryHub::run_maintenance` 由宿主显式周期调用，
+  固定顺序隔离失效派生知识 → 显式 Episode 巩固 → 生命周期软归档。无后台线程 / 模型 / 硬删除 / 全局事务。
+- 新增 `tests/temporal_claims.rs` 5 项、`tests/maintenance.rs` 3 项与协议 v10 时间字段测试；相关测试通过，但完整门禁计数与文档收口待剩余功能完成。
+
+### 尚未实现（仍属 0.11.0）
+
+- 完整擦除语义（跨知识、Episode、图、缓存、快照 / 检查点 / 审计 / 导出的可验证硬删除与残留报告）。
+- 长期记忆质量评估（正确性、噪声、过时事实复用、更正后复发、遗漏与投毒的重复基准与报告）。
+- 全量文档回头审计、协议 / CLI 完整维护命令面与最终发布门禁。
 
 ## agfm-core 0.10.0 — 2026-12-29 · 派生记忆证据审计与显式隔离
 

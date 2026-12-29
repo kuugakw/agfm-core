@@ -142,6 +142,18 @@ pub struct KnowledgeDoc {
     /// `None` 表示没有 TTL。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl: Option<i64>,
+    /// 可选主张键（同一命名空间内单值槽位）；普通知识为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_key: Option<String>,
+    /// 主张生效的逻辑时间下界（含）；`None` 表示无下界。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_from: Option<i64>,
+    /// 主张失效的逻辑时间上界（不含）；`None` 表示无上界。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_until: Option<i64>,
+    /// 本主张显式取代的前一主张文档 ID；取代从本主张的 `valid_from` 起生效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
 }
 
 fn default_source() -> String {
@@ -247,6 +259,14 @@ pub struct RememberRequest {
     pub last_reinforced_at: Option<i64>,
     /// 是否确认覆盖 / 更新已有条目。
     pub confirm: bool,
+    /// 可选主张键；要求非空并 trim。普通写入不设置。
+    pub claim_key: Option<String>,
+    /// 主张生效的逻辑时间下界（含）；依赖 `claim_key`。
+    pub valid_from: Option<i64>,
+    /// 主张失效的逻辑时间上界（不含）；依赖 `claim_key`，必须大于 `valid_from`（若二者都有）。
+    pub valid_until: Option<i64>,
+    /// 显式取代的前一主张文档 ID；要求 `claim_key` 与 `valid_from=Some(_)`，形成单线取代链。
+    pub supersedes: Option<String>,
 }
 
 impl RememberRequest {
@@ -270,6 +290,10 @@ impl RememberRequest {
             ttl: None,
             last_reinforced_at: None,
             confirm: false,
+            claim_key: None,
+            valid_from: None,
+            valid_until: None,
+            supersedes: None,
         }
     }
 
@@ -371,6 +395,30 @@ impl RememberRequest {
     /// 设置是否确认覆盖冲突中报告的已有条目。
     pub fn confirm(mut self, confirm: bool) -> Self {
         self.confirm = confirm;
+        self
+    }
+
+    /// 声明该知识是某单值主张槽位的一条断言；同命名空间的键按规范化文本比较。
+    pub fn claim_key(mut self, claim_key: impl Into<String>) -> Self {
+        self.claim_key = Some(claim_key.into());
+        self
+    }
+
+    /// 设置主张生效的逻辑时间下界（含）。
+    pub fn valid_from(mut self, at: i64) -> Self {
+        self.valid_from = Some(at);
+        self
+    }
+
+    /// 设置主张失效的逻辑时间上界（不含）。
+    pub fn valid_until(mut self, at: i64) -> Self {
+        self.valid_until = Some(at);
+        self
+    }
+
+    /// 显式声明取代前一条主张；取代从本条的 `valid_from` 起生效，不修改旧文档。
+    pub fn supersedes(mut self, doc_id: impl Into<String>) -> Self {
+        self.supersedes = Some(doc_id.into());
         self
     }
 }
@@ -871,6 +919,9 @@ pub struct SearchOptions {
     pub include_archived: bool,
     /// 必须全部出现的标签（去除首尾空白后精确比较；空标签报 `InvalidInput`）。
     pub required_tags: Vec<String>,
+    /// 可选逻辑时间点；仅返回该时刻有效（含有效区间且未被已生效取代遮蔽）的知识。
+    /// `None` 仍隐藏明确被取代的旧主张，但不按有效区间过滤。
+    pub as_of: Option<i64>,
 }
 
 impl Default for SearchOptions {
@@ -883,6 +934,7 @@ impl Default for SearchOptions {
             query_vector: None,
             include_archived: false,
             required_tags: Vec::new(),
+            as_of: None,
         }
     }
 }
@@ -927,6 +979,12 @@ impl SearchOptions {
     /// 追加一个必须出现的标签；多个标签之间是 AND。
     pub fn require_tag(mut self, tag: impl Into<String>) -> Self {
         self.required_tags.push(tag.into());
+        self
+    }
+
+    /// 按主张有效期解析到指定逻辑时间点（仅影响知识 / passage / 图关联知识）。
+    pub fn as_of(mut self, at: i64) -> Self {
+        self.as_of = Some(at);
         self
     }
 
@@ -1063,6 +1121,7 @@ struct SearchCacheKey {
     query_vector: Option<Vec<u32>>,
     include_archived: bool,
     readable: Option<Vec<String>>,
+    as_of: Option<i64>,
 }
 
 struct SearchCache {
@@ -1119,6 +1178,7 @@ struct PassageSearchCacheKey {
     required_tags: Vec<String>,
     include_archived: bool,
     readable: Option<Vec<String>>,
+    as_of: Option<i64>,
     passage_chars: usize,
     overlap_chars: usize,
 }
@@ -1312,6 +1372,68 @@ pub struct KnowledgeStore {
 }
 
 impl KnowledgeStore {
+    /// 返回在某逻辑时间点被已生效取代主张遮蔽的旧主张 ID。
+    ///
+    /// `as_of=None` 无目标时间：任何明确被后续主张取代的旧条目不进入默认当前视图；
+    /// 指定时间时，只有 `valid_from <= as_of` 的取代声明生效。取代事实一旦发生，
+    /// 即使新主张自己的 `valid_until` 已过，旧主张也不会重新出现。
+    fn shadowed_claim_ids(&self, as_of: Option<i64>) -> HashSet<String> {
+        let mut shadowed = HashSet::new();
+        for doc in self.docs.values() {
+            let (Some(superseded_id), Some(claim_key), Some(effective_from)) = (
+                doc.supersedes.as_deref(),
+                doc.claim_key.as_deref(),
+                doc.valid_from,
+            ) else {
+                continue;
+            };
+            if as_of.is_some_and(|at| effective_from > at) {
+                continue;
+            }
+            let Some(old) = self.docs.get(superseded_id) else {
+                continue;
+            };
+            if old.namespace == doc.namespace
+                && old.claim_key.as_deref().is_some_and(|old_key| {
+                    text::canonical_text(old_key) == text::canonical_text(claim_key)
+                })
+            {
+                shadowed.insert(old.doc_id.clone());
+            }
+        }
+        shadowed
+    }
+
+    fn claim_visible_with_shadow(
+        &self,
+        doc: &KnowledgeDoc,
+        as_of: Option<i64>,
+        shadowed: &HashSet<String>,
+    ) -> bool {
+        if shadowed.contains(&doc.doc_id) {
+            return false;
+        }
+        if let Some(at) = as_of {
+            if doc.valid_from.is_some_and(|from| at < from) {
+                return false;
+            }
+            if doc.valid_until.is_some_and(|until| at >= until) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// 判断一条知识在当前（`None`）或过去 / 将来某个逻辑时间是否可见。
+    /// 仅供同 crate 的图关联 / 证据回忆复用，权限过滤仍由调用方负责。
+    pub(crate) fn claim_visible_at(&self, doc_id: &str, as_of: Option<i64>) -> bool {
+        let Some(doc) = self.docs.get(doc_id) else {
+            return false;
+        };
+        let shadowed = self.shadowed_claim_ids(as_of);
+        self.claim_visible_with_shadow(doc, as_of, &shadowed)
+    }
+
     /// 打开（或创建）`<workspace>/knowledge/` 并加载全部文档、重建内存索引。
     pub(crate) fn new(
         workspace: &Path,
@@ -1683,6 +1805,103 @@ impl KnowledgeStore {
         if let Some(vector) = &req.vector {
             validate_vector(vector, "vector")?;
         }
+        self.validate_claim_request(req)?;
+        Ok(())
+    }
+
+    fn validate_claim_request(&self, req: &RememberRequest) -> Result<()> {
+        let has_metadata =
+            req.valid_from.is_some() || req.valid_until.is_some() || req.supersedes.is_some();
+        let Some(raw_key) = req.claim_key.as_deref() else {
+            if has_metadata {
+                return Err(MemoryError::InvalidInput(
+                    "valid_from / valid_until / supersedes 需要 claim_key".into(),
+                ));
+            }
+            return Ok(());
+        };
+        let key = raw_key.trim();
+        if key.is_empty() {
+            return Err(MemoryError::InvalidInput(
+                "claim_key 必须为非空字符串".into(),
+            ));
+        }
+        if let (Some(from), Some(until)) = (req.valid_from, req.valid_until) {
+            if from >= until {
+                return Err(MemoryError::InvalidInput(
+                    "valid_from 必须小于 valid_until（区间为左闭右开）".into(),
+                ));
+            }
+        }
+        let existing_doc_id = req
+            .doc_id
+            .as_deref()
+            .filter(|id| self.docs.contains_key(*id));
+        let Some(target_raw) = req.supersedes.as_deref() else {
+            if existing_doc_id.is_none()
+                && self.docs.values().any(|doc| {
+                    doc.namespace == req.namespace
+                        && doc.claim_key.as_deref().is_some_and(|existing_key| {
+                            text::canonical_text(existing_key) == text::canonical_text(key)
+                        })
+                })
+            {
+                return Err(MemoryError::InvalidInput(format!(
+                    "主张槽位 `{key}` 已有断言；新断言必须用 supersedes 明确指向当前链尾"
+                )));
+            }
+            return Ok(());
+        };
+        if existing_doc_id.is_some() {
+            return Err(MemoryError::InvalidInput(
+                "supersedes 只能用于新建独立主张文档，不能同时覆盖已有 doc_id".into(),
+            ));
+        }
+        let Some(effective_from) = req.valid_from else {
+            return Err(MemoryError::InvalidInput(
+                "supersedes 断言必须提供 valid_from 作为取代生效的逻辑时间".into(),
+            ));
+        };
+        let target_id = target_raw.trim();
+        if target_id.is_empty() {
+            return Err(MemoryError::InvalidInput(
+                "supersedes 必须为非空 doc_id".into(),
+            ));
+        }
+        let target = self.docs.get(target_id).ok_or_else(|| {
+            MemoryError::InvalidInput(format!("supersedes 目标 `{target_id}` 不存在"))
+        })?;
+        if target.namespace != req.namespace {
+            return Err(MemoryError::InvalidInput(
+                "supersedes 目标必须与本断言位于同一命名空间".into(),
+            ));
+        }
+        if target
+            .claim_key
+            .as_deref()
+            .is_none_or(|old_key| text::canonical_text(old_key) != text::canonical_text(key))
+        {
+            return Err(MemoryError::InvalidInput(
+                "supersedes 目标必须拥有相同 claim_key".into(),
+            ));
+        }
+        if target
+            .valid_from
+            .is_some_and(|old_from| effective_from < old_from)
+        {
+            return Err(MemoryError::InvalidInput(
+                "取代生效时间不能早于被取代主张的 valid_from".into(),
+            ));
+        }
+        if self
+            .docs
+            .values()
+            .any(|doc| doc.supersedes.as_deref().map(str::trim) == Some(target_id))
+        {
+            return Err(MemoryError::InvalidInput(format!(
+                "主张 `{target_id}` 已被取代，必须指向当前链尾"
+            )));
+        }
         Ok(())
     }
 
@@ -1773,7 +1992,9 @@ impl KnowledgeStore {
         }
 
         // 2) 同分类相似文本检测
-        if self.conflict_threshold > 0.0 {
+        // 显式 supersedes 本身就是对“这条新主张取代链尾”的确认，不再要求宿主
+        // 对同槽位的旧正文额外 --confirm；其它独立知识仍走原相似冲突闸门。
+        if self.conflict_threshold > 0.0 && req.supersedes.is_none() {
             let new_set = text::token_set(&text);
             if let Some((existing, similarity)) =
                 self.best_similar_doc(&req.namespace, &category, &new_set, None)
@@ -1846,6 +2067,10 @@ impl KnowledgeStore {
             reinforcement_count: 0,
             last_reinforced_at: req.last_reinforced_at,
             ttl: req.ttl,
+            claim_key: req.claim_key.as_deref().map(str::trim).map(str::to_string),
+            valid_from: req.valid_from,
+            valid_until: req.valid_until,
+            supersedes: req.supersedes.as_deref().map(str::trim).map(str::to_string),
         };
         self.upsert_doc(doc.clone())?;
         Ok(RememberResult {
@@ -2620,6 +2845,7 @@ impl KnowledgeStore {
                 .map(|vector| vector.iter().map(|value| value.to_bits()).collect()),
             include_archived: options.include_archived,
             readable: readable.map(|allowed| allowed.iter().cloned().collect()),
+            as_of: options.as_of,
         };
         if let Some(outcome) = self.search_cache.borrow_mut().get(&cache_key) {
             return Ok(outcome);
@@ -2733,13 +2959,16 @@ impl KnowledgeStore {
             readable: readable.map(|allowed| allowed.iter().cloned().collect()),
             passage_chars,
             overlap_chars,
+            as_of: options.as_of,
         };
         if let Some(hits) = self.passage_cache.borrow_mut().get(&cache_key) {
             return Ok(hits);
         }
+        let shadowed = self.shadowed_claim_ids(options.as_of);
         let matches_filters = |doc: &KnowledgeDoc| {
             matches_search_filters(doc, options, &required_tags)
                 && readable.is_none_or(|allowed| allowed.contains(&doc.namespace))
+                && self.claim_visible_with_shadow(doc, options.as_of, &shadowed)
         };
 
         // 结果 LRU 开启时，按文档懒构建并复用窗口词频；0 条容量保持无缓存语义，不保留索引。
@@ -2866,8 +3095,11 @@ impl KnowledgeStore {
         if options.mode == SearchMode::Bm25 && self.docs.is_empty() {
             return Ok(empty(0));
         }
-        let matches_filters =
-            |doc: &KnowledgeDoc| matches_search_filters(doc, options, required_tags);
+        let shadowed = self.shadowed_claim_ids(options.as_of);
+        let matches_filters = |doc: &KnowledgeDoc| {
+            matches_search_filters(doc, options, required_tags)
+                && self.claim_visible_with_shadow(doc, options.as_of, &shadowed)
+        };
         // BM25 与哈希向量只给“至少共享一个查询 token”的文档正分。外部 query_vector 改为按维度倒排：
         // 查询非零维度 × 文档同维非零值，按维度升序累加出与原余弦完全相同的点积；零贡献文档不进入候选。
         let query_external = options.query_vector.as_deref();
@@ -3370,6 +3602,16 @@ fn updated_doc(
     doc.reinforcement_count = 0;
     doc.last_reinforced_at = req.last_reinforced_at;
     doc.ttl = req.ttl;
+    if req.claim_key.is_some()
+        || req.valid_from.is_some()
+        || req.valid_until.is_some()
+        || req.supersedes.is_some()
+    {
+        doc.claim_key = req.claim_key.as_deref().map(str::trim).map(str::to_string);
+        doc.valid_from = req.valid_from;
+        doc.valid_until = req.valid_until;
+        doc.supersedes = req.supersedes.as_deref().map(str::trim).map(str::to_string);
+    }
     doc.revision = existing.revision.saturating_add(1);
     doc.updated_at = now.to_string();
     doc.changes.push(KnowledgeChange {
@@ -3449,6 +3691,10 @@ mod tests {
             reinforcement_count: 0,
             last_reinforced_at: None,
             ttl: None,
+            claim_key: None,
+            valid_from: None,
+            valid_until: None,
+            supersedes: None,
         }
     }
 

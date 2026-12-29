@@ -899,8 +899,8 @@ fn graph_persists_clear_all_and_is_doctor_checked() {
         hub.close().unwrap();
         let meta: Value =
             serde_json::from_slice(&fs::read(dir.path().join("meta.json")).unwrap()).unwrap();
-        assert_eq!(meta["schema_version"], json!(6));
-        assert_eq!(agfm_core::SCHEMA_VERSION, 6);
+        assert_eq!(meta["schema_version"], json!(7));
+        assert_eq!(agfm_core::SCHEMA_VERSION, 7);
         let graph_file: Value =
             serde_json::from_slice(&fs::read(dir.path().join("graph").join("graph.json")).unwrap())
                 .unwrap();

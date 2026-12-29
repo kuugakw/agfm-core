@@ -124,6 +124,8 @@ pub struct EvidenceOptions {
     pub now: Option<i64>,
     /// 逻辑时间上的半衰期，必须大于零；只有同时给出 `now` 才计算新鲜度。
     pub recency_half_life: Option<i64>,
+    /// 可选逻辑时间点；只纳入该时刻有效且未被已生效取代遮蔽的知识、passage 与图关联候选。
+    pub as_of: Option<i64>,
     /// 评分权重，默认见 [`EvidenceWeights::default`]。
     pub weights: EvidenceWeights,
 }
@@ -148,6 +150,7 @@ impl EvidenceOptions {
             passage_overlap: 80,
             now: None,
             recency_half_life: None,
+            as_of: None,
             weights: EvidenceWeights::default(),
         }
     }
@@ -191,6 +194,12 @@ impl EvidenceOptions {
     /// 添加一个必须出现的标签。
     pub fn require_tag(mut self, tag: impl Into<String>) -> Self {
         self.required_tags.push(tag.into());
+        self
+    }
+
+    /// 按主张有效期解析到指定逻辑时间点；Episode 通道不受此字段影响。
+    pub fn as_of(mut self, at: i64) -> Self {
+        self.as_of = Some(at);
         self
     }
 
@@ -500,6 +509,9 @@ pub(crate) fn recall_evidence_scoped(
     if let Some(vector) = &options.query_vector {
         knowledge_options = knowledge_options.query_vector(vector.clone());
     }
+    if let Some(as_of) = options.as_of {
+        knowledge_options = knowledge_options.as_of(as_of);
+    }
     let knowledge = hub
         .knowledge
         .search_scoped(query, &knowledge_options, readable)?;
@@ -523,6 +535,10 @@ pub(crate) fn recall_evidence_scoped(
             .require_tags(options.required_tags.clone());
         let passage_options = match &options.namespace {
             Some(namespace) => passage_options.namespace(namespace.clone()),
+            None => passage_options,
+        };
+        let passage_options = match options.as_of {
+            Some(at) => passage_options.as_of(at),
             None => passage_options,
         };
         let passages = hub.knowledge.search_passages_scoped(
@@ -604,6 +620,9 @@ pub(crate) fn recall_evidence_scoped(
         let association = hub.associate_scoped(query, &association_options, readable)?;
         for associated in association.knowledge {
             let doc = associated.doc;
+            if !hub.knowledge.claim_visible_at(&doc.doc_id, options.as_of) {
+                continue;
+            }
             if !doc_has_required_tags(&doc, &required_tags) {
                 continue;
             }

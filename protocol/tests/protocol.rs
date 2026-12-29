@@ -571,6 +571,10 @@ fn typed_execute_and_wire_encoding_share_the_same_contract() {
                 pinned: false,
                 ttl: None,
                 last_reinforced_at: None,
+                claim_key: None,
+                valid_from: None,
+                valid_until: None,
+                supersedes: None,
                 confirm: false,
             },
         })
@@ -595,6 +599,7 @@ fn typed_execute_and_wire_encoding_share_the_same_contract() {
                 passages: false,
                 passage_chars: None,
                 passage_overlap: None,
+                as_of: None,
             },
         })
         .unwrap();
@@ -666,17 +671,17 @@ fn envelope_parser_rejects_forged_responses_and_handle_owns_the_lock() {
     let dir = tempfile::tempdir().unwrap();
     let mut engine = EngineMemory::open(dir.path()).unwrap();
 
-    let success = engine.execute_json(r#"{"protocol_version":9,"op":"status"}"#);
+    let success = engine.execute_json(r#"{"protocol_version":10,"op":"status"}"#);
     let result = EngineMemory::parse_envelope(&success).unwrap();
     assert_eq!(result["kind"], "status");
 
     let failure = engine
-        .execute_json(r#"{"protocol_version":9,"op":"recall","params":{"query":"x","top_k":0}}"#);
+        .execute_json(r#"{"protocol_version":10,"op":"recall","params":{"query":"x","top_k":0}}"#);
     let error = EngineMemory::parse_envelope(&failure).unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
 
     let wrong_version = EngineMemory::parse_envelope(
-        r#"{"protocol_version":10,"ok":true,"result":{"kind":"status"}}"#,
+        r#"{"protocol_version":11,"ok":true,"result":{"kind":"status"}}"#,
     )
     .unwrap_err();
     assert_eq!(
@@ -684,17 +689,17 @@ fn envelope_parser_rejects_forged_responses_and_handle_owns_the_lock() {
         "unsupported_protocol_version"
     );
 
-    let forged = EngineMemory::parse_envelope(r#"{"protocol_version":9,"ok":true}"#).unwrap_err();
+    let forged = EngineMemory::parse_envelope(r#"{"protocol_version":10,"ok":true}"#).unwrap_err();
     assert_eq!(error_code_from(&forged), "invalid_response");
     let bad_json = EngineMemory::parse_envelope("{").unwrap_err();
     assert_eq!(error_code_from(&bad_json), "invalid_response");
     let dual = EngineMemory::parse_envelope(
-        r#"{"protocol_version":9,"ok":true,"result":{},"error":{"code":"io","message":"x"}}"#,
+        r#"{"protocol_version":10,"ok":true,"result":{},"error":{"code":"io","message":"x"}}"#,
     )
     .unwrap_err();
     assert_eq!(error_code_from(&dual), "invalid_response");
     let forged_error = EngineMemory::parse_envelope(
-        r#"{"protocol_version":9,"ok":false,"error":{"code":"made_up","message":"x"}}"#,
+        r#"{"protocol_version":10,"ok":false,"error":{"code":"made_up","message":"x"}}"#,
     )
     .unwrap_err();
     assert_eq!(error_code_from(&forged_error), "invalid_response");
@@ -1469,7 +1474,7 @@ fn scoped_handle_enforces_token_rights_and_rejects_host_commands() {
     assert!(ids.contains(&"alpha_batch"));
     assert!(!ids.contains(&"alpha_rollback"));
 
-    for old_version in [5, 6, 7, 8] {
+    for old_version in [5, 6, 7, 8, 9] {
         let request = format!(r#"{{"protocol_version":{old_version},"op":"status"}}"#);
         let bad_version: Value = serde_json::from_str(&scoped.execute_json(&request)).unwrap();
         assert_eq!(bad_version["ok"], false);
@@ -1656,6 +1661,80 @@ fn protocol_v9_audits_and_explicitly_quarantines_invalid_derived_knowledge_as_ho
         assert_eq!(denied_quarantine["ok"], false);
         assert_eq!(denied_quarantine["error"]["code"], "permission_denied");
     }
+}
+
+#[test]
+fn protocol_v10_persists_claim_intervals_and_recalls_at_a_logical_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = EngineMemory::open(dir.path()).unwrap();
+    let first = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION,
+            "op": "remember",
+            "params": {
+                "text": "protocol claim old", "category": "ops", "doc_id": "claim-old",
+                "claim_key": "protocol.slot", "valid_from": 10, "valid_until": 30
+            }
+        }),
+    );
+    assert_eq!(first["result"]["doc"]["claim_key"], "protocol.slot");
+    assert_eq!(first["result"]["doc"]["valid_from"], 10);
+    assert_eq!(first["result"]["doc"]["valid_until"], 30);
+    ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION,
+            "op": "remember",
+            "params": {
+                "text": "protocol claim new", "category": "ops", "doc_id": "claim-new",
+                "claim_key": "protocol.slot", "valid_from": 20, "supersedes": "claim-old"
+            }
+        }),
+    );
+    let past = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION, "op": "recall",
+            "params": {"query": "protocol claim", "mode": "bm25", "top_k": 10, "as_of": 19}
+        }),
+    );
+    let past_ids: Vec<&str> = past["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["doc_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(past_ids, vec!["claim-old"]);
+    let current = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION, "op": "recall",
+            "params": {"query": "protocol claim", "mode": "bm25", "top_k": 10, "as_of": 20}
+        }),
+    );
+    let current_ids: Vec<&str> = current["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["doc_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(current_ids, vec!["claim-new"]);
+    let pack = ok_result(
+        &mut engine,
+        json!({
+            "protocol_version": PROTOCOL_VERSION, "op": "recall_evidence",
+            "params": {
+                "query": "protocol claim", "token_budget": 2000, "as_of": 19,
+                "include_passages": false, "include_episodes": false, "include_graph": false
+            }
+        }),
+    );
+    let items = pack["pack"]["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    assert!(items
+        .iter()
+        .all(|item| item["citation"]["document_id"] == "claim-old"));
 }
 
 fn error_code_from(error: &EngineError) -> &'static str {

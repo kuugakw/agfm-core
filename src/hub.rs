@@ -75,7 +75,7 @@ use crate::util;
 /// v4 起新增 `episodes/` 事件目录（通用事件记忆）；旧二进制不识别它，打开 v3 workspace 会先升级 meta。
 /// v5 起新增 `graph/` 概念关系图与知识文档的 `concepts` 引用字段；旧二进制不识别它们，打开 v4 会先升级 meta。
 /// v6 起新增 `checkpoints/` 全量记忆检查点与分支注册表；旧二进制不识别它们，打开 v5 会先升级 meta。
-pub const SCHEMA_VERSION: u64 = 6;
+pub const SCHEMA_VERSION: u64 = 7;
 /// 当前磁盘格式的标识名。
 pub const FORMAT_NAME: &str = "agfm-core";
 /// 更名前的磁盘格式标识。已有 workspace 继续可读，不需要手工改 `meta.json`。

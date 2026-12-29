@@ -67,6 +67,7 @@ pub mod hub;
 pub mod knowledge;
 pub mod lifecycle;
 mod lock;
+pub mod maintenance;
 pub mod model;
 pub mod quota;
 pub mod recall;
@@ -126,6 +127,7 @@ pub use lifecycle::{
     LifecyclePolicy, LifecycleReport, LifecycleStatus, DEFAULT_MEMORY_IMPORTANCE,
     MAX_MEMORY_IMPORTANCE, MIN_MEMORY_IMPORTANCE,
 };
+pub use maintenance::{MaintenancePolicy, MaintenanceReport};
 pub use model::{
     ArchiveCategory, BehaviorStatus, CoarseType, Provenance, ReviewOutcome, RiskLevel, SearchMode,
     VerifyStatus,

@@ -561,10 +561,10 @@ fn schema5_workspace_upgrades_when_the_checkpoint_layer_is_added() {
     fs::remove_dir_all(dir.path().join("checkpoints")).unwrap();
 
     let mut hub = MemoryHub::open(dir.path()).unwrap();
-    assert_eq!(agfm_core::SCHEMA_VERSION, 6);
+    assert_eq!(agfm_core::SCHEMA_VERSION, 7);
     assert!(hub.get_knowledge("legacy").is_some());
     let meta: serde_json::Value = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
-    assert_eq!(meta["schema_version"], json!(6));
+    assert_eq!(meta["schema_version"], json!(7));
     assert_eq!(hub.current_memory_branch(), "main");
     assert!(hub.create_memory_checkpoint("after-upgrade", None).is_ok());
 }

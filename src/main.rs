@@ -134,6 +134,18 @@ enum Command {
         /// 初始强化锚点（逻辑时钟值；不设则文档不衰减、TTL 不生效，直到一次 knowledge reinforce）
         #[arg(long)]
         last_reinforced_at: Option<i64>,
+        /// 主张键（同命名空间的单值槽位；普通知识不设置）
+        #[arg(long)]
+        claim_key: Option<String>,
+        /// 主张生效的逻辑时间下界（含）
+        #[arg(long)]
+        valid_from: Option<i64>,
+        /// 主张失效的逻辑时间上界（不含）
+        #[arg(long)]
+        valid_until: Option<i64>,
+        /// 显式取代的当前链尾主张 doc_id（需要 --claim-key 与 --valid-from）
+        #[arg(long)]
+        supersedes: Option<String>,
     },
     /// 检索知识（默认 hybrid：BM25 + 本地哈希向量 RRF 融合）
     Recall {
@@ -166,6 +178,9 @@ enum Command {
         /// passage 模式相邻窗口重叠字符数
         #[arg(long)]
         passage_overlap: Option<usize>,
+        /// 逻辑时间点：只检索当时有效且未被已生效取代遮蔽的主张
+        #[arg(long)]
+        as_of: Option<i64>,
     },
     /// 在 token 预算内组织知识、passage、Episode 与图关联的可解释证据包（只读）
     Evidence {
@@ -216,6 +231,9 @@ enum Command {
         /// 逻辑时间的新鲜度半衰期（与 --now 同时提供才生效）
         #[arg(long)]
         recency_half_life: Option<i64>,
+        /// 逻辑时间点：只纳入当时有效且未被已生效取代遮蔽的知识 / passage / 图关联
+        #[arg(long)]
+        as_of: Option<i64>,
     },
     /// 审计由 Episode 证据支撑的知识，并可显式软归档隔离失效派生知识（宿主命令）
     Derived {
@@ -247,6 +265,9 @@ enum Command {
         /// 相邻窗口重叠字符数（必须小于 --passage-chars；默认 80）
         #[arg(long, default_value_t = 80)]
         passage_overlap: usize,
+        /// 逻辑时间点：只检索当时有效且未被已生效取代遮蔽的主张
+        #[arg(long)]
+        as_of: Option<i64>,
     },
     /// 查看 / 确认 / 删除知识
     Knowledge {
@@ -1484,6 +1505,10 @@ fn run(cli: Cli) -> CliResult {
             pinned,
             ttl,
             last_reinforced_at,
+            claim_key,
+            valid_from,
+            valid_until,
+            supersedes,
         } => {
             let mut request = RememberRequest::new(text, category)
                 .verified(verified)
@@ -1516,6 +1541,18 @@ fn run(cli: Cli) -> CliResult {
             }
             if let Some(last_reinforced_at) = last_reinforced_at {
                 request = request.last_reinforced_at(last_reinforced_at);
+            }
+            if let Some(claim_key) = claim_key {
+                request = request.claim_key(claim_key);
+            }
+            if let Some(valid_from) = valid_from {
+                request = request.valid_from(valid_from);
+            }
+            if let Some(valid_until) = valid_until {
+                request = request.valid_until(valid_until);
+            }
+            if let Some(supersedes) = supersedes {
+                request = request.supersedes(supersedes);
             }
             let result = if let Some(token) = &token {
                 let mut session = hub.session(token)?;
@@ -1610,8 +1647,12 @@ fn run(cli: Cli) -> CliResult {
             passages,
             passage_chars,
             passage_overlap,
+            as_of,
         } => {
             let mut options = SearchOptions::default().mode(mode);
+            if let Some(at) = as_of {
+                options = options.as_of(at);
+            }
             if include_archived {
                 options = options.include_archived(true);
             }
@@ -1707,6 +1748,7 @@ fn run(cli: Cli) -> CliResult {
             passage_overlap,
             now,
             recency_half_life,
+            as_of,
         } => {
             let mut options = EvidenceOptions::new(token_budget)
                 .top_k(top_k)
@@ -1731,6 +1773,9 @@ fn run(cli: Cli) -> CliResult {
             }
             if let Some(half_life) = recency_half_life {
                 options = options.recency_half_life(half_life);
+            }
+            if let Some(at) = as_of {
+                options = options.as_of(at);
             }
             let pack = if let Some(token) = &token {
                 let mut session = hub.session(token)?;
@@ -1804,8 +1849,12 @@ fn run(cli: Cli) -> CliResult {
             include_archived,
             passage_chars,
             passage_overlap,
+            as_of,
         } => {
             let mut options = SearchOptions::default().mode(SearchMode::Bm25);
+            if let Some(at) = as_of {
+                options = options.as_of(at);
+            }
             if include_archived {
                 options = options.include_archived(true);
             }

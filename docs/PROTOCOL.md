@@ -85,9 +85,10 @@ fn recall(engine: &mut EngineMemory) -> Result<(), agfm_core_protocol::EngineErr
             passages: false,
             passage_chars: None,
             passage_overlap: None,
+            as_of: None,
         },
     })?;
-assert!(wire.contains(r#""protocol_version":9"#));
+assert!(wire.contains(r#""protocol_version":10"#));
     let _reply = engine.execute_json(&wire);
     Ok(())
 }

@@ -34,8 +34,9 @@ use serde_json::Value;
 /// v7 不新增命令 / 字段，正式纳入确认字段权限收紧、隐藏命名空间错误脱敏与作用域错误映射。
 /// v8 新增只读 `recall_evidence`（第 23 个命令），返回带引用、分数分解和预算统计的跨层证据包。
 /// v9 新增宿主管理命令 `audit_derived_memory` 与 `quarantine_invalid_derived_memory`（共 25 个）。
+/// v10 为知识写入与检索增加主张级时间元数据 / as_of（未发布 0.11.0 增量）。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// 引擎边界的稳定错误码；适合程序分支。`message` 只供日志 / 人读，不保证跨版本稳定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -257,6 +258,18 @@ pub struct RememberParams {
     /// 生命周期锚点（逻辑时钟值）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reinforced_at: Option<i64>,
+    /// 可选主张键（同命名空间单值槽位）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_key: Option<String>,
+    /// 主张生效的逻辑时间下界（含）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_from: Option<i64>,
+    /// 主张失效的逻辑时间上界（不含）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_until: Option<i64>,
+    /// 显式取代的当前链尾主张 doc_id；取代自本条 valid_from 起生效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
     /// 确认覆盖 / 更新冲突报告里的已有条目；默认 `false`。
     #[serde(default)]
     pub confirm: bool,
@@ -303,6 +316,18 @@ impl RememberParams {
         if let Some(value) = self.last_reinforced_at {
             request = request.last_reinforced_at(value);
         }
+        if let Some(value) = self.claim_key {
+            request = request.claim_key(value);
+        }
+        if let Some(value) = self.valid_from {
+            request = request.valid_from(value);
+        }
+        if let Some(value) = self.valid_until {
+            request = request.valid_until(value);
+        }
+        if let Some(value) = self.supersedes {
+            request = request.supersedes(value);
+        }
         request.confirm(self.confirm)
     }
 }
@@ -342,6 +367,9 @@ pub struct RecallParams {
     /// passage 模式相邻窗口重叠字符数；缺省 80，仅 `passages=true` 时生效。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passage_overlap: Option<usize>,
+    /// 可选逻辑时间点；按主张有效区间和已生效取代过滤知识 / passage 候选。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<i64>,
 }
 
 impl RecallParams {
@@ -364,6 +392,9 @@ impl RecallParams {
         }
         for tag in self.required_tags {
             options = options.require_tag(tag);
+        }
+        if let Some(at) = self.as_of {
+            options = options.as_of(at);
         }
         options = options.include_archived(self.include_archived);
         let passage = self.passages.then(|| {
@@ -425,6 +456,9 @@ pub struct RecallEvidenceParams {
     /// 逻辑当前时间。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now: Option<i64>,
+    /// 可选逻辑时间点；只取该时刻有效且未被已生效取代遮蔽的知识 / passage / 图关联候选。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<i64>,
     /// 逻辑时间新鲜度半衰期。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recency_half_life: Option<i64>,
@@ -468,6 +502,9 @@ impl RecallEvidenceParams {
         }
         if let Some(value) = self.now {
             options = options.now(value);
+        }
+        if let Some(value) = self.as_of {
+            options = options.as_of(value);
         }
         if let Some(value) = self.recency_half_life {
             options = options.recency_half_life(value);

@@ -1066,8 +1066,8 @@ fn episodes_persist_across_reopen_and_clear_all() {
         hub.close().unwrap();
         let meta: Value =
             serde_json::from_slice(&fs::read(dir.path().join("meta.json")).unwrap()).unwrap();
-        assert_eq!(meta["schema_version"], json!(6));
-        assert_eq!(agfm_core::SCHEMA_VERSION, 6);
+        assert_eq!(meta["schema_version"], json!(7));
+        assert_eq!(agfm_core::SCHEMA_VERSION, 7);
         episode
     };
     {
