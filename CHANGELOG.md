@@ -1,7 +1,42 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。最新发布版本是 **0.8.2**（2026-12-28，crates.io / GitHub Release `agfm-core-v0.8.2`）。
+> 按时间倒序记录全部变化。最新发布版本是 **0.9.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.9.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
+
+## agfm-core 0.9.0 — 2026-12-29 · 预算受限的跨层证据回忆与协议 v8
+
+0.8.2 之后的新能力版本；核心与随源码协议 crate 为 0.9.0，FFI 预览仍 0.1.0，磁盘 schema 仍 6。
+面向升级用户的说明见 [0.9.0 发布说明](docs/release-notes-agfm-core-v0.9.0.md)。
+
+### 新增
+
+- **只读 `recall_evidence`**：`MemoryHub` / `MemorySession` 原生 API 与协议 v8 命令；CLI 为 `agfm evidence`。
+  `EvidenceOptions::new(token_budget)` 必填预算；返回 `EvidencePack`，每条 `EvidenceItem` 带 `EvidenceCitation / EvidenceScore /
+  reasons / token_estimate`。图关联另有 `matched_concepts / graph_path`。所有类型从 `agfm_core` 根导出。
+- **四路跨层候选**：知识整条按指定检索模式取候选；passage 独立走 BM25 固定窗口并保留原文 UTF-8 字节半开区间；
+  Episode 只取 Active 完整摘要；图关联返回知识正文、命中概念与最佳路径。`include_passages / include_episodes / include_graph`
+  可分别关闭，`candidate_limit` 控制每来源候选上限，`required_tags` 跨层 AND，`include_archived` 不影响 Active Episode 约束。
+- **可解释归一化评分**：每来源除以本次最高原始分，五信号 `relevance / importance / trust / confidence / recency` 默认权重
+  `0.65 / 0.15 / 0.10 / 0.05 / 0.05`，可替换并校验非负有限 / 和大于零；返回原始相关度、所有归一化信号与加权总分。
+  信任 / 置信度缺省与 Episode 为中性 0.5；recency 仅在 now、半衰期、锚点同时存在时按逻辑时间计算。理由带来源与阈值标签。
+- **确定性硬预算**：按总分、来源优先级、稳定 ID / 偏移 / 正文破平后贪心，代价为 `util::estimate_tokens(text)`，元数据不计。
+  `used_tokens = Σ token_estimate <= token_budget`；同文档只取一个最佳粒度、同 Episode 只取一次；超大项跳过后可让小而可装的 passage
+  或后续项入选。预算 / 条数 / 重复三类 omitted 计数互斥穷尽。不承诺背包最优，不悄悄截短正文，不改写知识或评分。
+- **受限会话与协议**：`MemorySession::recall_evidence` 先复核会话有效与显式命名空间 read，未指定时四路都用可读集合且不报告 hidden；
+  `ScopedEngineMemory` 开放同一只读命令。协议新增 `RecallEvidenceParams`、`op: "recall_evidence"`、
+  `EngineReply::EvidenceRecalled { pack }`，**协议提升为 v8，共 23 个命令**；v1–v7 请求拒绝。C ABI 头文件 / Rust / ctypes 烟测同步 v8。
+- **CLI**：`agfm evidence <query> --token-budget N`，带 --top-k / --candidate-limit / --namespace / --mode / --include-archived /
+  --tag / --no-passages / --no-episodes / --no-graph / --graph-max-hops / --passage-chars / --passage-overlap / --now /
+  --recency-half-life；`--json` 输出完整 EvidencePack，人类模式显示摘要、分数分解、引用、理由、路径与正文。此命令在令牌白名单内。
+
+### 验证与文档
+
+- 新增 `tests/evidence_recall.rs` 6 项、`tests/cli_evidence.rs` 2 项与协议第 11 个集成测试；总计 **279** 项通过：
+  62 单元、192 core 集成、10 core 文档、11 协议集成、2 协议文档、2 FFI 集成。`cargo fmt --all --check`、clippy
+  `--workspace --all-targets --locked -- -D warnings` 与 `cargo test --workspace --locked` 通过；Python ctypes 真实 DLL 烟测
+  报告 protocol_version=8。
+- 使用手册新增第 15 节（公式、默认值、引用、贪心与不保证）；协议 / CLI / 运行数据 / 设计 §3.19 与不变量 40 / OS 路线图 /
+  文档索引同步。明确仍没有自动巩固、主张级时间语义、语义 chunk、模型重排或长期记忆质量基准。
 
 ## agfm-core 0.8.2 — 2026-12-28 · 协议 v7 与受限作用域错误边界
 

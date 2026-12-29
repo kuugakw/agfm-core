@@ -10,10 +10,10 @@ use serde_json::{json, Value};
 use agfm_core::{
     AccessRight, ArchiveCategory, AssociationOptions, BehaviorStatus, CoarseType, ConceptRequest,
     Config, ConsolidationPolicy, DecisionRequest, EpisodeParticipantRole, EpisodeRequest,
-    EpisodeRole, EpisodeSearchOptions, EpisodeStatus, GrantRequest, KnowledgeUpdate,
-    LifecycleArchiveReason, LifecyclePolicy, LifecycleStatus, MemoryError, MemoryHub,
-    MemoryRestoreOptions, PassageHit, Provenance, RelationRequest, RememberRequest, RememberStatus,
-    RiskLevel, SearchMode, SearchOptions, StageOptions, VerifyStatus,
+    EpisodeRole, EpisodeSearchOptions, EpisodeStatus, EvidenceOptions, EvidencePack, GrantRequest,
+    KnowledgeUpdate, LifecycleArchiveReason, LifecyclePolicy, LifecycleStatus, MemoryError,
+    MemoryHub, MemoryRestoreOptions, PassageHit, Provenance, RelationRequest, RememberRequest,
+    RememberStatus, RiskLevel, SearchMode, SearchOptions, StageOptions, VerifyStatus,
 };
 
 #[derive(Parser, Debug)]
@@ -166,6 +166,56 @@ enum Command {
         /// passage 模式相邻窗口重叠字符数
         #[arg(long)]
         passage_overlap: Option<usize>,
+    },
+    /// 在 token 预算内组织知识、passage、Episode 与图关联的可解释证据包（只读）
+    Evidence {
+        /// 查询文本
+        query: String,
+        /// 证据正文的估算 token 总预算（必须大于 0）
+        #[arg(long)]
+        token_budget: usize,
+        /// 最多返回的证据条数
+        #[arg(long, default_value_t = 12)]
+        top_k: usize,
+        /// 每个来源通道的候选上限（默认 32）
+        #[arg(long)]
+        candidate_limit: Option<usize>,
+        /// 只在指定命名空间内回忆（带令牌时仍须获该命名空间 read）
+        #[arg(long)]
+        namespace: Option<String>,
+        /// 知识整条检索模式
+        #[arg(long, default_value = "hybrid")]
+        mode: SearchMode,
+        /// 连已软归档知识一起纳入
+        #[arg(long)]
+        include_archived: bool,
+        /// 所有来源都必须出现的标签，可重复（AND）
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// 不加入 passage 通道
+        #[arg(long)]
+        no_passages: bool,
+        /// 不加入 Episode 通道
+        #[arg(long)]
+        no_episodes: bool,
+        /// 不加入图关联通道
+        #[arg(long)]
+        no_graph: bool,
+        /// 图关联最大跳数（1..=8）
+        #[arg(long, default_value_t = 2)]
+        graph_max_hops: usize,
+        /// passage 每窗 Unicode 字符数
+        #[arg(long, default_value_t = 400)]
+        passage_chars: usize,
+        /// passage 相邻窗口重叠字符数
+        #[arg(long, default_value_t = 80)]
+        passage_overlap: usize,
+        /// 逻辑当前时间（用于新鲜度评分）
+        #[arg(long)]
+        now: Option<i64>,
+        /// 逻辑时间的新鲜度半衰期（与 --now 同时提供才生效）
+        #[arg(long)]
+        recency_half_life: Option<i64>,
     },
     /// 长文档固定窗口检索（仅 BM25；返回字符偏移可核对的 PassageHit）
     Passage {
@@ -998,6 +1048,65 @@ fn report_passage_hits(hits: &[PassageHit], as_json: bool) -> CliResult {
     Ok(0)
 }
 
+fn report_evidence_pack(pack: &EvidencePack, as_json: bool) -> CliResult {
+    if as_json {
+        return emit_json(pack);
+    }
+    println!(
+        "证据包：{}/{} tokens（余 {}），{} 条；候选 {}，超预算略过 {}，超过条数上限 {}，同源去重 {}。",
+        pack.used_tokens,
+        pack.token_budget,
+        pack.remaining_tokens,
+        pack.items.len(),
+        pack.candidates_considered,
+        pack.omitted_by_budget,
+        pack.omitted_by_limit,
+        pack.omitted_duplicates
+    );
+    for (index, item) in pack.items.iter().enumerate() {
+        let kind = match item.kind {
+            agfm_core::EvidenceKind::Knowledge => "knowledge",
+            agfm_core::EvidenceKind::Passage => "passage",
+            agfm_core::EvidenceKind::Episode => "episode",
+            agfm_core::EvidenceKind::GraphKnowledge => "graph_knowledge",
+        };
+        let source = if let Some(doc_id) = &item.citation.document_id {
+            let offsets = match (item.citation.byte_start, item.citation.byte_end) {
+                (Some(start), Some(end)) => format!(" bytes {start}..{end}"),
+                _ => String::new(),
+            };
+            format!(
+                "doc={} namespace={}{}",
+                doc_id, item.citation.namespace, offsets
+            )
+        } else {
+            format!(
+                "episode={} namespace={}",
+                item.citation.episode_id.as_deref().unwrap_or(""),
+                item.citation.namespace
+            )
+        };
+        let reasons = serde_json::to_string(&item.reasons)?;
+        println!(
+            "{}. [{kind}] total={:.4} raw={:.4} rel={:.3} imp={:.3} trust={:.3} conf={:.3} recency={:.3} tokens={} · {source} · reasons={reasons}",
+            index + 1,
+            item.score.total,
+            item.score.raw_relevance,
+            item.score.relevance,
+            item.score.importance,
+            item.score.trust,
+            item.score.confidence,
+            item.score.recency,
+            item.token_estimate
+        );
+        if !item.graph_path.is_empty() {
+            println!("   图路径：{}", item.graph_path.join(" -> "));
+        }
+        println!("   {}", item.text.replace('\n', " ⏎ "));
+    }
+    Ok(0)
+}
+
 fn run(cli: Cli) -> CliResult {
     let Cli {
         workspace,
@@ -1031,6 +1140,7 @@ fn run(cli: Cli) -> CliResult {
             &command,
             Command::Remember { .. }
                 | Command::Recall { .. }
+                | Command::Evidence { .. }
                 | Command::Passage { .. }
                 | Command::Knowledge { .. }
                 | Command::Episode { .. }
@@ -1038,7 +1148,7 @@ fn run(cli: Cli) -> CliResult {
         )
     {
         return Err(Box::new(MemoryError::PermissionDenied(
-            "能力令牌只适用于知识层、Episode 与 Graph 命令（remember / recall / passage / knowledge / episode / graph）；其它层仍是宿主私有"
+            "能力令牌只适用于知识层、Episode 与 Graph 命令（remember / recall / evidence / passage / knowledge / episode / graph）；其它层仍是宿主私有"
                 .into(),
         )));
     }
@@ -1566,6 +1676,56 @@ fn run(cli: Cli) -> CliResult {
                 println!("另有 {hidden} 条命中在令牌未授权的命名空间内。");
             }
             Ok(0)
+        }
+        Command::Evidence {
+            query,
+            token_budget,
+            top_k,
+            candidate_limit,
+            namespace,
+            mode,
+            include_archived,
+            tags,
+            no_passages,
+            no_episodes,
+            no_graph,
+            graph_max_hops,
+            passage_chars,
+            passage_overlap,
+            now,
+            recency_half_life,
+        } => {
+            let mut options = EvidenceOptions::new(token_budget)
+                .top_k(top_k)
+                .mode(mode)
+                .include_archived(include_archived)
+                .include_passages(!no_passages)
+                .include_episodes(!no_episodes)
+                .include_graph(!no_graph)
+                .graph_max_hops(graph_max_hops)
+                .passage_window(passage_chars, passage_overlap);
+            if let Some(candidate_limit) = candidate_limit {
+                options = options.candidate_limit(candidate_limit);
+            }
+            if let Some(namespace) = namespace {
+                options = options.namespace(namespace);
+            }
+            if !tags.is_empty() {
+                options = options.require_tags(tags);
+            }
+            if let Some(now) = now {
+                options = options.now(now);
+            }
+            if let Some(half_life) = recency_half_life {
+                options = options.recency_half_life(half_life);
+            }
+            let pack = if let Some(token) = &token {
+                let mut session = hub.session(token)?;
+                session.recall_evidence(&query, &options)?
+            } else {
+                hub.recall_evidence(&query, &options)?
+            };
+            report_evidence_pack(&pack, as_json)
         }
         Command::Passage {
             query,

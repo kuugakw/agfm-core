@@ -1048,6 +1048,23 @@ impl<'a> MemorySession<'a> {
             .search_scoped(query, options, Some(&readable))
     }
 
+    /// 在令牌可读命名空间内，按 token 预算组织知识、passage、Episode 与图关联证据。
+    ///
+    /// 只读、不写盘、不调用模型。指定 `options.namespace` 时先检查该命名空间的 `read` 权利；
+    /// 未指定时只对令牌授权集合内对象生成候选，不返回隐藏计数或隐藏正文。
+    pub fn recall_evidence(
+        &mut self,
+        query: &str,
+        options: &crate::recall::EvidenceOptions,
+    ) -> Result<crate::recall::EvidencePack> {
+        self.ensure_active()?;
+        if let Some(namespace) = &options.namespace {
+            self.check(AccessRight::Read, namespace, None)?;
+        }
+        let readable = self.capability.namespaces.clone();
+        crate::recall::recall_evidence_scoped(self.hub, query, options, Some(&readable))
+    }
+
     /// 长文档固定字符窗口的词面 passage 检索；只在令牌可读命名空间内返回窗口，不返回 hidden 计数。
     /// 仅支持 BM25、不使用向量；结果与窗口词频索引在内存中各自有界，容量由 `search_cache_entries` 控制。
     /// 只读加载已有有效持久索引、不写盘；不返回 hidden 计数。

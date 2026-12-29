@@ -1,7 +1,7 @@
 # AGFM Core 设计说明（Rust）
 
 > 面向维护者。用户文档见 [使用手册](USAGE.md)、[CLI 参考](CLI.md) 与 [协议参考](PROTOCOL.md)，文档总索引见 [docs/README](README.md)。
-> 版本约定：**最新发布 0.8.2**；§3.11–3.14 的 0.3.0–0.6.0 已发布，§3.15 的协议 v1 随 0.7.0 发布、v6 随 0.8.0 发布；§3.16 的 0.8.0 内容、§3.17 的 0.8.1 安全 / 一致性修正与 §3.18 的 0.8.2 协议 / 错误边界均已发布。
+> 版本约定：**最新发布 0.9.0**；§3.11–3.14 的 0.3.0–0.6.0 已发布，§3.15 的协议 v1 随 0.7.0 发布、v6 随 0.8.0 发布；§3.16 的 0.8.0 内容、§3.17 的 0.8.1 修正、§3.18 的 0.8.2 边界与 §3.19 的 0.9.0 预算证据回忆均已发布。
 >
 > 分支约定：`main` 是 Rust 实现，是唯一的开发主线；`prototype` 是冻结的 Python 原型，只作参考、不再更新。
 
@@ -664,10 +664,10 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 - **边界**：单 workspace 内使用，不是迁移包或备份压缩格式；副本与源数据同样明文，包含完整副本空间成本；
   恢复替换全部业务层，没有选择性层回滚、跨分支合并或真实并发写入；检查点不包含 `access/`，不是安全配置的备份。
 
-### 3.15 版本化宿主命令协议（0.7.0 发布 v1；0.8.0 发布 v6）
+### 3.15 版本化宿主命令协议（0.7.0 发布 v1；0.8.0 发布 v6；0.9.0 为 v8）
 
 - **为什么独立包**：非 Rust 宿主需要一个稳定 ABI，但核心不应为适配层增加依赖。新 workspace 成员
-  `protocol/`（`agfm-core-protocol` 0.8.2，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
+  `protocol/`（`agfm-core-protocol` 0.9.0，`publish = false`）只单向依赖 `agfm-core`；根 `Cargo.toml` 用
 `exclude = ["protocol"]` 隔离发布物，workspace 默认成员包含三个包（核心、协议、可选 FFI 预览）以便一起测试。没有第二套存储或业务校验。
 - **句柄**：`EngineMemory` 拥有 `MemoryHub` 与 workspace 独占锁；`open` / `open_with_config` 建立句柄，`hub()` 只读访问底层
   Hub。`execute(EngineCommand) -> Result<EngineReply, EngineError>` 是类型化入口；`execute_json` / `encode_command`
@@ -678,7 +678,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   重新借用核心 `MemorySession`，因此当前权利、命名空间、撤销 / 过期状态与访问审计都由核心逐条判定；
   `ScopedEngineMemory` 每条命令重建会话；原生 `MemorySession` 从 0.8.1 起同样对每个业务操作复查当前撤销 / 过期状态，
   权利 / 命名空间仍是创建时快照（见 §3.17）。
-  它只接受 `remember` / `recall` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` / `record_episode` /
+  它只接受 `remember` / `recall` / `recall_evidence` / `get_knowledge` / `list_knowledge` / `confirm_knowledge` / `record_episode` /
   `search_episodes` / `write_batch`；越权命名空间或文档返回 `permission_denied`，`recall` / `search_episodes` 的
   协议结果只含可读 `hits`、不携带核心的 `hidden` 计数。`status`、配额 / workspace 观测、`stage` / `archive`、
   命名空间、上下文、检查点等宿主管理命令仍一律 `permission_denied`。
@@ -689,13 +689,13 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   任何一项失败在写盘前整批返回
   `permission_denied`，无部分写入。全部通过后调用同一个核心 `MemoryHub::write_batch` 事务，仍受冲突、因果、配额、
   `max_batch_operations` 与回滚 / 恢复约束，outcome 与全权批次一致。协议 v6 的图 batch 也经该句柄逐项预检后执行；
-  协议包 0.8.2 使用 v7（v6 于 0.8.0 发布），仍 22 个命令；图操作只增加 `write_batch` 的 op / outcome 变体。
+  协议包 0.9.0 使用 v8（v7 于 0.8.2 发布），共 23 个命令；v8 新增只读 `recall_evidence`，沿用原有检索 / 写入 / 图 batch 契约。
   同一 v6 还为 `recall` / `search_episodes` 增加 `required_tags`，为 `recall` 增加可选 passage 参数与响应字段。
 - **线模型**：请求对象显式包含 `protocol_version`、`op`（snake_case）和按需的 `params` 对象；无参数命令省略 `params`。
   响应是 `EngineEnvelope { protocol_version, ok, result?, error? }`；成功 `result` 用内部 `kind` 区分，参数与结果字段均为
   snake_case。线格式与字段契约统一在 [协议参考](PROTOCOL.md) 记录；Rust 类型是 `EngineCommand`、`EngineReply`、
   `EngineError`、`ErrorCode` 及 `*Params`。
-- **版本边界**：`PROTOCOL_VERSION = 7` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.8.2`、协议包版本 `0.8.2` 各自独立。
+- **版本边界**：`PROTOCOL_VERSION = 8` 与核心磁盘 `SCHEMA_VERSION = 6`、核心包版本 `0.9.0`、协议包版本 `0.9.0` 各自独立。
   在反序列化业务命令 / 执行前先检查请求版本：缺失 / 非整数是 `invalid_command`，不同版本是
   `unsupported_protocol_version`；响应（包括错误响应）总回报当前版本。任何线格式或语义变化都提升协议版本；
   不允许在同一版本下悄悄改字段含义。v2 相对 v1 新增 `write_batch` 命令与 `quota_exceeded` 错误码；
@@ -704,7 +704,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   v6 相对 v5 为 `write_batch` 增加 `upsert_concept` / `relate` / `remove_concept` / `unrelate` 操作与对应 outcome，
   并为 `recall` / `search_episodes` 增加 `required_tags`、为 `recall` 增加可选 passage 字段与响应。
   v7 不再新增字段 / 命令，而是把 0.8.1 确认字段权限收紧、隐藏命名空间错误脱敏与作用域错误映射纳入新语义版本；
-  旧 v1–v6 请求 / 响应被明确拒绝（不是静默兼容），当前没有多版本协商。
+  v8 新增只读 `recall_evidence` / `evidence_recalled`（23 个命令）。旧 v1–v7 请求 / 响应被明确拒绝（不是静默兼容），当前没有多版本协商。
 - **稳定错误**：`ErrorCode` 是扁平的 snake_case 枚举；`MemoryError` 的每个变体映射到稳定 code（`io` / `json` /
   `config` / `invalid_input` / `quota_exceeded` / `locked` / `not_found` / `permission_denied` / `corrupt` / `unsupported_format`），
   协议自身增加 `invalid_command` / `unsupported_protocol_version` / `serialization` / `invalid_response`。
@@ -714,7 +714,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   错误信封返回其 `EngineError`，伪造的 `ok:true`、版本不匹配、坏 JSON 等返回协议错误；容忍显式 `error:null` / `result:null`、
   额外顶层字段且不校验 `result.kind`。编码器给类型化命令加入顶层
   `protocol_version`；类型化调用不读取该字段（编译器已固定当前协议版本）。
-- **范围与边界**：v7 覆盖 22 个“写入 → 检索 → 保护检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测”命令：v1 的 18 个——临时流水 / 归档、知识写入与检索 /
+- **范围与边界**：v8 覆盖 23 个“写入 → 检索 / 预算证据回忆 → 保护检查点 / 批量写删（含概念图）/ 配额管理 / workspace 占用观测”命令：v1 的 18 个——临时流水 / 归档、知识写入与检索 /
   读取 / 列表 / 确认、创建命名空间、Episode 记录与检索、上下文追加 / 清空、检查点创建 / 列表 / 恢复 / 分支 / 删除。
   v2 新增 `write_batch`，调用同一个核心事务（最初 `BatchWriteParams` 的 `writes` 只包含 `remember` / `record_episode`）；
   v5 增加 `remove_knowledge { params: { doc_id } }` 与 `remove_episode { params: { episode_id } }`，对应 outcome 的
@@ -834,8 +834,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   `upsert_concept` / `relate` / `remove_concept` / `unrelate` 暴露为图 batch，对应 outcome 为
   `concept_upserted` / `relation_related` / `concept_removed` / `relation_unrelated`；同一 v6 还增加
   `recall` / `search_episodes` 的 `required_tags` 与 `recall` 的可选 passage 参数 / 响应字段。
-  该节描述 v6 新增的图及检索字段；当前版本已由 §3.18 提升为 **v7**（协议包 0.8.2）。v1–v6 请求被拒绝
-  （`unsupported_protocol_version`）；v7 不改变这些命令 / 字段。
+  该节描述 v6 新增的图及检索字段；当前版本已由 §3.19 提升为 **v8**（协议包 0.9.0）。v1–v7 请求被拒绝
+  （`unsupported_protocol_version`）；v7 不改变这些命令 / 字段，v8 仅新增证据回忆命令与响应。
   `EngineMemory::open_with_config` 仍把传入的 `Config.quotas` 原样交给核心；v6 的运行时替换默认只作用于当前句柄、
   不写磁盘，重新打开以 `Config.quotas` 为准。若该原生配置启用 `Config.persist_quota_policy`，则运行时策略按上述
   `quota_policy.json` 规则持久化；持久化没有新增或改变配额命令的 JSON 字段。
@@ -904,7 +904,31 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
   在重开时被自动猜测删除，保留供诊断 / 显式清理；补偿成功的普通上下文失败仍只返回原错误、不 poisoned。
 - **回归与验证**：新增 `hub::poison_tests::failed_staging_compensation_poisons_hub`、批备份跨线准入测试，以及隐藏 doc / episode /
   概念 / 关系 / `caused_by` / 向量维度错误脱敏测试；poisoned 旧会话单测增加所有变更早退分支，协议 scoped 测试扩展 v7、
-  确认字段、跨 ID 与向量错误断言。当前 270 项：62 单元、184 core 集成、10 协议集成、2 FFI、12 文档测试。
+  确认字段、跨 ID 与向量错误断言。0.8.2 发布时为 270 项：62 单元、184 core 集成、10 协议集成、2 FFI、12 文档测试。
+
+### 3.19 预算受限的跨层证据回忆（0.9.0）
+
+- **为什么是组合层而不是新 Store**：此前四路检索各自返回通道内分数，`ContextWindow` 只维护有上界的近期消息；如何跨层去重、
+  比较、选择并装进模型上下文完全由宿主决定。0.9.0 提供确定性的选择原语 `recall_evidence`，不新增持久化、schema、模型调用或后台任务。
+  它仍把推理 / 摘要 / reranker / 真实 tokenizer 留给宿主，核心只负责可复算、可审计的证据组织。
+- **候选与评分**：整条 Knowledge 按指定 `mode`、可选外部向量取候选；Passage 独立使用 BM25 固定窗口；Episode 默认只取 Active；
+  GraphKnowledge 复用 `associate_scoped` 的到达概念、最终知识与最佳路径。每个来源原始分除以本来源本次最高原始分，再统一混合
+  relevance / importance / trust / confidence / recency；trust 与 confidence 缺省 / Episode 固定中性 0.5，逻辑时间新鲜度只在
+  同时有 now、半衰期、锚点时计算。权重可选但归一化，总分在 `[0,1]`，不是概率，不把跨通道原始 BM25 当同一量纲。
+- **确定性与预算**：按总分、来源优先级、ID、偏移、正文破同分后单趟贪心。每条代价为 `estimate_tokens(text)`，元数据不计；
+  同一文档在整条知识、图关联、passage 之间只取一个最佳粒度，同 Episode 只取一次。大项装不下不占同文档名额也不终止扫描，
+  较小 passage / 后续小项可以入选。`used_tokens <= token_budget` 是硬不变量；不承诺 0/1 背包最优，也不做语义截短。
+  未选原因按 duplicates / limit / budget 互斥穷尽计数，避免悄悄丢候选。
+- **解释与权限**：每条带稳定引用（知识 / Episode 或文档 + UTF-8 passage 字节区间）、原始 / 归一化信号与总分、来源 / 阈值理由、
+  图命中的概念与路径。`MemorySession::recall_evidence` 先检查会话有效性及显式命名空间的 read，未指定命名空间时把可读集合传给
+  四路检索与图遍历，过滤发生在返回正文之前；不返回 hidden 计数。协议 `recall_evidence` 只读且通过同一核心 / 权限实现。
+- **范围**：Passage 仍是词面固定窗口，不是语义 chunk；没有 query 改写、多轮召回、学习型重排、模型摘要、自动巩固或自动强化。
+  整条知识或 Episode 超预算时不会截短；可通过 `include_passages` 接受已有的匹配窗口候选，没有匹配窗口时可为空。
+  `now` / 半衰期是调用方定义逻辑时钟，不读墙钟。
+- **回归**：`tests/evidence_recall.rs` 6 项覆盖四层解释 / 分数、撤回 Episode 不入选、超大知识让位给精确 passage 偏移、
+  确定性贪心与硬预算、受限命名空间隔离与显式越权拒绝、非法输入 / 零结果 / 不写盘、所有通道标签过滤；
+  `tests/cli_evidence.rs` 2 项覆盖 JSON / 人类输出、预算与令牌；协议第 11 个集成测试覆盖 v8 全权 / 受限 / 越权 / 非法预算。
+  `cargo test --workspace` 当前 279 项：62 单元、192 core 集成、11 协议集成、2 FFI、12 文档测试。
 
 ## 4. 不变量
 
@@ -954,7 +978,7 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     `branch=Some(new)` 只创建新分支，其它分支的检查点与头不动。分支头与被父链引用的检查点不可删除。
 26. 恢复默认先保存当前状态；只有全部新 Store 构建、计划注册表写盘、事务 `committed` 都成功后，才替换内存视图。
     回滚失败时 hub 必须 poisoned；重新打开时 `preparing` 恢复旧状态、`committed` 保留新状态。
-27. 协议（当前 v7）的每个 JSON 请求必须带当前整数 `protocol_version`；不兼容版本在执行业务命令前拒绝。
+27. 协议（当前 v8）的每个 JSON 请求必须带当前整数 `protocol_version`；不兼容版本在执行业务命令前拒绝。
     编码器的响应形状互斥；`parse_envelope` 检查版本、布尔 `ok` 与 `result/error` 的非 null 约束并解析错误，但容忍相反载荷的
     显式 null、额外顶层字段且不校验 `result.kind`，不是完整的严格响应校验器。未知请求参数字段当前被忽略。
 28. 协议错误码是稳定的 snake_case 值；`message` 不稳定。核心业务结果（`needs_confirmation` / `deleted:false` 等）
@@ -983,7 +1007,8 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
     `set_quota_policy`（21 个）并提升 `PROTOCOL_VERSION` 到 3；v4 再增加 `get_workspace_usage`（22 个）并提升到 4；
     v5 为 `write_batch` 增加知识 / Episode 删除操作并提升到 5；v6 再为 `write_batch` 增加概念图操作，并为检索增加
     `required_tags` 与可选 passage 字段 / 响应，提升到 6（命令数仍 22）；v7 不新增字段 / 命令，正式纳入确认字段权限收紧与
-    隐藏命名空间错误边界，提升到 7（命令数仍 22）；v1–v6 请求被拒绝。
+    隐藏命名空间错误边界，提升到 7（命令数仍 22）；v8 增加只读 `recall_evidence` / `evidence_recalled`，提升到 8（共 23 个命令）；
+    v1–v7 请求被拒绝。
     协议句柄用 `open_with_config` 打开时同样执行核心配置中的配额。
 36. 聚合字节账本的 `used` 必须等于当前知识 + Episode 已加载记录的规范持久化字节总和：upsert 写入成功后才提交差值，
     删除释放；`clear_all` 归零，检查点恢复、批量回滚 / Store 重载与内部 `load` 后重新计算。该上限不是全局磁盘配额。
@@ -996,6 +1021,10 @@ DSH 插件已经因此把决策逻辑改成：**声称不可逆就拒绝；声�
 39. 启用 `Config.persist_quota_policy` 时，策略文件只由 `set_quota_policy` 在通过校验并完成字节计算后原子写入，
     写成功才更新内存；打开时合法文件优先于 `Config.quotas`，损坏文件拒绝打开。未启用时该文件被忽略且不得被创建 / 改写；
     文件归 `workspace_usage().by_area["metadata"]`，不属于检查点 / `clear_all` 业务状态。
+40. `recall_evidence` 必须只读、确定、不调用模型，`used_tokens = Σ item.token_estimate` 且不超过 `token_budget`；
+    同文档只选一个粒度、同 Episode 只选一次，未选候选的 budget / limit / duplicate 计数互斥穷尽。
+    引用必须能定位到实际知识 / Episode，passage 字节区间必须与其原文一致。受限回忆的每个候选、正文、引用与图路径须属于
+    令牌可读命名空间；显式越权先拒绝并审计。评分信号与理由阈值稳定、可由 `EvidencePack.weights` 与每条 `score` 复算。
 
 ## 5. 借鉴自 DSH 插件 vs 刻意不搬
 
@@ -1021,13 +1050,13 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
 
 ## 6. 测试策略
 
-当前 workspace 共 **270** 项测试：core 256 项（62 单元 + 184 集成 + 10 文档测试）、protocol 12 项
-（10 集成 + 2 文档测试）、FFI 2 项集成测试。`cargo test --workspace` 已运行 12 项文档测试，单跑 `--doc` 是在重跑同一批，不能另相加。
+当前 workspace 共 **279** 项测试：core 264 项（62 单元 + 192 集成 + 10 文档测试）、protocol 13 项
+（11 集成 + 2 文档测试）、FFI 2 项集成测试。`cargo test --workspace` 已运行 12 项文档测试，单跑 `--doc` 是在重跑同一批，不能另相加。
 
 - 单元测试贴着实现（62）：分词 / NFKC / 向量 / 余弦 / Jaccard / 摘要；`safe_stem` / `hashed_stem` / `dedup_id` /
    `estimate_tokens`；原子写、换行修复；staging 滚动与恢复（用注入的时间 `append_at` 验证跨小时）；上下文
   截断与旧格式；枚举 ↔ 字符串；trust 权重；审计统计；`clear_all` 未提交回滚与已提交清理恢复。
-- 集成测试只走公共 API（184）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
+- 集成测试只走公共 API（192）：每个子场景一个临时 workspace；重现原型修复过的所有问题，并覆盖新增的
   provenance / 冲突闸门 / 结构化决策 / 报告与退出码；`tests/regressions.rs` 用“把目标路径换成目录”
   等可移植方式注入保存 / 删除 / 日志追加失败，验证内存回滚、staging 补偿、坏行阻断清理、UTF-8 截断恢复、
   行为 pending 在两种中断窗口后的恢复、只读 doctor、向量维度校验、摘要规范化与快照排序 / 损坏候选处理；
@@ -1134,8 +1163,8 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    检索、passage 与图关联已有容量有界的 LRU，并有显式固定窗口 passage BM25 Rust API / CLI / 协议可选响应；passage
    已有独立的 `agfm passage` CLI、跨查询复用的进程内窗口分词索引，以及 `build_passage_index` 显式激活、
    随知识新增 / 改正文 / 删除自动维护的持久固定窗口词频索引；仍无语义分块 / 向量 chunk index，决策等其它层缓存 /
-   十万级与稳定吞吐压测仍未做；
-3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 270 项测试 / demo；macOS 未验证。
+   十万级与稳定吞吐压测仍未做；0.9.0 的 `recall_evidence` 会组合多次既有检索 / 关联（各有缓存）并复制入选证据，尚无专门延迟 / 内存基准；
+3. **平台**：主要面向 Windows，CI 跑 `windows-latest`（Rust 1.85.1）；本地以 Windows + Rust 1.100.1 验证 fmt / clippy / workspace 279 项测试 / demo；macOS 未验证。
 4. **全局资源与事务残留**：写侧配额只覆盖知识 + Episode 的计数 / 字节 / 批长度；0.8.0 已加可选
    `workspace_admission_bytes` 高水位准入，在受检入口达到后拒绝增长性写入且不阻止删除 / 恢复，但允许单次写入跨线；
    0.8.1 已把受限会话单条增长写、自动快照与归档增长纳入检查。它仍不是全层精细字节账本，也没有绝不超线的硬上限 /
@@ -1143,10 +1172,13 @@ Episode 与概念图；0.6 的检查点不恢复 `access/`），其它层仍是�
    `.agfm-*` 中断事务由下次 `open` 恢复、`doctor` 报告，
    也可用 `agfm recover` 显式打开恢复并重新体检；doctor 已报告残留年龄并按默认 3600 秒阈值标 `stale`
    （可传自定义阈值），但尚无定时的残留清理 / 自动告警投递策略。
-5. **协议边界**：`ScopedEngineMemory` 目前只开放知识与 Episode 单条命令及 `write_batch`（v6 起可经批次操作概念图），
+5. **协议边界**：`ScopedEngineMemory` 开放知识与 Episode 单条命令、只读 `recall_evidence` 与 `write_batch`（v6 起可经批次操作概念图），
 尚不支持其它层、概念图单条协议命令或管理只读命令；已有可选 `agfm-core-ffi` 薄 C ABI 预览（Windows 构建 / Rust 调用与 Python ctypes 真实 DLL 烟测，
 未用真实 C 编译器联调），
  仍无独立进程隔离 / 操作系统级安全沙箱。
+6. **记忆质量闭环**：0.9.0 补了把证据装进预算的选择层，但仍没有主张级时间语义、自动巩固 / 遗忘、检索后反馈学习或成体系的
+   长期记忆质量评估（过时事实复用、更正后复发、注入噪声、遗漏与投毒）。现有基准主要是一致性与检索延迟；不能据新 API 宣称
+   “越用越准”。真实模型 tokenizer、领域 reranker、摘要与实体关系抽取继续由宿主适配层负责。
 
 0.8.0 曾存在的确认权字段路径、会话过期、单条会话 / 自动快照 / 归档门禁与 Episode 更正配额的实现缺口，
 已在 0.8.1 修复并纳入 §3.17 与不变量；它们不再是当前开放问题。0.8.0 的历史边界见其发布说明。

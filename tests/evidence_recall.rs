@@ -1,0 +1,420 @@
+mod common;
+
+use agfm_core::{
+    AccessRight, ConceptRequest, EpisodeRequest, EvidenceKind, EvidenceOptions, EvidenceReason,
+    EvidenceWeights, GrantRequest, MemoryError, Provenance, RelationRequest, RememberRequest,
+};
+use common::{open_hub, temp_workspace};
+
+fn assert_close(actual: f64, expected: f64) {
+    assert!(
+        (actual - expected).abs() < 1e-9,
+        "expected {expected}, got {actual}"
+    );
+}
+
+#[test]
+fn pack_combines_knowledge_episode_and_graph_with_explainable_scores() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.remember(
+        RememberRequest::new("orion deployment checklist restart scheduler", "ops")
+            .doc_id("direct")
+            .importance(5)
+            .verified(true)
+            .provenance(Provenance::User)
+            .confidence(0.9)
+            .pinned(true)
+            .last_reinforced_at(900),
+    )
+    .unwrap();
+    hub.record_episode(
+        EpisodeRequest::new(950, "orion deployment incident reviewed")
+            .episode_id("epi-orion")
+            .importance(4)
+            .tag("ops"),
+    )
+    .unwrap();
+    hub.record_episode(
+        EpisodeRequest::new(960, "orion withdrawn duplicate report")
+            .episode_id("epi-withdrawn")
+            .importance(5),
+    )
+    .unwrap();
+    hub.retract_episode("epi-withdrawn", "reported by mistake", 970)
+        .unwrap();
+    hub.upsert_concept(ConceptRequest::new("c1", "Orion"))
+        .unwrap();
+    hub.upsert_concept(ConceptRequest::new("c2", "Hercules"))
+        .unwrap();
+    hub.relate(RelationRequest::new("c1", "c2", "depends_on").weight(0.9))
+        .unwrap();
+    hub.remember(
+        RememberRequest::new("hercules fallback procedure", "ops")
+            .doc_id("graph-doc")
+            .importance(2)
+            .concept("c2"),
+    )
+    .unwrap();
+
+    let options = EvidenceOptions::new(10_000)
+        .include_passages(false)
+        .now(1_000)
+        .recency_half_life(100);
+    let pack = hub.recall_evidence(" orion ", &options).unwrap();
+
+    assert_eq!(pack.query, "orion");
+    assert_eq!(pack.candidates_considered, 3);
+    assert_eq!(pack.items.len(), 3);
+    assert_eq!(
+        pack.items.iter().map(|item| item.kind).collect::<Vec<_>>(),
+        vec![
+            EvidenceKind::Knowledge,
+            EvidenceKind::Episode,
+            EvidenceKind::GraphKnowledge,
+        ]
+    );
+    assert!(pack
+        .items
+        .iter()
+        .all(|item| item.citation.namespace == "default"));
+    assert!(!pack
+        .items
+        .iter()
+        .any(|item| item.citation.episode_id.as_deref() == Some("epi-withdrawn")));
+
+    let direct = &pack.items[0];
+    assert_eq!(direct.citation.document_id.as_deref(), Some("direct"));
+    assert_eq!(direct.text, "orion deployment checklist restart scheduler");
+    assert_eq!(
+        direct.token_estimate,
+        agfm_core::util::estimate_tokens(&direct.text)
+    );
+    assert_close(direct.score.relevance, 1.0);
+    assert_close(direct.score.importance, 1.0);
+    assert_close(direct.score.trust, 1.0);
+    assert_close(direct.score.confidence, 0.9);
+    assert_close(direct.score.recency, 0.5);
+    assert_close(direct.score.total, 0.97);
+    for reason in [
+        EvidenceReason::DirectKnowledgeMatch,
+        EvidenceReason::VerifiedSource,
+        EvidenceReason::Pinned,
+        EvidenceReason::HighImportance,
+        EvidenceReason::HighConfidence,
+    ] {
+        assert!(direct.reasons.contains(&reason), "missing {reason:?}");
+    }
+    assert!(!direct.reasons.contains(&EvidenceReason::Recent));
+
+    let episode = &pack.items[1];
+    assert_eq!(episode.citation.episode_id.as_deref(), Some("epi-orion"));
+    assert_eq!(episode.text, "orion deployment incident reviewed");
+    assert_eq!(episode.reasons[0], EvidenceReason::EpisodeMatch);
+    assert_eq!(episode.score.importance, 0.75);
+    assert_eq!(episode.score.trust, 0.5);
+    assert_close(episode.score.recency, 0.5_f64.powf(0.5));
+    assert_close(
+        episode.score.total,
+        0.65 + 0.15 * 0.75 + 0.10 * 0.5 + 0.05 * 0.5 + 0.05 * 0.5_f64.sqrt(),
+    );
+    assert!(!episode.reasons.contains(&EvidenceReason::VerifiedSource));
+
+    let graph = &pack.items[2];
+    assert_eq!(graph.citation.document_id.as_deref(), Some("graph-doc"));
+    assert_eq!(graph.text, "hercules fallback procedure");
+    assert_eq!(graph.reasons[0], EvidenceReason::GraphAssociation);
+    assert_eq!(graph.matched_concepts, vec!["c2"]);
+    assert_eq!(graph.graph_path, vec!["c1", "c2"]);
+    assert_eq!(graph.score.relevance, 1.0);
+    assert_eq!(graph.score.importance, 0.25);
+    assert_eq!(graph.score.trust, 0.7);
+    assert_close(graph.score.total, 0.8075);
+
+    assert!(pack
+        .items
+        .windows(2)
+        .all(|pair| pair[0].score.total >= pair[1].score.total));
+    assert_eq!(
+        pack.used_tokens,
+        pack.items
+            .iter()
+            .map(|item| item.token_estimate)
+            .sum::<usize>()
+    );
+    assert_eq!(pack.remaining_tokens, 10_000 - pack.used_tokens);
+    assert_eq!(pack.weights, EvidenceWeights::default());
+    // 回忆不写入任何层。
+    assert_eq!(hub.stats().unwrap().knowledge_docs, 2);
+    assert_eq!(hub.stats().unwrap().episodes, 2);
+}
+
+#[test]
+fn oversized_knowledge_yields_to_exact_passage_window_under_budget() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let mut text = "lorem ipsum dolor sit amet context filler ".repeat(120);
+    text.push_str("narwhal migration must preserve byte offsets. ");
+    text.push_str(&"consectetur adipiscing elit filler words ".repeat(120));
+    hub.remember(RememberRequest::new(text.clone(), "ops").doc_id("long"))
+        .unwrap();
+
+    let budget = 150;
+    let options = EvidenceOptions::new(budget)
+        .include_episodes(false)
+        .include_graph(false);
+    let pack = hub.recall_evidence("narwhal", &options).unwrap();
+
+    assert!(agfm_core::util::estimate_tokens(&text) > budget);
+    assert_eq!(pack.items.len(), 1);
+    let item = &pack.items[0];
+    assert_eq!(item.kind, EvidenceKind::Passage);
+    assert_eq!(item.reasons, vec![EvidenceReason::PassageMatch]);
+    assert_eq!(item.citation.document_id.as_deref(), Some("long"));
+    let start = item.citation.byte_start.expect("byte start");
+    let end = item.citation.byte_end.expect("byte end");
+    assert!(start < end && end <= text.len());
+    assert_eq!(item.text, text[start..end]);
+    assert!(item.text.contains("narwhal"));
+    assert_eq!(
+        item.token_estimate,
+        agfm_core::util::estimate_tokens(&item.text)
+    );
+    assert!(item.token_estimate <= budget);
+    assert_eq!(pack.used_tokens, item.token_estimate);
+    assert!(pack.used_tokens <= pack.token_budget);
+    assert_eq!(pack.remaining_tokens, budget - pack.used_tokens);
+    assert!(pack.omitted_by_budget >= 1);
+    assert_eq!(
+        pack.omitted_duplicates,
+        pack.candidates_considered
+            - pack.items.len()
+            - pack.omitted_by_budget
+            - pack.omitted_by_limit
+    );
+}
+
+#[test]
+fn greedy_is_deterministic_skips_oversized_and_respects_hard_budget() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.remember(
+        RememberRequest::new(format!("gem {} huge", "x".repeat(4_000)), "ops")
+            .doc_id("big")
+            .verified(true)
+            .importance(5)
+            .confidence(1.0),
+    )
+    .unwrap();
+    hub.remember(
+        RememberRequest::new("gem backup", "ops")
+            .doc_id("small")
+            .importance(1)
+            .confidence(0.1),
+    )
+    .unwrap();
+    let weights = EvidenceWeights {
+        relevance: 0.0,
+        importance: 0.6,
+        trust: 0.4,
+        confidence: 0.0,
+        recency: 0.0,
+    };
+    let options = EvidenceOptions::new(10)
+        .top_k(1)
+        .include_passages(false)
+        .include_episodes(false)
+        .include_graph(false)
+        .weights(weights);
+    let first = hub.recall_evidence("gem", &options).unwrap();
+    let second = hub.recall_evidence("gem", &options).unwrap();
+
+    assert_eq!(first, second);
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].kind, EvidenceKind::Knowledge);
+    assert_eq!(
+        first.items[0].citation.document_id.as_deref(),
+        Some("small")
+    );
+    assert_eq!(first.items[0].token_estimate, 2);
+    assert_eq!(first.used_tokens, 2);
+    assert!(first.used_tokens <= first.token_budget);
+    assert_eq!(first.remaining_tokens, 8);
+    assert_eq!(first.omitted_by_budget, 1);
+    assert_eq!(first.omitted_by_limit, 0);
+}
+
+#[test]
+fn scoped_recall_never_leaks_hidden_namespaces_and_denies_explicit_out_of_scope() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.create_namespace("alpha").unwrap();
+    hub.create_namespace("beta").unwrap();
+    for (namespace, marker) in [("alpha", "ALPHA_VISIBLE"), ("beta", "BETA_SECRET")] {
+        hub.remember(
+            RememberRequest::new(format!("cipher {marker}"), namespace)
+                .namespace(namespace)
+                .importance(5),
+        )
+        .unwrap();
+        hub.record_episode(
+            EpisodeRequest::new(10, format!("cipher {marker} episode"))
+                .namespace(namespace)
+                .importance(5),
+        )
+        .unwrap();
+        hub.upsert_concept(
+            ConceptRequest::new(format!("{namespace}-cipher"), "cipher").namespace(namespace),
+        )
+        .unwrap();
+        hub.remember(
+            RememberRequest::new(format!("graph note {marker}"), namespace)
+                .namespace(namespace)
+                .concept(format!("{namespace}-cipher")),
+        )
+        .unwrap();
+    }
+    let capability = hub
+        .grant_capability(
+            GrantRequest::new("evidence-alpha-reader")
+                .right(AccessRight::Read)
+                .namespace("alpha"),
+        )
+        .unwrap();
+
+    let full = hub
+        .recall_evidence("cipher", &EvidenceOptions::new(4_000))
+        .unwrap();
+    assert!(full
+        .items
+        .iter()
+        .any(|item| item.citation.namespace == "beta"));
+    assert!(full
+        .items
+        .iter()
+        .any(|item| item.text.contains("BETA_SECRET")));
+
+    let mut session = hub.session(&capability.token).unwrap();
+    let pack = session
+        .recall_evidence("cipher", &EvidenceOptions::new(4_000))
+        .unwrap();
+    assert!(!pack.items.is_empty());
+    assert!(pack
+        .items
+        .iter()
+        .all(|item| item.citation.namespace == "alpha"));
+    assert!(pack
+        .items
+        .iter()
+        .all(|item| !item.text.contains("BETA_SECRET")));
+    assert!(pack
+        .items
+        .iter()
+        .any(|item| item.text.contains("ALPHA_VISIBLE")));
+    let err = session
+        .recall_evidence("cipher", &EvidenceOptions::new(500).namespace("beta"))
+        .unwrap_err();
+    assert!(matches!(err, MemoryError::PermissionDenied(_)), "{err:?}");
+}
+
+#[test]
+fn invalid_options_are_rejected_and_empty_query_results_are_read_only() {
+    let dir = temp_workspace();
+    let hub = open_hub(&dir);
+    for options in [
+        EvidenceOptions::new(0),
+        EvidenceOptions::new(100).top_k(0),
+        EvidenceOptions::new(100).candidate_limit(0),
+        EvidenceOptions::new(100).graph_max_hops(0),
+        EvidenceOptions::new(100).graph_max_hops(9),
+        EvidenceOptions::new(100).recency_half_life(0),
+        EvidenceOptions::new(100).require_tag(" "),
+        EvidenceOptions::new(100).weights(EvidenceWeights {
+            relevance: f64::NAN,
+            ..EvidenceWeights::default()
+        }),
+        EvidenceOptions::new(100).weights(EvidenceWeights {
+            relevance: 0.0,
+            importance: 0.0,
+            trust: 0.0,
+            confidence: 0.0,
+            recency: 0.0,
+        }),
+    ] {
+        let err = hub.recall_evidence("anything", &options).unwrap_err();
+        assert!(matches!(err, MemoryError::InvalidInput(_)), "{err:?}");
+    }
+    assert!(matches!(
+        hub.recall_evidence("  ", &EvidenceOptions::new(100)),
+        Err(MemoryError::InvalidInput(_))
+    ));
+    let before = hub.workspace_usage().unwrap();
+    let pack = hub
+        .recall_evidence("missing_token", &EvidenceOptions::new(100))
+        .unwrap();
+    assert!(pack.items.is_empty());
+    assert_eq!(pack.used_tokens, 0);
+    assert_eq!(pack.remaining_tokens, 100);
+    assert_eq!(pack.candidates_considered, 0);
+    let after = hub.workspace_usage().unwrap();
+    assert_eq!(before.total_bytes, after.total_bytes);
+}
+
+#[test]
+fn required_tags_apply_to_every_included_layer() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.remember(
+        RememberRequest::new("zephyr tagged knowledge", "ops")
+            .doc_id("tagged-doc")
+            .tag("keep"),
+    )
+    .unwrap();
+    hub.record_episode(
+        EpisodeRequest::new(10, "zephyr tagged episode")
+            .episode_id("tagged-episode")
+            .tag("keep"),
+    )
+    .unwrap();
+    hub.record_episode(EpisodeRequest::new(10, "zephyr untagged episode"))
+        .unwrap();
+    hub.upsert_concept(ConceptRequest::new("tag-concept", "zephyr"))
+        .unwrap();
+    hub.remember(
+        RememberRequest::new("graph tagged note", "ops")
+            .doc_id("tagged-graph")
+            .tag("keep")
+            .concept("tag-concept"),
+    )
+    .unwrap();
+    hub.remember(
+        RememberRequest::new("graph untagged note", "ops")
+            .doc_id("untagged-graph")
+            .concept("tag-concept"),
+    )
+    .unwrap();
+    let options = EvidenceOptions::new(2_000).require_tag(" keep ");
+    let pack = hub.recall_evidence("zephyr", &options).unwrap();
+    assert!(!pack.items.is_empty());
+    for item in &pack.items {
+        if let Some(doc_id) = &item.citation.document_id {
+            if doc_id.ends_with("graph") {
+                assert_eq!(doc_id, "tagged-graph");
+            }
+            assert!(doc_id != "untagged-graph");
+        }
+        assert!(
+            item.citation.episode_id.as_deref() != Some("tagged-episode")
+                || item.text.contains("tagged")
+        );
+    }
+    assert!(pack
+        .items
+        .iter()
+        .any(|item| item.kind == EvidenceKind::Episode));
+    assert!(pack
+        .items
+        .iter()
+        .any(|item| item.kind == EvidenceKind::GraphKnowledge));
+    assert!(!pack.items.iter().any(|item| item.text.contains("untagged")));
+}

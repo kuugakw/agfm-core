@@ -68,6 +68,7 @@ pub mod lifecycle;
 mod lock;
 pub mod model;
 pub mod quota;
+pub mod recall;
 pub mod snapshot;
 pub mod staging;
 pub mod text;
@@ -125,6 +126,10 @@ pub use model::{
     VerifyStatus,
 };
 pub use quota::{QuotaPolicy, QuotaUsage};
+pub use recall::{
+    EvidenceCitation, EvidenceItem, EvidenceKind, EvidenceOptions, EvidencePack, EvidenceReason,
+    EvidenceScore, EvidenceWeights,
+};
 pub use snapshot::{Snapshot, SnapshotContext, SnapshotMeta, SnapshotStore};
 pub use staging::{
     CorruptLine, CurrentFileInfo, StageOptions, StagingLog, StagingRecord, StagingScan,

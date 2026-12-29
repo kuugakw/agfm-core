@@ -1,16 +1,16 @@
 # AGFM Core CLI 参考
 
-> 面向使用者。本文是 `agfm` 命令行在 **0.8.2** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
+> 面向使用者。本文是 `agfm` 命令行在 **0.9.0** 的参数、默认值与退出码参考；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
 > 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
 > [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
 
-**状态约定**：0.2.1 是历史发布；0.3.0–0.8.2 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检。0.8.2 不新增 CLI 命令 / 参数，将宿主线协议提升为 v7 并脱敏受限错误正文；旧 JSON 客户端需改用 `protocol_version: 7`，协议迁移见协议参考。
+**状态约定**：0.2.1 是历史发布；0.3.0–0.9.0 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检。0.8.2 不新增 CLI 命令 / 参数，将宿主线协议提升为 v7 并脱敏受限错误正文。0.9.0 新增 `evidence` 只读命令与宿主协议 v8；旧 JSON 客户端需改用 `protocol_version: 8`，协议迁移见协议参考。
 
 ## 安装
 
 ```bash
-# 从 crates.io 安装 v0.8.2（仓库根目录也可用 cargo install --path .）
-cargo install agfm-core --version 0.8.2 --locked
+# 从 crates.io 安装 v0.9.0（仓库根目录也可用 cargo install --path .）
+cargo install agfm-core --version 0.9.0 --locked
 ```
 
 默认 workspace 是当前目录下的 `agfm_core_data/`。`-w / --workspace` 可放在子命令前后，也可用环境变量
@@ -73,6 +73,7 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 | `archive [--category C]` | 归档（幂等）；不带分类时按粗分类自动路由 |
 | `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm`；需要确认时 human 输出列出可检测的数值 / URL / 开关 / 命名属性差异，`--json` 带可选 `structured_conflicts` |
 | `recall <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--mode hybrid\|bm25\|vector] [--include-archived] [--passages --mode bm25 --passage-chars 400 --passage-overlap 80]` | 检索知识；重复 `--tag` 表示必须全部出现（AND）；`--passages` 返回固定字符窗口 `PassageHit`（仅 BM25，`--top-k` 限窗口数，`--json` 输出数组） |
+| `evidence <query> --token-budget N [--top-k 12] [--candidate-limit 32] [--namespace NS] [--mode hybrid\|bm25\|vector] [--include-archived] [--tag TAG]... [--no-passages] [--no-episodes] [--no-graph] [--graph-max-hops 2] [--passage-chars 400] [--passage-overlap 80] [--now N] [--recency-half-life T]` | 0.9.0：在硬 token 预算内跨知识、passage、Active Episode 与图关联组织可解释证据包。`--json` 输出 `EvidencePack`；默认人类输出含每个条目的分数分解、理由、引用、图路径与正文。只读，令牌可用且只返回可读命名空间 |
 | `passage <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--include-archived] [--passage-chars 400] [--passage-overlap 80]` | 独立的长文档固定字符窗口检索（仅 BM25；无需 `--mode`）。沿用 category / namespace / AND 标签 / 归档过滤，`--top-k` 限窗口条数；`--json` 输出顶层 `PassageHit` 数组，带 `--token` 时只返回可读命名空间的窗口且不含 hidden |
 | `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`update` 显式更新元数据 |
 | `knowledge build-passage-index [--passage-chars 400] [--passage-overlap 80]` | 0.8.0：显式预构建并持久化全部知识的 passage 窗口词频索引（`knowledge/.agfm-passage-index/`），最后写 `manifest.json` 激活自动维护；之后获准的新增 / 改正文自动刷新单篇，删除清理对应文件。`--json` 输出 `{passage_chars, overlap_chars, documents, built, reused}`，`built + reused == documents`。宿主命令不接受 `--token`，本身受 poisoned / workspace 高水位准入约束；随后的 `passage` / `recall --passages` 按需只读复用已校验索引，检索本身不写盘 |
@@ -89,7 +90,7 @@ agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝
 
 `knowledge update <doc_id>` 支持 `--category / --source / --provenance / --verified true|false / --confidence /
 --clear-confidence / --tag / --clear-tags`；未传字段保持原值，`--tag` 传入时完整替换标签。
-`evidence` 与外部 `vector` 的更新使用 Rust API 的 `KnowledgeUpdate::evidence / vector / clear_vector`。
+知识元数据中的证据链与外部 `vector` 更新使用 Rust API 的 `KnowledgeUpdate::evidence / vector / clear_vector`。
 
 ## 0.3.0–0.6.0 新增命令（已发布）
 
@@ -231,6 +232,27 @@ schema），再重新体检。它要求 workspace 已初始化，未初始化时
 没有残留时为 `[]`，不是持久化恢复日志。打开失败时命令只输出普通错误。健康 / 退出码由 `report` 决定，
 因此 `--json` 调用方应读取 `report.healthy`（或退出码），不是顶层的 `healthy`。人类输出先列出清理前的残留路径，
 再打印恢复后的体检结果。
+
+### 0.9 预算证据回忆
+
+`evidence` 的 `--token-budget` 必填且大于 0；输出条目的 `token_estimate` 按核心 `util::estimate_tokens(text)` 估算正文，
+元数据与引用不计入，`used_tokens <= token_budget`。默认四路全开；`--no-passages` / `--no-episodes` / `--no-graph` 可关闭对应通道，
+整条知识始终参与。`--now` 与 `--recency-half-life` 都提供时才计算新鲜度；两者都是逻辑时钟，不读取系统时间。
+`--tag` 对所有通道为 trim 后精确 AND，不支持旧 `recall` 的 `--category`；可选的分类限定请用 `recall`，或在宿主用窄候选完成选择。
+
+```bash
+agfm evidence "部署窗口" --token-budget 1200 --top-k 8 --namespace ops --no-graph \
+  --now 100 --recency-half-life 50 --json
+```
+
+`--json` 顶层就是 `EvidencePack`（不是数组，也不套 `hits`）：`query / token_budget / used_tokens / remaining_tokens / weights /
+candidates_considered / omitted_by_budget / omitted_by_limit / omitted_duplicates / items`。每个 item 有
+`kind`（`knowledge / passage / episode / graph_knowledge`）、`text`、`token_estimate`、`score`、`reasons`、`citation`，
+图关联另有 `matched_concepts / graph_path`。人类模式首先打印预算与四项计数摘要，再逐条打印分数、引用 / 字节偏移、理由与正文。
+打分、去重、贪心与估算限制见 [使用手册第 15 节](USAGE.md#15-预算证据回忆090)。
+CLI 不暴露核心的 `weights`、外部 `query_vector` 或图显式种子；需要这些时用 Rust API / 协议 `recall_evidence`。
+带 `--token` / `AGFM_TOKEN` 时 `evidence` 属于令牌可用命令白名单，未指定命名空间只取可读集合；显式指定无权命名空间返回
+`PermissionDenied`（运行期退出码 1），不输出隐藏计数。无效预算等 `InvalidInput` 同样是运行期退出码 1。
 
 ## 令牌与命名空间
 

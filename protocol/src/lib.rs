@@ -15,10 +15,11 @@ use std::path::Path;
 use agfm_core::{
     ArchivalStats, ArchiveCategory, BatchReport, BatchWrite, CoarseType, ConceptRequest, Config,
     ContextInfo, Episode, EpisodeHit, EpisodeParticipantRole, EpisodeRequest, EpisodeSearchOptions,
-    Evidence, KnowledgeDoc, MemoryBranch, MemoryCheckpoint, MemoryError, MemoryHub,
-    MemoryRestoreOptions, MemoryRestoreReport, NamespaceInfo, Provenance, QuotaPolicy, QuotaUsage,
-    RelationRequest, RememberRequest, RememberResult, RiskLevel, SearchHit, SearchMode,
-    SearchOptions, StageOptions, StagingRecord, VerifyStatus,
+    Evidence, EvidenceOptions, EvidencePack, EvidenceWeights, KnowledgeDoc, MemoryBranch,
+    MemoryCheckpoint, MemoryError, MemoryHub, MemoryRestoreOptions, MemoryRestoreReport,
+    NamespaceInfo, Provenance, QuotaPolicy, QuotaUsage, RelationRequest, RememberRequest,
+    RememberResult, RiskLevel, SearchHit, SearchMode, SearchOptions, StageOptions, StagingRecord,
+    VerifyStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,8 +32,9 @@ use serde_json::Value;
 /// v6 为 `write_batch` 增加概念图操作（概念 upsert / 删除、关系 relate / unrelate），并为检索增加
 /// `required_tags` 与可选 passage 参数 / 响应字段。
 /// v7 不新增命令 / 字段，正式纳入确认字段权限收紧、隐藏命名空间错误脱敏与作用域错误映射。
+/// v8 新增只读 `recall_evidence`（第 23 个命令），返回带引用、分数分解和预算统计的跨层证据包。
 /// 旧版本请求被明确拒绝，不提供多版本协商。
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// 引擎边界的稳定错误码；适合程序分支。`message` 只供日志 / 人读，不保证跨版本稳定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -370,6 +372,109 @@ impl RecallParams {
             )
         });
         (self.query, options, passage)
+    }
+}
+
+/// `recall_evidence` 的参数：在 token 预算内跨知识、passage、Episode 和图关联组织证据。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecallEvidenceParams {
+    /// 非空查询文本。
+    pub query: String,
+    /// 证据正文估算 token 总预算，必须大于 0。
+    pub token_budget: usize,
+    /// 最多返回条数；缺省 12。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<usize>,
+    /// 每个来源通道候选上限；缺省 32。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_limit: Option<usize>,
+    /// 单命名空间过滤。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// 知识整条检索模式；缺省 hybrid。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<SearchMode>,
+    /// 知识整条检索的外部查询向量。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query_vector: Option<Vec<f32>>,
+    /// 是否纳入软归档知识；缺省 false。
+    #[serde(default)]
+    pub include_archived: bool,
+    /// 所有来源都必须出现的标签；缺省空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_tags: Vec<String>,
+    /// 是否加入 passage 通道；缺省 true。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_passages: Option<bool>,
+    /// 是否加入 Episode 通道；缺省 true。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_episodes: Option<bool>,
+    /// 是否加入图关联通道；缺省 true。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_graph: Option<bool>,
+    /// 图关联最大跳数；缺省 2，范围 1..=8。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph_max_hops: Option<usize>,
+    /// passage 每窗 Unicode 字符数；缺省 400。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passage_chars: Option<usize>,
+    /// passage 相邻窗口重叠字符数；缺省 80。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passage_overlap: Option<usize>,
+    /// 逻辑当前时间。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<i64>,
+    /// 逻辑时间新鲜度半衰期。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recency_half_life: Option<i64>,
+    /// 可替换的评分权重。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights: Option<EvidenceWeights>,
+}
+
+impl RecallEvidenceParams {
+    fn into_parts(self) -> (String, EvidenceOptions) {
+        let mut options = EvidenceOptions::new(self.token_budget);
+        if let Some(value) = self.top_k {
+            options = options.top_k(value);
+        }
+        if let Some(value) = self.candidate_limit {
+            options = options.candidate_limit(value);
+        }
+        if let Some(value) = self.namespace {
+            options = options.namespace(value);
+        }
+        if let Some(value) = self.mode {
+            options = options.mode(value);
+        }
+        if let Some(value) = self.query_vector {
+            options = options.query_vector(value);
+        }
+        options = options.include_archived(self.include_archived);
+        options = options.require_tags(self.required_tags);
+        options = options
+            .include_passages(self.include_passages.unwrap_or(true))
+            .include_episodes(self.include_episodes.unwrap_or(true))
+            .include_graph(self.include_graph.unwrap_or(true));
+        if let Some(value) = self.graph_max_hops {
+            options = options.graph_max_hops(value);
+        }
+        if let Some(value) = self.passage_chars {
+            options.passage_chars = value;
+        }
+        if let Some(value) = self.passage_overlap {
+            options.passage_overlap = value;
+        }
+        if let Some(value) = self.now {
+            options = options.now(value);
+        }
+        if let Some(value) = self.recency_half_life {
+            options = options.recency_half_life(value);
+        }
+        if let Some(value) = self.weights {
+            options = options.weights(value);
+        }
+        (self.query, options)
     }
 }
 
@@ -839,6 +944,11 @@ pub enum EngineCommand {
         /// 检索参数。
         params: RecallParams,
     },
+    /// 在 token 预算内跨知识、passage、Episode 与图关联组织可解释证据（v8 新增）。
+    RecallEvidence {
+        /// 证据回忆参数。
+        params: RecallEvidenceParams,
+    },
     /// 按 ID 获取一条知识；不存在返回 `null`。
     GetKnowledge {
         /// 文档 ID。
@@ -959,6 +1069,11 @@ pub enum EngineReply {
         /// 请求 `passages=true` 时返回的长文档窗口；此时 `hits` 为空数组。
         #[serde(skip_serializing_if = "Option::is_none")]
         passages: Option<Vec<agfm_core::PassageHit>>,
+    },
+    /// 预算内跨层证据包（v8 新增）。
+    EvidenceRecalled {
+        /// 带引用、分数分解、理由与预算统计的证据包。
+        pack: EvidencePack,
     },
     /// 按 ID 查询的知识；不存在时 `doc` 为 `null`。
     Knowledge {
@@ -1154,6 +1269,12 @@ impl EngineMemory {
                         hits,
                         passages: None,
                     }
+                }
+            }
+            EngineCommand::RecallEvidence { params } => {
+                let (query, options) = params.into_parts();
+                EngineReply::EvidenceRecalled {
+                    pack: self.hub.recall_evidence(&query, &options)?,
                 }
             }
             EngineCommand::GetKnowledge { params } => EngineReply::Knowledge {
@@ -1399,6 +1520,13 @@ impl ScopedEngineMemory {
                         hits: outcome.hits,
                         passages: None,
                     }
+                }
+            }
+            EngineCommand::RecallEvidence { params } => {
+                let (query, options) = params.into_parts();
+                let mut session = self.session()?;
+                EngineReply::EvidenceRecalled {
+                    pack: session.recall_evidence(&query, &options)?,
                 }
             }
             EngineCommand::GetKnowledge { params } => {

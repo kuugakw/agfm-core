@@ -1,6 +1,6 @@
 # AGFM Core 使用手册
 
-> 面向使用者。本文说明已发布 **0.8.2** 各层的能力与行为；命令与参数速查见 [CLI 参考](CLI.md)，
+> 面向使用者。本文说明已发布 **0.9.0** 各层的能力与行为；命令与参数速查见 [CLI 参考](CLI.md)，
 > 配置、数据目录、持久化与兼容性见 [运行与数据](OPERATIONS.md)。文档总索引见 [docs/README](README.md)。
 
 ## 版本范围
@@ -11,9 +11,11 @@
 - **0.8.1（历史发布，安全与一致性补丁）**：`MemorySession` 的确认字段必须持 `confirm`；已有会话每步重检过期 / 撤销；
   单条会话增长写、自动快照与归档增长纳入 poisoned / 高水位门禁；`correct_episode` 在首写前按两份最终记录预检配额。
   不改变磁盘 schema（仍为 6），线协议为 v6；核心 Cargo 版本为 **0.8.1**，随源码的协议 crate 为 0.8.1（`publish = false`）。
-- **0.8.2（当前发布，协议与错误边界补丁）**：线协议提升为 **v7**（v1–v6 请求拒绝；无新字段 / 命令），正式纳入 0.8.1 的确认字段
+- **0.8.2（历史发布，协议与错误边界补丁）**：线协议提升为 **v7**（v1–v6 请求拒绝；无新字段 / 命令），正式纳入 0.8.1 的确认字段
   语义收紧；隐藏命名空间名、跨命名空间 ID 归属与向量维度错误脱敏；poisoned 早退、批事务自身备份准入与 staging 补偿失败隔离补强。
   核心 Cargo 版本为 **0.8.2**，随源码的协议 crate 为 0.8.2（`publish = false`），磁盘 schema 仍为 **6**。
+- **0.9.0（当前发布，预算证据回忆）**：新增只读 `recall_evidence`，跨知识整条、固定窗口 passage、Active Episode 与图关联组织
+  可解释证据包；核心与协议 crate 为 **0.9.0**（协议仍 `publish = false`），线协议为 **v8**，磁盘 schema 仍为 **6**。
 
 | 能力 | 状态 | 章节 |
 |---|---|---|
@@ -22,8 +24,9 @@
 | 通用事件记忆 Episode 与显式巩固 | 0.4.0 已发布 | 第 11 节 |
 | 概念关系图与有界多跳联想 | 0.5.0 已发布 | 第 12 节 |
 | 全量记忆检查点与时间线分支 | 0.6.0 已发布 | 第 13 节 |
-| 宿主 JSON 命令协议 | 0.7.0 发布 v1；0.8.0 随源码发布 v6；0.8.2 协议 crate 0.8.2（`publish = false`）为 **v7** | [协议参考](PROTOCOL.md) |
+| 宿主 JSON 命令协议 | 0.7.0 发布 v1；0.8.0 v6；0.8.2 v7；0.9.0 协议 crate 0.9.0（`publish = false`）为 **v8**，23 个命令 | [协议参考](PROTOCOL.md) |
 | 资源配额、批量写 / 删事务与 poisoned 隔离 | 0.8.0 已发布；0.8.1 补齐会话 / 门禁 / 配额边界；0.8.2 补齐协议与错误 / 补偿边界 | 第 14 节 |
+| 预算证据回忆 | 0.9.0 已发布；跨层候选、五信号评分、引用 / 理由 / 图路径、确定性预算装入 | 第 15 节 |
 
 **目录**：0.2.1–0.8.2 已发布 — [1 临时流水](#1-临时流水-staging) · [2 分类归档](#2-分类归档-archival) ·
 [3 精确快照](#3-精确快照-snapshot) · [4 知识库与来源治理](#4-知识库与来源治理) · [5 本地检索](#5-本地检索) ·
@@ -36,6 +39,8 @@
 [13 检查点与分支](#13-全量记忆检查点与时间线分支060)
 
 0.8.0 已发布、0.8.1 收紧门禁与确认字段、0.8.2 提升协议与错误边界 — [14 配额与批写](#14-资源配额批量写与-poisoned-隔离080)
+
+0.9.0 已发布 — [15 预算证据回忆](#15-预算证据回忆090)
 
 ---
 
@@ -804,7 +809,7 @@ Ok(())
   Store 重建都成功，才返回原错误且调用方观察不到部分写入；回滚或重建失败时 `MemoryHub` 进入 poisoned，live 可能暂时保留
   部分变更或事务残留，必须放弃句柄并重新 `open` 继续恢复。全部成功后写 `committed` 清单并清理备份。它保证**成功恢复后只看到批前或批后状态**（不是单次
   文件系统写入）：若进程在批中退出，下次 `open` 在加载 Store 前按清单回滚 `preparing` 或清理 `committed` 备份。
-  事务清单 v2 增加 `graph/`；旧 v1 的待恢复事务仍按其两个旧目标恢复，不触碰 graph。`doctor` 把 `.agfm-batch-tx`
+事务清单 v2 增加 `graph/`；旧 v1 的待恢复事务仍按其两个旧目标恢复，不触碰 graph。`doctor` 把 `.agfm-batch-tx`
   残留报告为 `transactions` 问题；显式 `agfm recover` 会正常打开 workspace 完成中断事务恢复后重新体检，
   并在 `--json` 的 `recovered_transactions` / 人类输出中列出打开前发现的残留（`doctor` 保持只读）。
   回滚 / 重载失败时 hub 进入 poisoned。
@@ -835,3 +840,97 @@ Ok(())
   显式清理，重开不会自动猜测删除。普通上下文失败且补偿成功时仍只返回原错误、hub 不 poisoned。
 
 ---
+
+## 15. 预算证据回忆（0.9.0）
+
+**定位**：`recall_evidence` 是只读的“把该想起什么装进上下文”的组合层。它不新增存储、不调用模型、不写盘、
+不替代 `search` / `search_passages` / Episode 检索 / 图联想；它一次取四路候选，统一评分后装入 token 预算。
+推理、摘要或训练 reranker 仍由宿主完成；核心只提供确定性、可复算的选择契约。
+
+### 15.1 Rust API 与选项
+
+- 全权：`MemoryHub::recall_evidence(query, &EvidenceOptions) -> Result<EvidencePack>`。
+- 受限：`MemorySession::recall_evidence(query, &EvidenceOptions)`，语义与普通检索相同但先查会话有效和显式命名空间的 `read`；
+  未指定命名空间时只在令牌授权集合内取四路候选，不报告隐藏命中数量，不返回隐藏正文、图路径或概念。
+- `EvidenceOptions::new(token_budget)` 必填预算且必须 `> 0`；其余默认：
+  `top_k=12`（最终条数上限）、`candidate_limit=32`（**每个来源**候选上限）、`namespace=None`、`mode=Hybrid`、
+  `query_vector=None`、`include_archived=false`、`required_tags=[]`、`include_passages/include_episodes/include_graph=true`、
+  `graph_max_hops=2`、`passage_chars=400`、`passage_overlap=80`、`now=None`、`recency_half_life=None`、
+  默认权重见下。提供 builder：`top_k / candidate_limit / namespace / mode / query_vector / include_archived /
+  require_tag(s) / include_passages / include_episodes / include_graph / graph_max_hops / passage_window /
+  now / recency_half_life / weights`。
+- 整条知识始终是候选；其余三路可关闭。`query.trim()` 为空或任一数值 / 权重非法返回 `InvalidInput`（协议 `invalid_input`）。
+  这里的 `now`、半衰期、Episode `occurred_at` 与 `last_reinforced_at` 都是宿主定义的**逻辑时钟**，不读取系统时间。
+- `namespace` 限定单命名空间并传给四路；`required_tags` 为 trim 后精确 AND，知识和 Episode 沿用各自检索规则，图关联知识在关联结果上同规则过滤。
+  `include_archived` 只影响知识、passage 与图关联；Episode 始终只取 Active，不回忆撤回 / 更正历史。没有分类过滤、显式图种子或旧候选游标。
+
+### 15.2 四路候选
+
+1. **Knowledge**：按本次 `mode` / 可选 `query_vector` 的普通知识检索取 `candidate_limit` 条，文本为完整 `doc.text`。
+2. **Passage**：独立按 `SearchMode::Bm25` 取至多 `candidate_limit` 个固定窗口，与整条检索是否用 hybrid / vector 无关；
+   `passage_chars` / `passage_overlap` 沿用既有窗口约束。窗口文本保持原文与精确 UTF-8 字节偏移，不做语义分块。
+3. **Episode**：普通 Episode BM25 检索取 `candidate_limit` 条 Active 结果，文本为完整 `episode.summary`。
+4. **GraphKnowledge**：由同一文本查询做图联想取至多 `candidate_limit` 条知识，文本为完整知识正文；附带最高分命中概念与
+   该概念在本次遍历中的最佳路径。没有到达知识（只有中间概念）时不生成图证据。
+
+每个来源独立归一化：`relevance = raw_relevance / 本来源本次候选最高 raw`，范围 `[0,1]`；原始分为该通道的检索分
+（普通检索最终分 / passage 最终分 / Episode BM25 / 图关联分），只在同通道同查询内可比。后续跨来源比较来自统一信号与权重，不是原始 BM25 可直接比较。
+相似度通道已在既有检索内应用；本层不再改写它们的排序。
+
+### 15.3 可解释评分
+
+`EvidenceWeights { relevance, importance, trust, confidence, recency }` 默认
+**0.65 / 0.15 / 0.10 / 0.05 / 0.05**；可替换，要求每项有限非负且和大于 0，总分除以本次权重和，因此落在 `[0,1]`。
+
+- `relevance`：上述来源内归一化。
+- `importance`：`(clamp(importance,1,5) - 1) / 4`。
+- `trust`：知识文档（含 passage / 图关联）用既有 `trust_weight()`；Episode 没有来源治理，固定中性 `0.5`。
+- `confidence`：知识显式 `confidence`（缺省中性 `0.5`）；Episode 固定中性 `0.5`。知识渠道 clamp 到 `[0,1]`。
+- `recency`：仅当同时提供 `now`、`recency_half_life > 0` 且候选有逻辑锚点时计算
+  `exp(-max(0, now - anchor) * ln(2) / half_life)`；知识锚点为 `last_reinforced_at`，Episode 为 `occurred_at`。
+  缺 now / 半衰期 / 锚点均为中性 `0.5`。未来锚点按年龄 0 处理为 `1.0`。
+
+`EvidenceItem.score` 同时给出 `raw_relevance / relevance / importance / trust / confidence / recency / total`。
+`reasons` 首项恒为来源理由（`direct_knowledge_match / passage_match / episode_match / graph_association`），随后按实际信号追加：
+非 Episode 且 trust=1 为 `verified_source`、重要度至少 4 为 `high_importance`、来源知识 pinned 为 `pinned`、
+confidence 至少 0.8 为 `high_confidence`、真正计算出的新鲜度至少 0.75 为 `recent`。这些是解释标签，不暗中改变权重。
+图证据另有 `matched_concepts` 与 `graph_path`。
+
+### 15.4 确定性装入与预算边界
+
+候选按 `score.total` 降序，再按来源优先级 `Knowledge → GraphKnowledge → Episode → Passage`、稳定 ID、字节偏移、正文排序，
+随后**单趟贪心**：
+
+1. 同一 `doc_id` 只接受第一个入选粒度（整条知识、图关联或单个 passage 三选一）；同一 Episode 只取一次。未选中的重复候选计入
+   `omitted_duplicates`。整条知识因预算被跳过**不**占用该文档名额，所以后续能装下的 passage 仍可入选。
+2. 已达到 `top_k` 后其余候选计入 `omitted_by_limit`。
+3. 条目估算代价为 `util::estimate_tokens(item.text)`，是应用估算器（中文约 1.5 字符/token、其它约 4 字符/token），不是模型真实 tokenizer；
+   引用、理由、JSON 信封等元数据**不计入**预算。
+4. 若当前剩余预算不够则跳过并计入 `omitted_by_budget`，继续尝试更小候选。因此大知识项可让位给匹配 passage 或更低分小项。
+
+结果 `used_tokens = Σ item.token_estimate` 恒不大于 `token_budget`，`remaining_tokens` 为差；空命中不凑数。
+`candidates_considered` 是参与评分的候选数（同文档多粒度尚未去重），其它三个 `omitted_*` 是贪心遍历时的跳过计数，四项互斥且穷尽：
+`items.len() + omitted_by_budget + omitted_by_limit + omitted_duplicates = candidates_considered`。预算不足的大项被跳过不占文档名额，
+之后同文档小项可以入选。这是确定性贪心，不保证 0/1 背包全局最优，也不声称
+不同来源的分数是概率。相同输入、逻辑时钟与 workspace 状态重复调用得到相同 `EvidencePack`；它是只读调用，不改变查询缓存以外的状态。
+
+### 15.5 引用、预算与调用示例
+
+- `EvidenceCitation`：知识 / 图关联有 `document_id`，Episode 有 `episode_id`，均有 `namespace`；仅 Passage 另有
+  `byte_start / byte_end`（原文 UTF-8 字节半开区间，可直接和知识正文核对）。正文直接放在 `item.text`。
+- `EvidencePack` 回显 `query`（trim 后）、`token_budget / used_tokens / remaining_tokens`、`weights`、四项计数与已选 `items`。
+- 调用：`hub.recall_evidence("部署窗口", &EvidenceOptions::new(1200).include_graph(false).now(100).recency_half_life(50))?`。
+- CLI：`agfm evidence "部署窗口" --token-budget 1200 --top-k 8 --namespace ops --no-graph --now 100 --recency-half-life 50`。
+  加全局 `--json` 输出完整 `EvidencePack`；人类模式逐条显示分数分解、token、引用、理由、图路径与正文。
+  受令牌限制的 CLI 仅允许 `evidence` 在令牌可读命名空间内工作，并沿用能力令牌命令白名单。
+- 协议 v8 的只读 `recall_evidence` 返回 `result.kind = "evidence_recalled"` 与 `result.pack`；字段与核心一一对应，
+  完整请求字段、错误码与作用域语义见 [协议参考](PROTOCOL.md)。默认 / 可选字段缺失都保持既有只读行为，不修改数据。
+
+### 15.6 不承诺什么
+
+- 不生成新知识、不自动巩固、不解冲突、不修改 confidence / importance，也不根据过去命中自动强化。
+- 不提供摘要式压缩、模型 tokenizer、LLM rerank、查询改写、多轮召回、语义 passage 或跨查询去重；知识正文超预算时只可能由已有的匹配固定窗口
+  或后续较小候选替代，不会把整条知识偷偷截短。预算极小而所有候选都超限时返回空包并如实报告 `omitted_by_budget`。
+- passage 是词面检索，纯向量查询仍会额外尝试查询文本的 BM25 passage（可用 `include_passages(false)` 关闭）；
+  Graph 种子来自查询文本匹配的既有概念，不增加显式种子入口。
+- 不保证跨来源公平配额或背包最优；宿主需根据真实模型 tokenizer 在估算预算外留安全余量。
