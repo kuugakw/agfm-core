@@ -245,7 +245,7 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
   `passage_chars?`（400）、`passage_overlap?`（80）、`now?`、`recency_half_life?`（> 0）、`as_of?`（v10；Episode 不受影响）、`weights?`
   （`EvidenceWeights { relevance, importance, trust, confidence, recency }`，默认 `0.65 / 0.15 / 0.10 / 0.05 / 0.05`）。
   传入参数后值覆盖默认；受令牌限制时只能得到可读命名空间候选，显式指定范围外命名空间返回 `permission_denied`。
-  评分公式、候选归一化、阈值理由、贪心 / 同文档去重与估算预算边界详见 [使用手册第 15 节](USAGE.md#15-预算证据回忆090)。
+  评分公式、候选归一化、阈值理由、贪心 / 同文档去重与估算预算边界详见[使用手册的检索与证据回忆](USAGE.md#73-recall_evidence预算内的跨层证据包)。
 - **`audit_derived_memory`（v9）**：无参数，只读扫描全部知识（含归档）的 `Evidence{kind:"episode"}`，区分
   `retracted / superseded / missing`；`superseded` 带 `superseded_by`。结果 `audit` 含 `scanned_documents /
   episode_references_checked / active_references / affected`；每个 affected 为 `{doc_id,namespace,category,status,evidence}`。
@@ -253,7 +253,7 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 - **`quarantine_invalid_derived_memory`（v9）**：无参数。重新审计后只把仍 Active 的受影响知识软归档，保留正文、全部证据、
   verified / confidence / 来源 / 重要性，只 `revision + 1` 并追加 `derived_evidence_invalidated`。
   结果 `report { audit, quarantined, already_archived }`，`audit` 为动作前快照，`quarantined` 仅列本次实际修改项。
-  重复调用幂等、可重试；不是跨文档事务。仅全权句柄，令牌作用域一律 `permission_denied`。详见 [使用手册第 16 节](USAGE.md#16-派生记忆证据审计与显式隔离0100)。
+  重复调用幂等、可重试；不是跨文档事务。仅全权句柄，令牌作用域一律 `permission_denied`。详见[派生证据审计](USAGE.md#14-从-episode-到知识派生证据审计0100)。
 - **`run_maintenance`（v10）**：`now` 必填。`consolidation?` 为完整 `ConsolidationPolicy`（`min_importance / category / namespace /
   episode_kinds / from_occurred_at / to_occurred_at / max_items` 均按核心 JSON 形状）；`lifecycle?` 为
   `{stale_after, archive_at_or_below, archive_expired}`；`quarantine_invalid_derived?` 默认 false。省略的步骤不执行。

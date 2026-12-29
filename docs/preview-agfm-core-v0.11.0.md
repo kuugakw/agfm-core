@@ -235,12 +235,12 @@ agfm -w /tmp/agfm-011-preview erase port-v1 --json
 | 新增数据 | — | 知识可选 `claim_key / valid_from / valid_until / supersedes` |
 
 - schema 7 只增加可省略字段；旧知识缺省为普通无时间知识。旧二进制（0.10.0 及更早）会拒绝打开更高 schema，避免读后写回时丢字段。**升级真实数据前请备份，确认旧程序会拒绝而不是静默丢字段。**
-- 协议 v10 需要更新客户端显式版本号；新增的 `run_maintenance / erase_knowledge / claim_timeline` 只在全权 `EngineMemory` 开放。完整的字段、错误码和兼容约定见[协议参考](PROTOCOL.md)，命令参数见[CLI 参考](CLI.md)，逐层行为见[使用手册第 17 节](USAGE.md#17-0110-未发布增量主张时间维护质量与擦除)。
+- 协议 v10 需要更新客户端显式版本号；新增的 `run_maintenance / erase_knowledge / claim_timeline` 只在全权 `EngineMemory` 开放。完整的字段、错误码和兼容约定见[协议参考](PROTOCOL.md)，命令参数见[CLI 参考](CLI.md)，各层概念见[使用手册](USAGE.md)。
 - 现有快照 / 检查点仍是完整业务副本；它们若在擦除前已含目标标识，会按上面的策略被删除，不要指望擦除后还能从旧检查点恢复出包含目标的版本。
 
 ## 验证与发布状态
 
-- 当前未发布 workspace：**303 项测试通过**；`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings` 通过。
+- 当前未发布 workspace：**297 项测试通过**；`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings` 通过。
 - 覆盖包括：主张区间边界 / 失败原子性 / 跨命名空间隔离 / 证据包时间点；维护幂等和步骤关闭；质量基准重复运行；重启后的擦除核验、原始文件扫描、残留报告与退出码 3；协议和 CLI 的时间线 / 维护 / 擦除 roundtrip。
 - **以上都是未发布 0.11.0 的本地验证，不是发布公告。** 没有推送、没有 tag、没有 crates.io 包、没有 GitHub Release；等维护者明确说“发”才发布。
 

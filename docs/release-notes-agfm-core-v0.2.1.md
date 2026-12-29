@@ -3,7 +3,7 @@
 发布日期：2026-12-27。`agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块（staging / archival / knowledge /
 context / snapshot / decision / behavior / doctor / util / lock…）。游戏线在 0.2.1–0.8.x 之间对这些**通用模块**做的加固，
 经逐文件对账后回灌 core；游戏语义（Episode、视角、生命周期、检查点、GameMemory…）不搬。共享模块清单、判定标准与剩余差异见
-[`docs/SHARED_CORE.md`](SHARED_CORE.md)。
+内部对账表已从当前文档移除，原始记录保留在 Git 历史。
 
 ## 本版重点（全部是通用修复，无新功能）
 

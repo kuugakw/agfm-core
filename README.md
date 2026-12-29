@@ -14,7 +14,7 @@
 ## 版本状态
 
 > **当前本地源码是未发布的 0.11.0。** 没有推送、没有发布 tag、没有 crates.io 包、没有 GitHub Release。
-> 下面安装与稳定用法仍指 **0.10.0**；想了解下一版，直接看[0.11.0 预览指南](docs/release-notes-agfm-core-v0.11.0.md)。
+> 下面安装与稳定用法仍指 **0.10.0**；想了解下一版，直接看[0.11.0 预览指南](docs/preview-agfm-core-v0.11.0.md)。
 
 | 通道 | 版本 | 磁盘 schema | 线协议 | 说明 |
 |---|---|---|---|---|
@@ -33,7 +33,7 @@
 | **定向硬擦除** | 真正删除一条知识及其引用和副本，并如实报告无法清掉的残留 | `erase_knowledge`、CLI `erase`、协议 `erase_knowledge` |
 
 预览版也新增 CLI `timeline` 与协议 `claim_timeline`。完整示例、返回类型、退出码和限制见
-**[AGFM Core 0.11.0 预览指南](docs/release-notes-agfm-core-v0.11.0.md)**；逐字段参考见[CLI 参考](docs/CLI.md)和[协议参考](docs/PROTOCOL.md)。
+**[AGFM Core 0.11.0 预览指南](docs/preview-agfm-core-v0.11.0.md)**；逐字段参考见[CLI 参考](docs/CLI.md)和[协议参考](docs/PROTOCOL.md)。
 
 ## 这是什么
 
@@ -60,7 +60,7 @@ MemoryHub（Rust 库 / agfm CLI / 版本化协议）
 - [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory)：DSH 项目记忆插件，提供产品与治理经验；
 - **本仓库**：把验证过的通用机制做成可嵌入的 crate、CLI 与宿主协议。
 
-设计取舍见[设计说明](docs/DESIGN.md)与[OS 方向](docs/OS_DIRECTION.md)。
+为什么这样分层、各层保证什么、扩展时要守住哪些不变量，见[设计说明](docs/DESIGN.md)。
 
 ## 快速开始（稳定版 0.10.0）
 
@@ -88,7 +88,7 @@ fn main() -> Result<(), agfm_core::MemoryError> {
 }
 ```
 
-更多示例：`cargo run --example demo`。**要试用本地 0.11.0**，在[预览指南](docs/release-notes-agfm-core-v0.11.0.md#最短上手路径)里从空临时 workspace 开始，不要拿真实数据做第一次试验。
+更多示例：`cargo run --example demo`。**要试用本地 0.11.0**，在[预览指南](docs/preview-agfm-core-v0.11.0.md#最短上手路径)里从空临时 workspace 开始，不要拿真实数据做第一次试验。
 
 ### CLI
 
@@ -127,12 +127,13 @@ agfm -w project_memory doctor
 
 | 你想做什么 | 从这里开始 |
 |---|---|
-| 了解 / 试用 **0.11.0 未发布预览** | **[0.11.0 预览指南](docs/release-notes-agfm-core-v0.11.0.md)** |
+| 了解 / 试用 **0.11.0 未发布预览** | **[0.11.0 预览指南](docs/preview-agfm-core-v0.11.0.md)** |
 | 安装已发布版、查配置、数据目录、升级与体检 | [运行与数据](docs/OPERATIONS.md) |
-| 查某层的详细行为、字段和 Rust API | [使用手册](docs/USAGE.md)（0.10.0 为第 1–16 节；0.11.0 预览为第 17 节） |
+| 系统地了解每一层：概念、常用 API、行为与边界 | [使用手册](docs/USAGE.md) |
 | 查 `agfm` 命令、参数、JSON 与退出码 | [CLI 参考](docs/CLI.md) |
 | 非 Rust 宿主 / 语言桥：JSON 命令和错误码 | [协议参考](docs/PROTOCOL.md) |
 | 看所有文档、发布历史和版本范围 | [文档索引](docs/README.md) |
+| 跑示例、参与开发、跑完整验证 | [示例说明](examples/README.md) · [贡献指南](CONTRIBUTING.md) |
 | 看每个版本改了什么 | [CHANGELOG](CHANGELOG.md) |
 
 ## 兼容与边界

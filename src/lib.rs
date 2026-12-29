@@ -1,25 +1,27 @@
 //! AGFM Core — 面向本地 / 离线 AI 应用与 Agent 的分层记忆引擎。
 #![forbid(unsafe_code)]
 //!
-//! - 纯 Rust、纯文件（JSON / JSONL）、无网络、无向量数据库依赖；
-//! - 入口是 [`MemoryHub`]；
-//! - **本质是通用记忆内核**：OS 是当前的方向与广度来源，不是领域限定——隔离、回收、恢复、审计、稳定接口，
-//!   插件、游戏、Agent、本地服务同样需要；
-//! - 0.2.0 起提供 OS 方向的**保护域**：命名空间（`KnowledgeDoc.namespace`）、能力令牌
-//!   （[`GrantRequest`] / [`AccessRight`]）、受限会话 [`MemorySession`] 与访问审计 [`AccessAuditEvent`]；
-//! - 0.3 起加入**生命周期与回收**：重要度 / `pinned` / 软归档、逻辑时钟驱动的
-//!   `sweep_lifecycle` 预览与应用、`reinforce_knowledge` 强化与复活（见 [`lifecycle`]）；
-//! - 0.4 起加入**通用事件记忆**：[`Episode`]、参与者角色、直接因果、撤回 / 更正、
-//!   显式巩固为知识（见 [`episode`] / [`consolidation`]）；
-//! - 0.5 起加入**概念关系图**：[`Concept`] / [`Relation`] / [`AssociationOptions`] 的有界多跳联想，
-//!   知识文档用 `concepts` 引用概念（见 [`graph`]）；
-//! - 0.6 起加入**全量记忆检查点与时间线分支**：保存 / 恢复全部业务层，命名分支保留独立检查点头
-//!   （见 [`checkpoint`]；不包含 `access/` 保护域、`meta.json` 与锁）；
-//! - 0.8 起加入**写侧资源配额与有限批量写 / 删事务**：[`QuotaPolicy`]、[`QuotaUsage`]、[`BatchWrite`]、
-//!   [`BatchReport`] 与 [`MemoryHub::write_batch`]；[`WorkspaceUsage`] /
-//!   [`MemoryHub::workspace_usage`] 观测全部 workspace 常规文件占用（非配额）；[`MemoryHub::set_quota_policy`]
-//!   可运行时替换策略，`Config.persist_quota_policy` 可选持久化到 `quota_policy.json`；poisoned 的拒绝范围覆盖 `close`；
-//! - 文档总索引见 `docs/README.md`；使用手册 `docs/USAGE.md`，CLI `docs/CLI.md`，设计说明 `docs/DESIGN.md`。
+//! 纯 Rust、纯文件（JSON / JSONL），无网络服务或数据库。入口是 [`MemoryHub`]，写方法需要 `&mut self`，
+//! 一个 workspace 同时只有一个持有独占锁的实例。最新发布是 0.10.0；本源码另有未发布的 0.11.0 预览。
+//!
+//! # 从哪里找能力
+//!
+//! - **过程与工作记忆**：`staging` / `archival` 保存流水与归档；`context` 是有界窗口；`snapshot` 保存调用方 state 与可选上下文。
+//! - **知识**：`knowledge` 提供来源治理、冲突确认、修订、标签 / 向量检索与生命周期；写用 `RememberRequest`，
+//!   查用 [`MemoryHub::search`]。可改元数据或显式归档，模型自述默认 `verified=false`。
+//! - **检索**：`search` 是整篇 BM25 / 哈希向量 / hybrid；`search_passages` 是固定字符窗口；[`recall`] 的
+//!   [`MemoryHub::recall_evidence`] 在 token 预算内组合知识、passage、Episode 与图关联并返回理由、引用和分数分解。
+//! - **事件与关系**：`episode` 保存参与者、时间、直接因果、撤回 / 更正与显式巩固；`graph` 保存宿主显式维护的概念、加权关系和联想。
+//! - **治理**：`access` 提供命名空间、能力令牌、[`MemorySession`] 与审计；`lifecycle` 用宿主逻辑时钟做软归档与强化；
+//!   0.10.0 的 `derivation` 审计并隔离引用失效 Episode 的派生知识。
+//! - **恢复与写入边界**：`checkpoint` 是全部业务层的完整副本与分支；`snapshot` 不是它的替代。`batch` 的
+//!   [`MemoryHub::write_batch`] 对知识 / Episode / 图做有限事务；`quota` 和 [`WorkspaceUsage`] 分别报告记录配额与目录占用。
+//!   恢复 / 回滚失败后 hub 可进入 poisoned，必须丢弃句柄重新打开。
+//! - **0.11.0 未发布预览**：知识可选主张时间字段与 `as_of` 检索、[`MemoryHub::claim_timeline`]、显式 [`MemoryHub::run_maintenance`]、
+//!   固定 [`run_memory_quality_suite`]、定向 [`MemoryHub::erase_knowledge`] 与残留报告。不能把当前源码 Cargo 版本当作已发布包。
+//!
+//! 未用 `pub` 暴露的内部模块是实现细节。完整说明见文档根：`docs/USAGE.md`（逐层用法）、
+//! `docs/CLI.md`、`docs/PROTOCOL.md`、`docs/OPERATIONS.md` 与 `docs/DESIGN.md`；文档总索引 `docs/README.md`。
 //!
 //! ```
 //! use agfm_core::{AccessRight, GrantRequest, MemoryHub, RememberRequest, SearchOptions};

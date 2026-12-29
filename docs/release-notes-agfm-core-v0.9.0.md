@@ -40,7 +40,7 @@
 不调用模型、可由宿主复算的核心原语：它决定“哪些证据进入上下文”，不替宿主推理、总结或学习。
 
 本版没有尝试一次补齐更强的语义冲突判定、自动巩固、主张级时间语义、跨版本擦除或长期记忆质量基准；这些仍是开放问题，见
-[设计说明 §7](DESIGN.md#7-后续工作开放问题)。尤其地，`recall_evidence` 不会自动改写知识或 confidence，也不是“越用越准”的学习系统。
+[设计说明的取回边界](DESIGN.md#5-取回先确定性候选再由宿主推理)。尤其地，`recall_evidence` 不会自动改写知识或 confidence，也不是“越用越准”的学习系统。
 
 ## 兼容与升级
 
@@ -58,9 +58,9 @@
 
 ## 文档与验证
 
-- [使用手册第 15 节](USAGE.md#15-预算证据回忆090)：选项默认值、四路候选、完整公式、理由阈值、贪心去重 / 计数、示例与不保证。
+- [使用手册的预算证据回忆](USAGE.md)：选项默认值、四路候选、完整公式、理由阈值、贪心去重 / 计数、示例与不保证。
   [协议参考](PROTOCOL.md)更新为 v8 / 23 个命令与 `recall_evidence` 字段；[CLI 参考](CLI.md)新增 `evidence` 说明；
-  [运行与数据](OPERATIONS.md)、[设计说明 §3.19 / 不变量 40](DESIGN.md)、[OS 方向](OS_DIRECTION.md)与文档索引同步。
+[运行与数据](OPERATIONS.md)、[设计说明](DESIGN.md)与文档索引同步。
 - 在 Windows + Rust 1.100.1 上：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `cargo test --workspace --locked` 全部通过，共 **279** 项：62 个单元测试、192 个 core 集成测试、10 个 core 文档测试、
   11 个协议集成测试、2 个协议文档测试、2 个 FFI 集成测试。

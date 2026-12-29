@@ -84,7 +84,7 @@
 - CI 为 `windows-latest` + Rust 1.85.1；macOS / Linux 与大规模稳定吞吐仍不在保证内。
 
 正式变更总览见 [CHANGELOG](../CHANGELOG.md)，发布前逐项工程快照见
-[0.8.0 开发过程记录](development-history-agfm-core-v0.8.0.md)；使用与边界见 [USAGE](USAGE.md)，协议迁移见 [PROTOCOL](PROTOCOL.md)。
+发布前开发过程记录已从当前文档移除，原始记录保留在 Git 历史；使用与边界见 [USAGE](USAGE.md)，协议迁移见 [PROTOCOL](PROTOCOL.md)。
 
 许可：MIT。
 

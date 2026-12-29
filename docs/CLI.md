@@ -1,310 +1,227 @@
 # AGFM Core CLI 参考
 
-> 面向使用者。本文是 `agfm` 命令行的参数、默认值与退出码参考：最新发布 **0.10.0**，另标注本地 **0.11.0 未发布**增量；精确行为以 `agfm <command> --help` 和 [使用手册](USAGE.md) 为准，
-> 配置、数据目录与兼容性见 [运行与数据](OPERATIONS.md)，非 Rust 宿主的版本化 JSON 接入见
-> [协议参考](PROTOCOL.md)。文档总索引见 [docs/README](README.md)。
+> 适用于 `agfm`。行为以 `agfm <command> --help` 和[使用手册](USAGE.md)为准；本文按任务组织命令，不再按版本回顾。
+> 最新可用安装版是 **0.10.0**；标 **0.11.0 预览**的内容只在本地源码，未发布。0.11.0 的完整示例见[预览指南](preview-agfm-core-v0.11.0.md)。
 
-**状态约定**：0.2.1 是历史发布；0.3.0–0.10.0 已发布。下文标注 0.3.0–0.8.0 的 CLI 扩展均已随对应版本发布；0.8.0 的只读 `usage`、独立 `passage` 与宿主预构建命令 `knowledge build-passage-index` 可用，配额 / 批写不新增 CLI 参数或命令。0.8.1 不新增命令 / 参数；`archive` / `cleanup` 的增长步骤受高水位门槛约束，`context clear` 默认自动快照也受检。0.8.2 将宿主线协议提升为 v7 并脱敏受限错误正文。0.9.0 新增 `evidence` 只读命令与协议 v8。0.10.0 新增宿主命令 `derived audit` / `derived quarantine` 与协议 v9。**本地 0.11.0 尚未发布**：新增 `timeline` / `maintain` / `erase`，并为 `remember` 增加主张时间字段、为 `recall` / `passage` / `evidence` 增加 `--as-of`；线协议为 v10（28 个命令），磁盘 schema 7；未推送 tag、未发布。旧已发布客户端仍应使用 v9。
-
-## 安装
+## 安装与全局约定
 
 ```bash
-# 从 crates.io 安装 v0.10.0（仓库根目录也可用 cargo install --path .）
+# 已发布稳定版；未发布的 0.11.0 不要用 --version 0.11.0 从注册表安装
 cargo install agfm-core --version 0.10.0 --locked
+# 本地源码预览：cargo build --locked --bin agfm，然后使用 target/debug/agfm（Windows 为 agfm.exe）
 ```
 
-默认 workspace 是当前目录下的 `agfm_core_data/`。`-w / --workspace` 可放在子命令前后，也可用环境变量
-`AGFM_WORKSPACE` 指定。从 `ai-game-for-memory` 接入已有 workspace 时，原默认目录是 `ai_game_for_memory_data/`；
-继续用旧目录只需显式传 `-w ai_game_for_memory_data`，或把目录改名为 `agfm_core_data`。
+```text
+agfm [GLOBAL OPTIONS] <COMMAND> [ARGS]
+  -w, --workspace <DIR>    数据目录；默认 agfm_core_data；也可用 AGFM_WORKSPACE
+      --json               成功输出为 JSON；运行错误输出 {"ok":false,"error":"..."}
+      --token <TOKEN>      受限能力令牌；也可用 AGFM_TOKEN
+  -h, --help · -V, --version
+```
 
-可选的 `AGFM_WORKSPACE_ADMISSION_BYTES=<bytes>` 为本次 `agfm` 命令设置 workspace 高水位写入门槛：当前常规文件总字节
-达到 / 超过上限后，增长性命令返回 `QuotaExceeded`（`--json` 的 `error` 文本说明已到写入门槛），读取、删除 / 恢复与不写快照的
-`context clear --no-snapshot` 仍可用。0.8.1 起 `archive` 与包含归档步骤的 `cleanup` 超限时也会返回配额错误，不增长归档；
-`context clear` 需要默认自动快照时同样受检。
-非整数或 `0` 报配置错误；它允许单次从线下开始的写入跨线，不是绝不超线的硬配额。`doctor` 的只读诊断不受此环境变量阻止。
+- 全局选项可写在子命令前后。大多数 `--json` 输出的是领域对象本身（例如检索是数组），不是统一信封；协议信封只属于 `agfm-core-protocol`。
+- `--token` 只能用于知识、Episode 和图相关命令；宿主管理命令拒绝令牌。错误时退出码通常为 1；JSON 模式也会把错误写到 stdout 的 JSON。
+- `--state`、`--metadata`、`--details` 等 JSON 参数可传字面量，也可用 `@文件` 从文件读取。状态、元数据都应是 JSON 对象。
 
-## 快速流程（0.2.1）
+| 退出码 | 含义 |
+|---:|---|
+| 0 | 成功。注意 `needs_confirmation` / `unchanged` 等业务状态仍可能以 0 返回，需读输出 |
+| 1 | 参数 / 配置 / 权限 / 配额 / IO 等运行错误；`--json` 时看错误对象 |
+| 2 | 需注意：`doctor` 发现不健康，或归档 / 清理有失败条目等 |
+| 3 | 需进一步动作：例如写入需确认、决策需补信息；0.11.0 `erase` 有残留时也为 3 |
+| 4 | 决策审查被拒绝（不可逆等） |
+
+## 写入过程与工作记忆
+
+| 命令 | 作用与要点 |
+|---|---|
+| `stage <action\|screenshot\|decision\|error\|reasoning\|state\|unknown> <content> [--source S] [--risk R] [--verify V] [--metadata JSON]` | 追加过程流水并进入上下文 |
+| `log [--limit N]` | 查看最近流水 |
+| `archive [--category C]` | 幂等归档流水；不指定按粗分类路由 |
+| `snapshot create NAME [--state JSON] [--include-context] [--metadata JSON]` | 保存调用方 state 与可选上下文，不备份知识 / Episode |
+| `snapshot list` / `snapshot restore TARGET` / `snapshot delete ID` | 查看、按精确 ID / 名称 / ID 前缀恢复、按精确 ID 删除；恢复会同时恢复快照中的上下文 |
+| `context add TEXT [--source S]` / `info` / `show` / `clear [--no-snapshot]` | 有界上下文；清空默认先自动快照 |
+| `cleanup` | 归档 + 清过期流水 + 统计；本次归档失败时跳过删除 |
+| `stats` | 总览统计（含已归档 / 撤回等历史记录） |
+
+`snapshot` 是精确的小状态存档；下一节 `checkpoint` 才是全部业务记忆版本。流水按宿主传入的 source / risk / verify 记录，不把模型过程自动变成事实。
+
+## 知识与检索
+
+### 写入、更新与删除
 
 ```bash
-agfm -w project_001_memory stage action "打开设置页" --source app_loop
-agfm -w project_001_memory archive
-agfm -w project_001_memory remember "项目默认端口是 8080" --category project_facts --source dialogue
-agfm -w project_001_memory recall "默认端口" --top-k 3
-agfm -w project_001_memory decide "删除全部项目数据" --risk high \
-  --thesis "释放空间" --antithesis "可能丢失未备份的用户内容" --irreversible false --recoverable-via "从快照回滚"
-agfm -w project_001_memory snapshot create before_change --state '{"theme":"dark"}' --include-context
-agfm -w project_001_memory snapshot list
-agfm -w project_001_memory stats
-agfm -w project_001_memory doctor
-
-# 保护域（0.2.0）：命名空间 + 能力令牌 + 审计
-agfm -w project_001_memory namespace create project_alpha
-agfm -w project_001_memory remember "alpha 的默认端口是 7000" --category project_facts --namespace project_alpha
-agfm -w project_001_memory capability grant --label agent:researcher --right read --namespace project_alpha
-# ↑ 打印的 token 明文只出现这一次；下面用环境变量或 --token 传回
-export AGFM_TOKEN='cap_...'
-agfm -w project_001_memory recall "默认端口"          # 只返回可读命名空间的命中，并提示隐藏数量
-unset AGFM_TOKEN
-agfm -w project_001_memory capability list            # 不含 secret
-agfm -w project_001_memory capability revoke cap_...  # 撤销后令牌立即失效
-agfm -w project_001_memory capability audit           # 签发 / 撤销 / 拒绝访问
+agfm remember TEXT --category ops [--doc-id ID] [--namespace NS] [--source S]
+  [--provenance model|user|authored] [--verified] [--confidence 0.8] [--tag TAG]...
+  [--concept ID]... [--confirm] [--importance 1..5] [--pinned]
+  [--ttl N] [--last-reinforced-at N]
+# 0.11.0 预览参数：
+  [--claim-key KEY] [--valid-from N] [--valid-until N] [--supersedes DOC_ID]
 ```
 
-## 全局约定
-
-- 所有子命令都支持 `--json`：stdout 是机器可读 JSON；默认输出中文摘要。
-- `--json` 下的运行期错误和 `clear-all` 拒执行也在 stdout 输出 JSON（分别为 `{"ok":false,"error":...}` 和
-  `{"refused":true,...}`）；clap 的参数解析错误仍由 clap 写到 stderr。
-- 退出码：`0` 成功；`1` 运行期 / 技术错误（含 `PermissionDenied`：令牌无效 / 已撤销 / 已过期 / 越权）；
-  `2` 数据不健康或需用户补标志（`doctor` 不健康、`archive` / `cleanup` 有 `failed`、`clear-all` 缺 `--yes`）；
-  clap 的参数 / 用法错误同样退出 `2`，但输出不是 JSON；`3` 需要补充信息（`remember` 的 `needs_confirmation`、
-  `decide` 的 `needs_more_info`）；`4` 决策被拒绝。脚本应同时检查 `status / outcome / healthy` 等 JSON 字段。
-- `--state`、`--metadata` 接受 JSON 字符串或 `@文件路径`。
-
-## 核心命令参考（跨版本总表）
-
-本节不是 0.2.1 快照：它列出自 0.2.1 起长期保留的核心命令，也包含后来版本给这些命令加入的选项（逐项标注在下方各版本小节）。
-仅按本节标题会误以为所有选项在 0.2.1 就存在；引入版本与完整新增命令以下面的分版本小节为准。
+默认写入未确认的模型自述。同命名空间 / 同分类的相似或同 `doc_id` 改写返回需确认（退出码 3），检查差异后加 `--confirm` 才覆盖；旧正文进入修订。
+`--doc-id` 已存在且同文为 unchanged。`--claim-key` 是宿主任命的单值槽位；新版本用 `--supersedes` 指向当前链尾且必须有 `--valid-from`，
+不再额外要求 `--confirm` 绕过相似闸门。区间左闭右开，`valid_from/valid_until` 都省略表示无界。详见[预览指南的时间规则](preview-agfm-core-v0.11.0.md#1-主张级时间语义)。
 
 | 命令 | 作用 |
 |---|---|
-| `stage <action\|screenshot\|decision\|error\|reasoning\|state\|unknown> <content>` | 追加一条临时流水（`--source/--risk/--verify/--metadata`） |
-| `log [--limit N]` | 查看最近的流水 |
-| `archive [--category C]` | 归档（幂等）；不带分类时按粗分类自动路由 |
-| `remember <text> --category C [--doc-id ID] [--source S] [--provenance model\|user\|authored] [--verified] [--tag T]... [--confirm]` | 写知识；默认未确认模型自述；相似 / 改写冲突需 `--confirm`；需要确认时 human 输出列出可检测的数值 / URL / 开关 / 命名属性差异，`--json` 带可选 `structured_conflicts` |
-| `recall <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--mode hybrid\|bm25\|vector] [--include-archived] [--passages --mode bm25 --passage-chars 400 --passage-overlap 80]` | 检索知识；重复 `--tag` 表示必须全部出现（AND）；`--passages` 返回固定字符窗口 `PassageHit`（仅 BM25，`--top-k` 限窗口数，`--json` 输出数组） |
-| `evidence <query> --token-budget N [--top-k 12] [--candidate-limit 32] [--namespace NS] [--mode hybrid\|bm25\|vector] [--include-archived] [--tag TAG]... [--no-passages] [--no-episodes] [--no-graph] [--graph-max-hops 2] [--passage-chars 400] [--passage-overlap 80] [--now N] [--recency-half-life T]` | 0.9.0：在硬 token 预算内跨知识、passage、Active Episode 与图关联组织可解释证据包。`--json` 输出 `EvidencePack`；默认人类输出含每个条目的分数分解、理由、引用、图路径与正文。只读，令牌可用且只返回可读命名空间 |
-| `derived audit` | 0.10.0：只读审计所有知识（含归档）的 Episode 证据引用，报告 Retracted / Superseded（带替代事件）/ Missing 与受影响文档；`--json` 输出 `DerivedMemoryAudit`。宿主命令，不接受令牌 |
-| `derived quarantine` | 0.10.0：显式把仍为 Active 且有失效 Episode 证据的知识软归档；保留正文 / 证据 / verified 等，只递增 revision 并追加 `derived_evidence_invalidated`。可重复调用，`--json` 输出 `DerivedQuarantineReport`。宿主命令，不接受令牌 |
-| `timeline <claim_key> [--namespace default]` | 0.11.0 未发布：按取代链旧到新列出槽位全部版本（含归档 / 已取代），标明区间、`superseded_by` 与 verified；`--json` 输出 `ClaimTimelineEntry` 数组。宿主只读命令，不接受令牌 |
-| `maintain --policy FILE` | 0.11.0 未发布：读取完整 `MaintenancePolicy` JSON（now / consolidation / lifecycle / quarantine_invalid_derived），显式运行确定性维护；`--json` 输出 `MaintenanceReport`。宿主命令，不接受令牌 |
-| `erase <doc_id>` | 0.11.0 未发布：不可逆定向硬擦除活知识、证据 / supersedes 引用、相关副本与日志；`--json` 输出 `ErasureReport`。`verified_clean=false` 时仍输出报告但退出码为 3，提示未知残留未清零。宿主命令，不接受令牌 |
-| `passage <query> [--top-k N] [--category C] [--namespace NS] [--tag TAG]... [--include-archived] [--passage-chars 400] [--passage-overlap 80]` | 独立的长文档固定字符窗口检索（仅 BM25；无需 `--mode`）。沿用 category / namespace / AND 标签 / 归档过滤，`--top-k` 限窗口条数；`--json` 输出顶层 `PassageHit` 数组，带 `--token` 时只返回可读命名空间的窗口且不含 hidden |
-| `knowledge list\|get\|confirm\|update\|remove` | 管理知识；`confirm` 升级为已验证事实；`update` 显式更新元数据 |
-| `knowledge build-passage-index [--passage-chars 400] [--passage-overlap 80]` | 0.8.0：显式预构建并持久化全部知识的 passage 窗口词频索引（`knowledge/.agfm-passage-index/`），最后写 `manifest.json` 激活自动维护；之后获准的新增 / 改正文自动刷新单篇，删除清理对应文件。`--json` 输出 `{passage_chars, overlap_chars, documents, built, reused}`，`built + reused == documents`。宿主命令不接受 `--token`，本身受 poisoned / workspace 高水位准入约束；随后的 `passage` / `recall --passages` 按需只读复用已校验索引，检索本身不写盘 |
-| `snapshot create\|list\|restore\|delete` | 快照；`restore` 会打印 state 并同时恢复上下文 |
-| `decide <text> --risk low\|medium\|high [--thesis S] [--antithesis S] [--irreversible true\|false] [--recoverable-via S]` | 正反合 / 可逆性审查 |
-| `behavior register\|list\|get\|activate\|complete\|retire` | 行为三态；`register <behavior_id> --pattern P [--description D] [--status in_progress\|done\|retired]`，`--pattern` 必填、说明默认空、状态默认 `in_progress` |
-| `context add\|info\|show\|clear` | 有上界的上下文窗口；`clear` 默认先快照，`clear --no-snapshot` 关闭自动快照 |
-| `cleanup` | 归档 + 清理过期流水 + 统计；0.8.1 起归档步骤受 workspace 高水位准入，超限返回配额错误而不增长归档（删除型清理先释放空间后再运行） |
-| `stats` / `doctor [--stale-transactions-after SECONDS]` | 总览统计 / 只读体检（有损坏或 workspace 忙时退出码 2）；doctor 默认对残留 ≥3600 秒的中断事务标 `stale`，该选项只改告警阈值 |
-| `clear-all --yes` | 清空全部业务数据（不加 `--yes` 拒绝执行） |
-| `namespace create <name>` / `namespace list` | 创建 / 列出命名空间；`default` 总是存在，列表带各命名空间的文档数（含归档） |
-| `capability grant --label L --right read\|write\|confirm... --namespace NS... [--expires-at RFC3339]` | 签发能力令牌（明文只显示这一次；`list` 不回显 secret） |
-| `capability list` / `capability revoke <token_id>` / `capability audit [--limit N]` | 查看公开元数据 / 撤销 / 查看访问审计 |
+| `knowledge list [--category C] [--namespace NS]` | 列出，含归档；可按分类 / 命名空间 |
+| `knowledge get DOC_ID` | 查看完整文档与修订 / 证据 |
+| `knowledge confirm DOC_ID` | 设为 verified=true、provenance=user、来源用户确认；已确认是幂等 |
+| `knowledge update DOC_ID [选项]` | 只改元数据，不改正文；不传保持原值。选项见下 |
+| `knowledge reinforce DOC_ID --now N` | 重要度 +1、强化次数 +1、刷新锚点 / 续 TTL、归档则复活 |
+| `knowledge remove DOC_ID` | 单条硬删除；不会做预览版 `erase` 的副本 / 引用级联 |
+| `knowledge build-passage-index [--passage-chars N] [--passage-overlap N]` | 宿主命令：显式预构建派生 passage 缓存；不接受令牌 |
 
-`knowledge update <doc_id>` 支持 `--category / --source / --provenance / --verified true|false / --confidence /
---clear-confidence / --tag / --clear-tags`；未传字段保持原值，`--tag` 传入时完整替换标签。
-知识元数据中的证据链与外部 `vector` 更新使用 Rust API 的 `KnowledgeUpdate::evidence / vector / clear_vector`。
+`knowledge update` 选项：`--category / --source / --provenance / --verified true|false / --confidence / --clear-confidence /
+--tag（完整替换）/ --clear-tags / --concept（完整替换）/ --clear-concepts / --importance / --pinned true|false / --archive / --activate /
+--ttl / --clear-ttl`。证据链与外部向量更新用 Rust API。`knowledge remove` 不可撤销，且不等于完整擦除。
 
-## 0.3.0–0.6.0 新增命令（已发布）
-
-以下命令、参数与权限扩展来自 0.3.0–0.6.0，均已发布；0.2.1 的原有命令保持不变。
-
-### 0.3 生命周期与回收
+### 查询
 
 ```bash
-# 逻辑时钟 now 由宿主给；默认只预览，--apply 才软归档（不删除）
-agfm -w project_001_memory remember "临时结论" --category project_facts --doc-id tmp_1 \
-  --importance 2 --ttl 100 --last-reinforced-at 0
-agfm -w project_001_memory lifecycle 25 --stale-after 10               # 预览：列出将归档的条目
-agfm -w project_001_memory lifecycle 25 --stale-after 10 --apply       # 应用：status=archived，文件与全文保留
-agfm -w project_001_memory recall "临时结论" --include-archived        # 默认检索跳过 archived
-agfm -w project_001_memory knowledge reinforce tmp_1 --now 25          # 重要度 +1、锚点刷新、已归档则复活
+agfm recall QUERY [--top-k N] [--category C] [--namespace NS] [--tag TAG]...
+  [--mode hybrid|bm25|vector] [--include-archived]
+  [--passages --mode bm25 --passage-chars 400 --passage-overlap 80] [--as-of N]
+agfm passage QUERY [--top-k N] [--category C] [--namespace NS] [--tag TAG]...
+  [--include-archived] [--passage-chars 400] [--passage-overlap 80] [--as-of N]
 ```
 
-- `remember` 新增 `--importance 1..5`、`--pinned`、`--ttl N`、`--last-reinforced-at N`。
-- `recall` 新增 `--include-archived`。
-- `knowledge` 新增 `reinforce <doc_id> --now N`；`update` 新增 `--importance / --pinned / --archive / --activate /
-  --ttl / --clear-ttl`。
-- 新命令：`lifecycle <now> --stale-after N [--archive-at-or-below 0..5，默认 1] [--keep-expired] [--apply]`。
-  默认**只预览**；`--apply` 才软归档（保留全文，不删除）；`--keep-expired` 不按 TTL 归档。
-
-### 0.4 通用事件记忆 Episode
+- `recall` 默认 hybrid；`--passages` 或独立 `passage` 只做 BM25 固定字符窗口检索，返回带原文及字节偏移的 `PassageHit`；`--top-k` 在窗口模式限窗口数。
+- 多个 `--tag` 是 AND，trim 后大小写敏感精确匹配。受限令牌只返回可读命名空间；`recall` 的带令牌 JSON 为 `{hits, hidden}`，`passage` 不报 hidden。
+- `--as-of N` 是 0.11.0 预览：只取该逻辑时刻有效且未被已生效取代遮蔽的知识 / passage。无它时当前 `recall` 隐藏已被取代旧版。
+- `build-passage-index` 产生的缓存是派生词频，不改变命中正文语义；不存在 / 损坏会自动回退内存构建。
 
 ```bash
-# 时间 / 命名空间 / 参与者角色 / 直接因果 / 撤回与更正
-agfm -w project_001_memory episode record "用户把部署窗口改到周三" --occurred-at 10 \
-  --episode-id evt_1 --kind decision --importance 4 --role "user:actor" --tag deploy
-agfm -w project_001_memory episode search "部署窗口" --participant user --role user:actor
-agfm -w project_001_memory episode correct evt_1 --new-id evt_2 --reason "日期记错" --at 12 \
-  "用户把部署窗口改到周四" --occurred-at 11 --kind decision --importance 4 --role "user:actor"
-agfm -w project_001_memory episode search "部署窗口" --include-withdrawn   # 旧事件保留，默认检索隐藏
-agfm -w project_001_memory episode consolidate --category project_facts --min-importance 4  # 显式巩固为知识
+agfm evidence QUERY --token-budget N [--top-k 12] [--candidate-limit 32]
+  [--namespace NS] [--mode hybrid|bm25|vector] [--include-archived] [--tag TAG]...
+  [--no-passages] [--no-episodes] [--no-graph] [--graph-max-hops 2]
+  [--passage-chars 400] [--passage-overlap 80] [--now N] [--recency-half-life N] [--as-of N]
 ```
 
-| 命令 | 作用 |
-|---|---|
-| `episode record\|get\|list\|search\|retract\|correct\|remove` | 通用事件记忆：`record <summary> --occurred-at N` 记录；`search <query>`（空 query 为浏览，可选 `--top-k N` 默认 10、`--namespace NS`、`--kind K`、可重复 `--participant P` / `--role P:R` / `--tag T`、`--location L`、`--from N`、`--to N`、`--min-importance N`、`--include-withdrawn`；过滤 AND，重复标签为 AND）；`retract <id> --reason R --at N`；`correct <id> [--new-id ID] --reason R --at N <新 summary> --occurred-at N` |
-| `episode consolidate --category C [--min-importance N，默认 4] [--namespace NS] [--kind K]... [--from N] [--to N] [--max-items N，默认 20]` | 显式把重要 Active Episode 的摘要巩固为知识；走冲突闸门，不自动确认、不调用 LLM；**宿主命令**，不接受 `--token` |
+`evidence` 只读地从知识 / passage / Active Episode / 图关联取候选，在近似 token 预算内贪心装入。`--json` 输出 `EvidencePack`；人类模式显示理由、
+分数分解、引用与图路径。它不调用模型、不保证最优；预算只估算正文，真实模型 tokenizer 需宿主留余量。`--as-of` 为 0.11.0 预览，不改变 Episode 通道。
 
-### 0.5 概念关系图
+## Episode 与概念图
 
 ```bash
-# 概念 / 关系 / 知识引用 / 有界多跳联想
-agfm -w project_001_memory graph concept upsert deploy "Deploy Service" --alias deploy
-agfm -w project_001_memory graph concept upsert server "Server"
-agfm -w project_001_memory graph relation add deploy server --kind runs_on --weight 0.8
-agfm -w project_001_memory remember "Deploy service runs on server" --category ops --doc-id deploy_doc --concept deploy
-agfm -w project_001_memory graph associate "deploy" --max-hops 2 --top-k 5  # 概念路径 + 关联知识
+agfm episode record SUMMARY --occurred-at N [--episode-id ID] [--namespace NS]
+  [--kind K] [--participant P]... [--role P:actor|patient|target|beneficiary|witness]...
+  [--caused-by EPISODE_ID]... [--location L] [--importance 3] [--tag T]... [--source S] [--details JSON]
+agfm episode search QUERY [--top-k N] [--namespace NS] [--kind K] [--participant P]...
+  [--role P:ROLE]... [--location L] [--from N] [--to N] [--min-importance N] [--tag T]... [--include-withdrawn]
+agfm episode get ID | list | remove ID
+agfm episode retract ID --reason R --at N
+agfm episode correct ID SUMMARY --occurred-at N --reason R --at N [--new-id ID] [其余记录选项]
+agfm episode consolidate --category C [--min-importance 4] [--namespace NS] [--kind K]...
+  [--from N] [--to N] [--max-items 20]
 ```
 
-| 命令 | 作用 |
-|---|---|
-| `graph concept upsert\|get\|list\|remove` | 概念节点：`upsert <id> <name> [--namespace NS] [--alias A]... [--description D]`；`remove` 会级联删关系（知识引用变为不可达） |
-| `graph relation add\|get\|list\|remove` | 关系：`add <from> <to> --kind K [--weight W] [--note N]`；同一 `(from, kind, to)` 再次提交是更新；`remove <relation_id>` 按精确 ID |
-| `graph associate <query> [--top-k N，默认 10] [--max-hops N，默认 2] [--hop-decay F，默认 0.5] [--min-score F，默认 0.05] [--seed ID]... [--relation-kind K]... [--namespace NS] [--include-archived]` | 有界多跳联想：种子 + 带分数的概念路径 + 引用了已到达概念的最终知识（默认只 Active） |
-
-- `remember` 新增 `--concept ID`（可重复）；`knowledge update` 新增 `--concept / --clear-concepts`。
-- `graph concept … / graph relation … / graph associate` 同样受 `--token` / `AGFM_TOKEN` 约束（见下）。
-
-### 0.6 全量记忆检查点与时间线分支
+Episode 只追加。`retract` / `correct` 保留旧事件并加状态、原因、时间与替代关系，默认检索只取 Active；`get/list` 和 `--include-withdrawn` 可看历史。
+`episode remove` 是硬删除，不做知识引用级联。`episode consolidate` 是宿主命令：把满足策略的 Active Episode 摘要原样变知识并加证据，
+走冲突闸门、不自动确认、不调用模型；带令牌不接受。空 `QUERY ""` 按事件时间浏览。`--tag` 在 event search 是 AND。
 
 ```bash
-# 全量检查点不是普通 snapshot：它保存 / 恢复全部业务层（不含 access/ 保护域）
-agfm -w project_001_memory checkpoint create before_deploy --message "部署前基线"
-agfm -w project_001_memory checkpoint list
-agfm -w project_001_memory checkpoint branches
-
-# 默认先自动保存当前状态，再回到目标所属分支 / 检查点
-agfm -w project_001_memory checkpoint restore before_deploy
-# 从目标状态创建并切换到新分支；--no-save 关闭自动保护检查点
-agfm -w project_001_memory checkpoint restore before_deploy --branch what-if --no-save
-agfm -w project_001_memory checkpoint delete <checkpoint_id>
+agfm graph concept list|get ID|remove ID
+agfm graph concept upsert ID NAME [--namespace NS] [--alias A]... [--description D]
+agfm graph relation add FROM TO --kind K [--weight 0.8] [--note N]
+agfm graph relation list|get ID|remove ID
+agfm graph associate QUERY [--seed CONCEPT_ID]... [--max-hops 2] [--top-k 10]
+  [--hop-decay 0.5] [--min-score 0.05] [--relation-kind K]... [--namespace NS] [--include-archived]
 ```
 
-| 命令 | 作用 |
-|---|---|
-| `checkpoint list` | 按创建序号列出全量检查点（`--json` 输出完整 `MemoryCheckpoint` 数组） |
-| `checkpoint create <name> [--message M]` | 保存当前全部业务层；`name` 可重复，按名称查找取最新 |
-| `checkpoint restore <target> [--branch NEW] [--no-save]` | 恢复全部业务层并重建内存索引；`--branch` 从目标状态创建并切换到新分支；默认先保存 `before-restore-<目标名称>` 保护检查点，`--no-save` 关闭 |
-| `checkpoint branches` | 列出时间线分支、当前活动分支与各分支头（`--json` 输出 `{active_branch, branches}`） |
-| `checkpoint delete <checkpoint_id>` | 删除精确 ID；仍是分支头或其它检查点父节点时拒绝 |
+图是宿主显式维护的加权有向概念关系。`associate` 从文本匹配或显式种子做最多 8 跳的加权联想，返回概念分数 / 路径与关联知识。
+不自动抽实体，不提供通用图查询或合并；删除概念会删相关边，但知识里的概念引用变不可达。`graph` 受令牌保护，受限令牌看不到范围外概念 / 知识。
 
-`checkpoint` 是**宿主命令**：`--token` / `AGFM_TOKEN` 不能授权它。`stats` 输出新增
-`memory_checkpoints / memory_branches / memory_branch`；`doctor` 会检查
-`memory_checkpoints` 层和 `.agfm-restore-tx` 残留。
-
-### 0.8 workspace 实际占用观测
-
-| 命令 | 作用 |
-|---|---|
-| `usage` | 递归扫描 workspace 常规文件，输出总字节数与 13 个固定区域；`--json` 输出 `WorkspaceUsage { total_bytes, by_area }`。只读观测、不是配额，不会拒绝写入 |
-| `recover` | 仅对已初始化的 workspace：正常打开并关闭以完成中断事务恢复，报告打开前发现的残留后重新体检。`--json` 输出 `RecoverReport { recovered_transactions, report }`；0 健康 / 2 仍有问题 / 1 失败；不接受令牌。`doctor` 仍只读 |
-
-`usage` 包含检查点副本、事务残留、日志与未归类 `other`，不跟随符号链接；数值是文件逻辑长度，不是磁盘分配块。
-与 `stats` 不同：`stats` 是业务记录数量，`usage` 是实际文件字节。`usage` 是**宿主命令**，带 `--token` / `AGFM_TOKEN`
-会被拒绝；它会在不存在的 workspace 上创建空目录结构（与 `stats` 相同）。
-
-`doctor` 的成功扫描报告也带同一 `workspace_usage` 快照：`doctor --json` 的 `DoctorReport.workspace_usage` 为
-`{"total_bytes":...,"by_area":{...}}`，默认输出在健康 / 问题列表之后追加一行 `workspace 实际占用: <total_bytes> 字节`。
-活跃写者（`busy: true`）、锁探测失败或 workspace 不是可读目录时该字段为 `null`；占用统计失败会进入 `issues`。
-`issues` 每条带 `layer / path / line / message / age_seconds / stale`；只有 `transactions` 问题会填年龄与 `stale`。
-年龄优先取事务清单的 RFC 3339 `created_at`，否则取事务目录 mtime；`stale=true` 表示年龄达到阈值（默认 3600 秒，
-`doctor --stale-transactions-after 0` 可让有可读年龄的残留立即标 stale）。它只是告警标记，不清理、不改变健康判定。
-
-`recover` 是显式的事务恢复入口：`doctor` 只报告 `.agfm-restore-tx` / `.agfm-clear-tx` / `.agfm-batch-tx` 残留；
-`recover` 用当前版本正常打开并关闭 workspace（与任何其它会打开 workspace 的命令相同，会完成恢复并可能升级
-schema），再重新体检。它要求 workspace 已初始化，未初始化时返回运行期错误且不创建目录；仍活跃的写者会按普通
-打开失败处理。它不做定时 / 阈值清理，也不忽略 `doctor` 报告的其它损坏。
-
-`recover --json` 输出 `RecoverReport`。下面是字段形状示意（数值是示例；成功打开并体检的 workspace 至少计入 `meta.json`，
-`workspace_usage` 不会是 `null`，`by_area` 始终有 13 个键）：
-
-```json
-{
-  "recovered_transactions": [
-    { "layer": "transactions", "path": ".agfm-batch-tx/...", "line": null, "message": "...", "age_seconds": 42, "stale": false }
-  ],
-  "report": {
-    "healthy": true,
-    "busy": false,
-    "checked_files": 1,
-    "issues": [],
-    "workspace_usage": {
-      "total_bytes": 512,
-      "by_area": {
-        "knowledge": 0, "episodes": 0, "graph": 0, "staging": 0,
-        "archival": 0, "snapshots": 0, "checkpoints": 0, "workflow": 0,
-        "access": 0, "context": 0, "metadata": 512, "transactions": 0, "other": 0
-      }
-    }
-  }
-}
-```
-
-`recovered_transactions` 是打开前只读体检中 `layer == "transactions"` 的问题清单（随后由正常打开完成恢复 / 清理）；
-没有残留时为 `[]`，不是持久化恢复日志。打开失败时命令只输出普通错误。健康 / 退出码由 `report` 决定，
-因此 `--json` 调用方应读取 `report.healthy`（或退出码），不是顶层的 `healthy`。人类输出先列出清理前的残留路径，
-再打印恢复后的体检结果。
-
-### 0.9 预算证据回忆
-
-`evidence` 的 `--token-budget` 必填且大于 0；输出条目的 `token_estimate` 按核心 `util::estimate_tokens(text)` 估算正文，
-元数据与引用不计入，`used_tokens <= token_budget`。默认四路全开；`--no-passages` / `--no-episodes` / `--no-graph` 可关闭对应通道，
-整条知识始终参与。`--now` 与 `--recency-half-life` 都提供时才计算新鲜度；两者都是逻辑时钟，不读取系统时间。
-`--tag` 对所有通道为 trim 后精确 AND，不支持旧 `recall` 的 `--category`；可选的分类限定请用 `recall`，或在宿主用窄候选完成选择。
+## 生命周期、维护与擦除
 
 ```bash
-agfm evidence "部署窗口" --token-budget 1200 --top-k 8 --namespace ops --no-graph \
-  --now 100 --recency-half-life 50 --json
+agfm lifecycle NOW --stale-after N [--archive-at-or-below 1] [--keep-expired] [--apply]
+agfm derived audit
+agfm derived quarantine
+agfm timeline CLAIM_KEY [--namespace default]                          # 0.11.0 预览
+agfm maintain --policy FILE                                            # 0.11.0 预览
+agfm erase DOC_ID                                                      # 0.11.0 预览，不可逆
 ```
 
-`--json` 顶层就是 `EvidencePack`（不是数组，也不套 `hits`）：`query / token_budget / used_tokens / remaining_tokens / weights /
-candidates_considered / omitted_by_budget / omitted_by_limit / omitted_duplicates / items`。每个 item 有
-`kind`（`knowledge / passage / episode / graph_knowledge`）、`text`、`token_estimate`、`score`、`reasons`、`citation`，
-图关联另有 `matched_concepts / graph_path`。人类模式首先打印预算与四项计数摘要，再逐条打印分数、引用 / 字节偏移、理由与正文。
-打分、去重、贪心与估算限制见 [使用手册第 15 节](USAGE.md#15-预算证据回忆090)。
-CLI 不暴露核心的 `weights`、外部 `query_vector` 或图显式种子；需要这些时用 Rust API / 协议 `recall_evidence`。
-带 `--token` / `AGFM_TOKEN` 时 `evidence` 属于令牌可用命令白名单，未指定命名空间只取可读集合；显式指定无权命名空间返回
-`PermissionDenied`（运行期退出码 1），不输出隐藏计数。无效预算等 `InvalidInput` 同样是运行期退出码 1。
+- `lifecycle` **默认只预览**；`--apply` 才把衰减 / TTL 到期候选软归档（不删除，可 `knowledge reinforce` 复活）。`--archive-at-or-below 0` 关闭衰减归档；
+  `--keep-expired` 不按 TTL 归档。时间为宿主逻辑时钟目标 `NOW`，不是系统时间；带令牌会被拒绝。
+- `derived audit` 只读报告引用 Retracted / Superseded / Missing Episode 的派生知识；`derived quarantine` 显式把仍 Active 的受影响知识软归档，
+  保留正文 / 证据，幂等可重试。两者都不修补证据、不自动传播更正，宿主命令。
+- `timeline` 返回某命名空间槽位全部版本（含归档 / 已取代），旧到新；`--json` 是 `ClaimTimelineEntry` 数组，不按时间过滤。只读但只开放全权宿主句柄。
+- `maintain --policy FILE` 读取完整 `MaintenancePolicy` JSON，在一次调用中按固定顺序执行启用的派生隔离 → Episode 巩固 → 生命周期软归档。
+  只给 lifecycle 的策略例见[预览指南](preview-agfm-core-v0.11.0.md#2-显式确定性维护)。步骤间无全局事务，失败可重试；不后台运行、不调模型、不自动确认冲突。
+- `erase DOC_ID` **不可逆**：删活知识、移除其它知识的证据引用、清空指向它的 `supersedes`；命中快照 / 检查点 / staging / archival / 审计 / 上下文 /
+  Episode / 图 / workflow 时整份或整类清除，可能影响无关记忆。报告列出每项数量与 `residual_files`。`verified_clean=false` 仍有报告但退出码 **3**；
+  未知残留需宿主清除后再运行。不控制 workspace 外的备份 / 导出 / 系统日志。详见[擦除边界](preview-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
-### 0.10 派生记忆证据审计与隔离
+## 检查点与分支
 
-`agfm derived audit` 只读，输出 `scanned_documents / episode_references_checked / active_references / affected`；每个 affected 带
-`doc_id / namespace / category / status / evidence`，每条 issue 是 `{episode_id,state,superseded_by?}`，`state` 为
-`retracted / superseded / missing`。重复的 Episode 引用只报一个问题；无 Episode 证据的普通知识不受影响。
+```bash
+agfm checkpoint create NAME [--message TEXT]
+agfm checkpoint list
+agfm checkpoint branches
+agfm checkpoint restore TARGET [--branch NEW_NAME] [--no-save]
+agfm checkpoint delete CHECKPOINT_ID
+```
 
-`agfm derived quarantine` 重新审计后只归档 affected 中仍为 `active` 的文档，JSON 为
-`{audit, quarantined, already_archived}`，其中 `audit` 是动作前快照。它不改正文、证据、verified、confidence、重要度，
-不删除 Episode，不自动改写；恢复用协议 / Rust 的知识元数据激活，恢复不修补证据，所以再次审计仍会命中。
-再次运行 quarantine 通常得到空 `quarantined` 与相应的 `already_archived`，不会重复递增 revision。
-逐文档写入而并非跨文档事务；失败后安全重试会跳过已完成项。两者是宿主管理命令，带 `--token` / `AGFM_TOKEN` 会被拒绝（退出码 1）。
-核心行为、公式外的边界与示例见 [使用手册第 16 节](USAGE.md#16-派生记忆证据审计与显式隔离0100)。
+检查点保存全部业务层（staging、archival、snapshots、知识、Episode、图、workflow、上下文）的完整副本与校验 manifest；不含 `checkpoints/` 自己、
+`access/`、`meta.json`、锁。`TARGET` 是精确 ID 或精确名称（同名取最新）。默认恢复前自动保存当前状态，`--no-save` 关闭保护；
+`--branch NEW_NAME` 会从目标创建新分支，不接受已存在名称。`delete` 拒绝分支头或其它检查点的父节点；没有合并 / rebase / 按层恢复。
+默认分支 `main`。需回滚知识 / Episode / 图等整套业务记忆时用 checkpoint，不是 `snapshot`。此组为宿主命令，不接受令牌。
 
-### 0.11 未发布：主张时间线、确定性维护与定向擦除
+## 决策、行为、保护域与运维
 
-**状态：当前本地源码 0.11.0，未发布；不要用这些命令的当前行为替代 0.10.0 稳定参考。** 磁盘 schema 7，打开 schema 6 时由既有流程升级；
-0.10.0 及更早二进制拒绝更高 schema，升级前备份。协议 v10 新增 `claim_timeline` / `run_maintenance` / `erase_knowledge`，
-`remember` 支持 `claim_key / valid_from / valid_until / supersedes`，`recall / passage / evidence` 支持 `--as-of`。
+```bash
+agfm decide TEXT --risk low|medium|high [--thesis S] [--antithesis S]
+  [--irreversible true|false] [--recoverable-via S]
+agfm behavior register ID --pattern P [--description D] [--status in_progress|done|retired]
+agfm behavior list|get ID|activate ID|complete ID|retire ID
 
-- `remember ... --claim-key K --valid-from N --valid-until M --supersedes PREV`：区间左闭右开，逻辑值由宿主提供。
-  同一命名空间 / 规范化槽位只允许一条当前链尾；后续新断言只能指向链尾，不能分支、回指旧版或跨命名空间。显式取代不再额外要
-  `--confirm` 绕过相似冲突；旧正文不原地改写。`--supersedes` 要求 `--claim-key` 与 `--valid-from`。
-- `recall / passage / evidence ... --as-of T`：只取该时刻有效且未被已生效取代遮蔽的知识 / passage / 图关联候选。默认无 `as_of` 时
-  仍隐藏已取代旧版。`timeline` 不看逻辑时钟，返回完整链（如不存在则为空数组）。
-- `maintain --policy FILE`：策略是完整 JSON（不省略会默认；`consolidation` 可用 null，`lifecycle` 可用 null 或完整三字段对象）。
-  先隔离失效派生知识，再显式巩固 Episode，再生命周期软归档；不会读系统时钟 / 调模型 / 启动线程，不自动确认冲突、不硬删除。
-  非全局事务，失败可重试。协议同类命令 `run_maintenance` 使用相同字段。
-- `erase DOC_ID`：不可逆。删除活文档、脱去其它知识证据引用、清空指向它的 `supersedes` 反向引用；含目标标识的快照 / 检查点副本
-  以及 staging / archival / 审计 / 上下文 / Episode / 图 / workflow 日志采用整份或整类保护性清除。所有数量、删除对象与
-  `residual_files` 都在 JSON 中；报告不干净时输出仍有效但退出码为 **3**，不会伪称完整成功。重复调用安全。
-  它不能控制 workspace 外的备份 / 导出 / 系统日志；未知文件残留必须由宿主清除后再运行。所有新命令不接受 `--token` / `AGFM_TOKEN`。
+agfm namespace create NAME | list
+agfm capability grant --label L --right read|write|confirm... --namespace NS... [--expires-at RFC3339]
+agfm capability list | revoke TOKEN_ID | audit [--limit N]
 
-核心语义、限制和返回类型字段见 [使用手册第 17 节](USAGE.md#17-0110-未发布增量主张时间维护质量与擦除)。
+agfm doctor [--stale-transactions-after SECONDS]
+agfm recover
+agfm usage [--json]
+agfm cleanup
+agfm clear-all --yes
+```
 
-## 令牌与命名空间
+- `decide`：声明不可逆立即拒绝（退出码 4）；缺正反理由 / 可逆性 / 恢复路径为需补信息（退出码 3）。高风险或启用中风险审查时必须论证；理由长度不参与判定。
+  它是流程约束，不验证声明是否真实，不是安全边界。
+- `behavior` 状态变化写迁移日志；重复同状态幂等。`get` 未知 ID 或转换未变化看输出约定。
+- `namespace create/list`：`default` 恒存在，命名空间只增不删。`capability grant` 明文 `cap_...` **只显示一次**；`list` 不回显 secret，`audit` 记录签发 / 撤销 / 拒绝。
+  名称规则及权利语义见[使用手册](USAGE.md#11-保护域)。CLI 中这些是宿主命令，不接受 `--token`。
+- `doctor` 只读检查损坏、哈希、ID 绑定、事务残留等；不健康或 workspace 忙退出码 2。`recover` 只对已初始化 workspace，会打开、完成中断事务恢复、重建索引并重新体检，
+  可能修改数据；不接受令牌。不要把 `doctor` 的 busy 当损坏，也不要手工删 `.agfm-*-tx`。
+- `usage` 统计整个目录常规文件逻辑字节（含检查点 / 事务 / 日志，不是物理块）；与只统计知识 + Episode 的配额不是一回事。
+- `cleanup` = 归档 + 清过期流水 + 统计，归档失败时跳过删除。`clear-all --yes` 清全部业务层并保留结构 / schema / 锁 / 访问控制；不是物理销毁目录。
 
-全局 `--token <TOKEN>`（或环境变量 `AGFM_TOKEN`，帮助输出中隐藏其值）让命令以令牌身份运行。
+## 常见工作流
 
-- **0.2.1 已发布**：`remember / recall / knowledge list|get|confirm|update|remove` 可在令牌权利与命名空间范围内运行；
-  `remember / recall / knowledge list` 另支持 `--namespace <NS>` 过滤（宿主全权时按命名空间筛选；带令牌时还需该命名空间在授权范围内）。
-- **0.3.0–0.6.0 新增**：`knowledge reinforce` 与 Episode / 概念图命令也接受令牌；
-  `episode get|list|search|record|retract|correct|remove` 按事件命名空间校验；`graph concept … / graph relation … / graph associate`
-  按概念 / 关系自身命名空间校验。
-- 宿主命令 `episode consolidate`、`lifecycle`、`checkpoint` 与 `knowledge build-passage-index` 带令牌会被拒绝；其它非知识命令带令牌也会被拒绝
-  （`PermissionDenied`，退出码 1）——staging / 快照 / 上下文等仍是宿主私有。
-- 带令牌的 `recall --json` 输出 `{"hits":[...],"hidden":N}`；不带令牌仍是原来的命中数组。`hidden` 是在未授权命名空间里
-  按同一检索模式本应命中的条数，只给数量、不泄露正文。
-- 带令牌的 `episode search --json` 同样输出 `{"hits":[...],"hidden":N}`；事件字段与知识一样按 `namespace` 隔离。
-- 带令牌的 `graph associate --json` 只包含可读命名空间的概念路径与知识，不提供 hidden 计数（也不包含未授权内容）。
+```bash
+# 写事实 -> 确认 -> 检索 -> 强化；用逻辑时钟做生命周期预览再应用
+agfm -w data remember "服务默认端口 8080" --category ops --doc-id port
+agfm -w data knowledge confirm port
+agfm -w data recall "默认端口" --top-k 3
+agfm -w data knowledge update port --tag network
+agfm -w data knowledge reinforce port --now 100
+agfm -w data lifecycle 200 --stale-after 50            # 预览
+agfm -w data lifecycle 200 --stale-after 50 --apply    # 写盘软归档
+
+# 事件更正 -> 审计派生知识 -> 显式隔离
+agfm -w data episode record "部署改到周三" --occurred-at 10 --episode-id deploy-day
+agfm -w data episode correct deploy-day "部署改到周四" --occurred-at 11 --reason "日期记错" --at 12
+agfm -w data derived audit
+agfm -w data derived quarantine
+
+# 0.11.0 预览：新版本取代旧版本，读历史与当前
+agfm -w data remember "默认端口 8443" --category ops --doc-id port-v2 --claim-key service.port --valid-from 20 --supersedes port
+agfm -w data timeline service.port
+agfm -w data recall "默认端口" --mode bm25 --as-of 25
+```
+
+`knowledge update` 的 `--tag` 可重复，传入时完整替换旧标签；清空用 `--clear-tags`，不要混淆“替换为一组标签”和“清空”。所有写命令均须先确认目标
+workspace 和版本；`erase`、`checkpoint restore`、`clear-all` 等高风险动作先在副本 / 临时目录验证。

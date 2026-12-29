@@ -6,7 +6,7 @@
 ## agfm-core 0.11.0 — 开发中，尚未发布
 
 > 当前本地源码版本为 0.11.0、schema 7、协议 v10，**未推送 tag、未发布 crates.io、未创建 GitHub Release**。
-> 只有在维护者明确说“发”后才发布。用法、边界与升级见 [0.11.0 预览指南](docs/release-notes-agfm-core-v0.11.0.md)。
+> 只有在维护者明确说“发”后才发布。用法、边界与升级见 [0.11.0 预览指南](docs/preview-agfm-core-v0.11.0.md)。
 
 ### 已实现（未发布增量）
 
@@ -28,15 +28,16 @@
   新增 `MemoryHub::claim_timeline` / `ClaimTimelineEntry`、`KnowledgeUpdate::clear_supersedes()`；擦除后续版本的 `supersedes`
   反向引用并报告数量。CLI 新增 `timeline` / `maintain --policy FILE` / `erase DOC_ID`；擦除不干净仍输出报告且退出码 3。
   同步更新协议、CLI、使用手册与开发说明。
-- 当前未发布 workspace 共 **303** 项测试通过；fmt / 严格 clippy 通过。版本仍未推送 tag、未发布 crate、未创建 GitHub Release。
-- **文档入口重写**：根 README 聚焦版本状态、快速开始与导航；文档索引清理当前主线与历史混排；0.11.0 文档改为任务导向的预览指南，
-  增加最短上手路径、接口速查、主张时间示例、维护策略完整 JSON、质量指标解释、`ErasureReport` 字段表与不可逆警告；补齐 OPERATIONS 的 schema 7 与预览边界。
+- 当前未发布 workspace 共 **297** 项测试通过；fmt / 严格 clippy 通过。版本仍未推送 tag、未发布 crate、未创建 GitHub Release。
+- **全量文档重构**：重写 README、使用手册、CLI 参考、运行与数据、设计说明与 0.11.0 预览指南，按当前任务和架构组织，不再按版本堆叠；
+  删除 OS 路线图、共同底座对账和 0.8.0 开发过程稿（原文在 Git 历史）；新增贡献指南与示例说明；补齐各层导览、schema 7、维护 / 擦除 /
+  质量边界与升级步骤；未发布指南改用 `preview-` 文件名。历史发布说明和 CHANGELOG 保留当时结果，仅修正失效链接。
 
 ### 边界与未发布状态
 
 - 核心与协议 / CLI 的本轮能力已实现并测试；质量示例由 `--all-targets` 编译门禁覆盖，测试验证同一固定基准。
   0.11.0 **仍未发布**；等维护者明确说“发”才推送 / tag / 发布。
-- 擦除无法支配 workspace 外副本；维护不是后台调度器、质量基准不是语义裁判。具体边界见 [0.11.0 预览指南](docs/release-notes-agfm-core-v0.11.0.md)。
+- 擦除无法支配 workspace 外副本；维护不是后台调度器、质量基准不是语义裁判。具体边界见 [0.11.0 预览指南](docs/preview-agfm-core-v0.11.0.md)。
 
 ## agfm-core 0.10.0 — 2026-12-29 · 派生记忆证据审计与显式隔离
 
@@ -182,8 +183,7 @@
 来源：路线图 0.8（游戏线有界状态 / 恢复隔离经验）以及 0.8 开发期间的检索、协议和 C ABI 增强。本版把原 `main`
 预览的全部内容收口为正式发布；核心包版本 `0.7.0 → 0.8.0`，磁盘 schema 仍为 **6**。面向升级用户的总览见
 [0.8.0 发布说明](docs/release-notes-agfm-core-v0.8.0.md)。
-正式条目只保留最终状态；发布前 48 组逐项工程快照（含当时的“未发布 / 0.2.1 占位”措辞）已归档到
-[0.8.0 开发过程记录](docs/development-history-agfm-core-v0.8.0.md)，不是当前版本说明。
+正式条目只保留最终状态；发布前 48 组逐项工程快照已从当前文档移除，原始记录保留在 Git 历史，不是当前版本说明。
 
 ### 本版重点
 
@@ -227,7 +227,7 @@
 ## agfm-core 0.7.0 — 2026-12-27 · 版本化宿主协议
 
 来源：游戏线 `bridge` 的 `EngineEnvelope` / 命令适配器经验在 core 的通用化（路线图 0.7）。
-设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.15，协议契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)。
+设计见 [`docs/DESIGN.md`](docs/DESIGN.md)，协议契约见 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)。
 
 ### 新增
 
@@ -270,7 +270,7 @@
 
 ## agfm-core 0.6.0 — 2026-12-27 · 全量记忆检查点与时间线分支
 
-来源：游戏线 `checkpoint.rs` 的通用化（路线图 0.6）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.14，
+来源：游戏线 `checkpoint.rs` 的通用化（路线图 0.6）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md)，
 使用说明见 [`docs/USAGE.md`](docs/USAGE.md) 第 13 节，命令见 [`docs/CLI.md`](docs/CLI.md)。
 
 ### 新增
@@ -316,8 +316,8 @@
 
 ## agfm-core 0.5.0 — 2026-12-27 · 概念关系图
 
-来源：游戏线 `graph.rs` 与插件关系图经验的通用化（路线图 0.5）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.13，
-来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.5。
+来源：游戏线 `graph.rs` 与插件关系图经验的通用化（路线图 0.5）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md)。
+早期内部路线图已从当前文档移除，来源记录保留在 Git 历史。
 
 ### 新增
 
@@ -393,7 +393,7 @@
 ## agfm-core 0.4.0 — 2026-12-27 · 通用事件记忆
 
 来源：游戏线 `episode.rs` / `caused_by` / `participant_roles` / `consolidation.rs` 的通用化（路线图 0.4）。
-设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.12，来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.4。
+设计见 [`docs/DESIGN.md`](docs/DESIGN.md)；早期内部路线图已从当前文档移除，来源记录保留在 Git 历史。
 
 ### 新增
 
@@ -483,8 +483,8 @@
 
 ## agfm-core 0.3.0 — 2026-12-27 · 生命周期与回收
 
-来源：游戏线 `lifecycle` + 插件的重要度 / TTL（路线图 0.3）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md) §3.11，
-来源取舍见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md) §6 的 0.3。
+来源：游戏线 `lifecycle` + 插件的重要度 / TTL（路线图 0.3）。设计见 [`docs/DESIGN.md`](docs/DESIGN.md)；
+早期内部路线图已从当前文档移除，来源记录保留在 Git 历史。
 
 ### 新增
 
@@ -538,8 +538,8 @@
 > **发布状态**：已发布至 GitHub（tag / release `agfm-core-v0.2.1`，提交 `d2b3ee0`）与 crates.io（`agfm-core 0.2.1`，2026-12-27）。`main` 上 0.2.1 之后的 0.3–0.8 及协议 v2 / v3 开发内容不包含在本发布内。
 
 `agfm-core` 与游戏线 `ai-game-for-memory` 同源派生、共用十几个引擎模块。本轮逐文件对账游戏线 `df075b2`（0.8.1 之后）
-与 core 0.2.0 的共享模块，把**不带游戏语义**的通用修复回灌 core。共享模块清单、回灌约定与未跟进差异见
-[`docs/SHARED_CORE.md`](docs/SHARED_CORE.md)，发布说明见
+与 core 0.2.0 的共享模块，把**不带游戏语义**的通用修复回灌 core。共享模块清单与回灌约定当时记录在内部对账表，现已从当前文档移除，
+原始记录保留在 Git 历史。发布说明见
 [`docs/release-notes-agfm-core-v0.2.1.md`](docs/release-notes-agfm-core-v0.2.1.md)。
 
 ### 文件与持久化安全
@@ -591,7 +591,7 @@
 
 从插件线 `dsh-ai-for-memory`（对话隔离 / 单向授权 / hidden 提示 / 模型自述不是事实）与游戏线
 `ai-game-for-memory`（宿主声明的 scope 不是权限边界、fail-closed、带版本的持久格式）反哺通用内核。
-为什么是这些、接下来按 OS 职责排的路线图见 [`docs/OS_DIRECTION.md`](docs/OS_DIRECTION.md)，
+为什么这样排序与当时的路线图记录已从当前文档移除，原始内容保留在 Git 历史；
 发布说明见 [`docs/release-notes-agfm-core-v0.2.0.md`](docs/release-notes-agfm-core-v0.2.0.md)。
 
 ### 新增

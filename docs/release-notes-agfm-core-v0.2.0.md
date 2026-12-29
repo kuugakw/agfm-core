@@ -6,7 +6,7 @@
 里程碑记录日期：2026-12-26（非独立发布日期）。本版从同作者的插件线 [`dsh-ai-for-memory`](https://github.com/kuugakw/dsh-ai-for-memory) 与游戏线
 [`ai-game-for-memory`](https://github.com/kuugakw/ai-game-for-memory) 反哺通用内核：把插件验证过的“对话隔离 / 单向授权”和游戏线验证过的
 “宿主声明的 scope 不是权限边界”收敛为一个 OS 味道的保护模型。为什么是这些、接下来是什么，见
-[`docs/OS_DIRECTION.md`](OS_DIRECTION.md)。
+早期内部路线图已从当前文档移除，原始记录保留在 Git 历史。
 
 ## 本版重点
 
