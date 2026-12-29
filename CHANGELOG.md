@@ -18,11 +18,17 @@
 - **确定性维护**：`MaintenancePolicy` / `MaintenanceReport`、`MemoryHub::run_maintenance` 由宿主显式周期调用，
   固定顺序隔离失效派生知识 → 显式 Episode 巩固 → 生命周期软归档。无后台线程 / 模型 / 硬删除 / 全局事务。
 - 新增 `tests/temporal_claims.rs` 5 项、`tests/maintenance.rs` 3 项与协议 v10 时间字段测试；相关测试通过，但完整门禁计数与文档收口待剩余功能完成。
+- **记忆质量基准**：`run_memory_quality_suite`、`MemoryQualityReport` 与 `examples/memory_quality.rs`；固定语料报告正确注入、
+  故意遗漏、过时复用、更正后复发、噪声率与投毒排序越序。当前健康基线 4 正确 / 1 故意遗漏，过时 / 复发 / 越序均为 0，噪声 8/12 项。
+- **定向知识硬擦除**：`MemoryHub::erase_knowledge` / `ErasureReport` 删除活知识、脱去其它知识的证据引用，并删除含目标 ID 的快照 /
+  全量检查点副本（含目标时保护性清空全部检查点）。重启与原始文件扫描验证无残留。**不覆盖** staging / archival、访问审计、
+  导出 / 进程外备份，也没有 Episode / 图级联删除或跨层编排；`verified_clean` 仅限其声明范围。
+- 当前未发布 workspace 共 **297** 项测试通过；fmt / 严格 clippy 通过。0.11.0 仍未完成，以上不是发布就绪声明。
 
 ### 尚未实现（仍属 0.11.0）
 
-- 完整擦除语义（跨知识、Episode、图、缓存、快照 / 检查点 / 审计 / 导出的可验证硬删除与残留报告）。
-- 长期记忆质量评估（正确性、噪声、过时事实复用、更正后复发、遗漏与投毒的重复基准与报告）。
+- 跨层完整擦除（staging / archival / 访问审计 / 导出 / 进程外副本、Episode / 图级联与统一残留报告）。
+- 质量基准进一步纳入自动门禁、协议 / CLI 的完整维护 / 时间线 / 擦除命令面。
 - 全量文档回头审计、协议 / CLI 完整维护命令面与最终发布门禁。
 
 ## agfm-core 0.10.0 — 2026-12-29 · 派生记忆证据审计与显式隔离

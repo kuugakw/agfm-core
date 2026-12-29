@@ -1098,6 +1098,86 @@ impl MemoryHub {
         self.knowledge.remove(doc_id)
     }
 
+    /// 定向硬擦除一条知识及其快照 / 检查点副本、其它知识对它的证据引用。
+    ///
+    /// 与软归档隔离不同，本方法删除活文件且不写墓碑。包含目标 ID 的快照整份删除；任一检查点
+    /// 包含目标时保护性清空全部检查点历史（可能是其它分支的副本）。该方法不覆盖 staging / archival
+    /// 日志、访问审计、第三方导出或进程外备份；这些仍需宿主按自己的生命周期清除。重复调用安全。
+    pub fn erase_knowledge(&mut self, doc_id: &str) -> Result<crate::erasure::ErasureReport> {
+        self.ensure_usable()?;
+        if doc_id.trim().is_empty() {
+            return Err(MemoryError::InvalidInput("doc_id 必须为非空字符串".into()));
+        }
+        let snapshots_deleted = {
+            let mut ids = Vec::new();
+            for meta in self.snapshots.list()? {
+                if crate::erasure::file_contains_identifier(&meta.file_path, doc_id)?
+                    && self.delete_snapshot(&meta.snapshot_id)?
+                {
+                    ids.push(meta.snapshot_id);
+                }
+            }
+            ids
+        };
+        let checkpoints_deleted =
+            if crate::erasure::dir_contains_identifier(self.checkpoints.dir(), doc_id)? {
+                let ids: Vec<String> = self
+                    .checkpoints
+                    .list()
+                    .into_iter()
+                    .map(|checkpoint| checkpoint.checkpoint_id)
+                    .collect();
+                let dir = self.checkpoints.dir().to_path_buf();
+                match fs::remove_dir_all(&dir) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
+                }
+                self.checkpoints.reset_after_clear();
+                ids
+            } else {
+                Vec::new()
+            };
+        let checkpoint_history_cleared = !checkpoints_deleted.is_empty();
+        let doc_removed = self.knowledge.remove(doc_id)?;
+        let mut evidence_references_scrubbed = 0usize;
+        for doc in self.knowledge.list(None) {
+            let before = doc.evidence.len();
+            let evidence: Vec<_> = doc
+                .evidence
+                .iter()
+                .filter(|evidence| evidence.reference.trim() != doc_id)
+                .cloned()
+                .collect();
+            if evidence.len() != before {
+                evidence_references_scrubbed += before - evidence.len();
+                self.knowledge.update_metadata(
+                    &doc.doc_id,
+                    crate::knowledge::KnowledgeUpdate::new().evidence(evidence),
+                )?;
+            }
+        }
+        let verified_clean = self.knowledge.get(doc_id).is_none()
+            && self
+                .knowledge
+                .list(None)
+                .iter()
+                .all(|doc| doc.evidence.iter().all(|e| e.reference.trim() != doc_id))
+            && self.snapshots.list()?.iter().all(|meta| {
+                !crate::erasure::file_contains_identifier(&meta.file_path, doc_id).unwrap_or(true)
+            })
+            && !crate::erasure::dir_contains_identifier(self.checkpoints.dir(), doc_id)?;
+        Ok(crate::erasure::ErasureReport {
+            doc_id: doc_id.to_string(),
+            doc_removed,
+            evidence_references_scrubbed,
+            snapshots_deleted,
+            checkpoint_history_cleared,
+            checkpoints_deleted,
+            verified_clean,
+        })
+    }
+
     /// 当前写侧配额策略（只读）。
     pub fn quota_policy(&self) -> &QuotaPolicy {
         &self.config.quotas

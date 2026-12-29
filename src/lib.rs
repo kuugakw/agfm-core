@@ -61,6 +61,7 @@ pub mod decision;
 pub mod derivation;
 pub mod doctor;
 pub mod episode;
+pub mod erasure;
 pub mod error;
 pub mod graph;
 pub mod hub;
@@ -69,6 +70,7 @@ pub mod lifecycle;
 mod lock;
 pub mod maintenance;
 pub mod model;
+pub mod quality;
 pub mod quota;
 pub mod recall;
 pub mod snapshot;
@@ -109,6 +111,7 @@ pub use episode::{
     DEFAULT_EPISODE_IMPORTANCE, DEFAULT_EPISODE_TOP_K, MAX_EPISODE_IMPORTANCE,
     MIN_EPISODE_IMPORTANCE,
 };
+pub use erasure::ErasureReport;
 pub use error::{MemoryError, Result};
 pub use graph::{
     AssociatedKnowledge, AssociationOptions, AssociationResult, Concept, ConceptHit,
@@ -131,6 +134,10 @@ pub use maintenance::{MaintenancePolicy, MaintenanceReport};
 pub use model::{
     ArchiveCategory, BehaviorStatus, CoarseType, Provenance, ReviewOutcome, RiskLevel, SearchMode,
     VerifyStatus,
+};
+pub use quality::{
+    run_memory_quality_suite, MemoryQualityMetrics, MemoryQualityReport,
+    MEMORY_QUALITY_SUITE_VERSION,
 };
 pub use quota::{QuotaPolicy, QuotaUsage};
 pub use recall::{
