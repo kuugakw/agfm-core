@@ -1,0 +1,320 @@
+{
+  "direct_jsonl_append": {
+    "durable": {
+      "durable": true,
+      "median_of_round_mean_us": 7705.3635,
+      "median_of_round_ops_per_second": 129.7797307031654,
+      "rounds": 5
+    },
+    "flush_only": {
+      "durable": false,
+      "median_of_round_mean_us": 5344.8705,
+      "median_of_round_ops_per_second": 187.09527199957418,
+      "rounds": 5
+    },
+    "rounds_detail": [
+      {
+        "durable": true,
+        "max_us": 28348.3,
+        "mean_us": 18782.339,
+        "min_us": 13500.7,
+        "operations": 200,
+        "ops_per_second": 53.24150522466877,
+        "p50_us": 18558.6,
+        "p95_us": 22905.1,
+        "p99_us": 25442.5,
+        "round": 0,
+        "total_ms": 3756.4678
+      },
+      {
+        "durable": false,
+        "max_us": 22230.0,
+        "mean_us": 5344.8705,
+        "min_us": 1373.3,
+        "operations": 200,
+        "ops_per_second": 187.09527199957418,
+        "p50_us": 3638.4,
+        "p95_us": 18307.3,
+        "p99_us": 20302.3,
+        "round": 0,
+        "total_ms": 1068.9741
+      },
+      {
+        "durable": false,
+        "max_us": 35712.8,
+        "mean_us": 5674.985,
+        "min_us": 1372.4,
+        "operations": 200,
+        "ops_per_second": 176.21191950287093,
+        "p50_us": 3516.2,
+        "p95_us": 18478.6,
+        "p99_us": 20983.2,
+        "round": 1,
+        "total_ms": 1134.997
+      },
+      {
+        "durable": true,
+        "max_us": 21691.5,
+        "mean_us": 7660.282,
+        "min_us": 3880.8,
+        "operations": 200,
+        "ops_per_second": 130.54349696264444,
+        "p50_us": 6074.1,
+        "p95_us": 19492.4,
+        "p99_us": 21019.2,
+        "round": 1,
+        "total_ms": 1532.0564
+      },
+      {
+        "durable": true,
+        "max_us": 27723.8,
+        "mean_us": 7705.3635,
+        "min_us": 3428.9,
+        "operations": 200,
+        "ops_per_second": 129.7797307031654,
+        "p50_us": 5918.3,
+        "p95_us": 19380.0,
+        "p99_us": 24009.6,
+        "round": 2,
+        "total_ms": 1541.0727
+      },
+      {
+        "durable": false,
+        "max_us": 20922.9,
+        "mean_us": 5127.5945,
+        "min_us": 1223.5,
+        "operations": 200,
+        "ops_per_second": 195.02322190259,
+        "p50_us": 3492.0,
+        "p95_us": 17352.6,
+        "p99_us": 20121.1,
+        "round": 2,
+        "total_ms": 1025.5189
+      },
+      {
+        "durable": false,
+        "max_us": 25785.2,
+        "mean_us": 5117.042,
+        "min_us": 1297.5,
+        "operations": 200,
+        "ops_per_second": 195.42540397362382,
+        "p50_us": 3280.0,
+        "p95_us": 18051.6,
+        "p99_us": 23610.7,
+        "round": 3,
+        "total_ms": 1023.4084
+      },
+      {
+        "durable": true,
+        "max_us": 21175.4,
+        "mean_us": 7590.89,
+        "min_us": 3307.1,
+        "operations": 200,
+        "ops_per_second": 131.73685826036208,
+        "p50_us": 5906.0,
+        "p95_us": 18942.2,
+        "p99_us": 20471.0,
+        "round": 3,
+        "total_ms": 1518.178
+      },
+      {
+        "durable": true,
+        "max_us": 132071.3,
+        "mean_us": 8521.8345,
+        "min_us": 3410.1,
+        "operations": 200,
+        "ops_per_second": 117.34562552229805,
+        "p50_us": 5961.0,
+        "p95_us": 20479.8,
+        "p99_us": 23837.3,
+        "round": 4,
+        "total_ms": 1704.3669
+      },
+      {
+        "durable": false,
+        "max_us": 20722.5,
+        "mean_us": 5348.149,
+        "min_us": 1448.0,
+        "operations": 200,
+        "ops_per_second": 186.98057963605726,
+        "p50_us": 3610.5,
+        "p95_us": 16849.4,
+        "p99_us": 20176.1,
+        "round": 4,
+        "total_ms": 1069.6298
+      }
+    ]
+  },
+  "environment": {
+    "arch": "x86_64",
+    "logical_cpu_count": 20,
+    "note": "machine-specific observation, not a cross-device SLA; hub stage also includes atomic context-state sync in both modes",
+    "os": "windows",
+    "processor_identifier": "Intel64 Family 6 Model 191 Stepping 2, GenuineIntel",
+    "release_build": true,
+    "workspace_storage": "fresh directory under OS temp"
+  },
+  "generated_at": "2026-12-30T12:01:08.057621400+00:00",
+  "hub_stage_action": {
+    "durable": {
+      "durable": true,
+      "median_of_round_mean_us": 7513.01125,
+      "median_of_round_ops_per_second": 133.10242281348906,
+      "rounds": 5
+    },
+    "flush_only": {
+      "durable": false,
+      "median_of_round_mean_us": 5785.42625,
+      "median_of_round_ops_per_second": 172.8481112346735,
+      "rounds": 5
+    },
+    "rounds_detail": [
+      {
+        "durable": true,
+        "max_us": 11366.9,
+        "mean_us": 7709.50125,
+        "min_us": 6491.1,
+        "operations": 80,
+        "ops_per_second": 129.71007690024047,
+        "p50_us": 7411.9,
+        "p95_us": 9300.5,
+        "p99_us": 11366.9,
+        "round": 0,
+        "total_ms": 616.7601
+      },
+      {
+        "durable": false,
+        "max_us": 9736.3,
+        "mean_us": 5785.42625,
+        "min_us": 4207.5,
+        "operations": 80,
+        "ops_per_second": 172.8481112346735,
+        "p50_us": 5463.8,
+        "p95_us": 7894.0,
+        "p99_us": 9736.3,
+        "round": 0,
+        "total_ms": 462.8341
+      },
+      {
+        "durable": false,
+        "max_us": 8677.9,
+        "mean_us": 5673.07,
+        "min_us": 4178.6,
+        "operations": 80,
+        "ops_per_second": 176.27140155154086,
+        "p50_us": 5438.4,
+        "p95_us": 7533.3,
+        "p99_us": 8677.9,
+        "round": 1,
+        "total_ms": 453.8456
+      },
+      {
+        "durable": true,
+        "max_us": 11071.6,
+        "mean_us": 7162.555,
+        "min_us": 6166.6,
+        "operations": 80,
+        "ops_per_second": 139.614983759287,
+        "p50_us": 7026.6,
+        "p95_us": 8380.5,
+        "p99_us": 11071.6,
+        "round": 1,
+        "total_ms": 573.0044
+      },
+      {
+        "durable": true,
+        "max_us": 11605.8,
+        "mean_us": 7513.01125,
+        "min_us": 6247.2,
+        "operations": 80,
+        "ops_per_second": 133.10242281348906,
+        "p50_us": 7138.2,
+        "p95_us": 9929.1,
+        "p99_us": 11605.8,
+        "round": 2,
+        "total_ms": 601.0409
+      },
+      {
+        "durable": false,
+        "max_us": 224129.8,
+        "mean_us": 8743.98875,
+        "min_us": 3911.7,
+        "operations": 80,
+        "ops_per_second": 114.36428254782464,
+        "p50_us": 5753.7,
+        "p95_us": 8236.2,
+        "p99_us": 224129.8,
+        "round": 2,
+        "total_ms": 699.5191
+      },
+      {
+        "durable": false,
+        "max_us": 7842.3,
+        "mean_us": 5595.95375,
+        "min_us": 4329.2,
+        "operations": 80,
+        "ops_per_second": 178.7005476948411,
+        "p50_us": 5434.6,
+        "p95_us": 7318.8,
+        "p99_us": 7842.3,
+        "round": 3,
+        "total_ms": 447.6763
+      },
+      {
+        "durable": true,
+        "max_us": 12602.4,
+        "mean_us": 7682.74375,
+        "min_us": 6463.7,
+        "operations": 80,
+        "ops_per_second": 130.1618318325403,
+        "p50_us": 7253.0,
+        "p95_us": 9988.0,
+        "p99_us": 12602.4,
+        "round": 3,
+        "total_ms": 614.6195
+      },
+      {
+        "durable": true,
+        "max_us": 9438.0,
+        "mean_us": 7144.82625,
+        "min_us": 5917.4,
+        "operations": 80,
+        "ops_per_second": 139.96141613660654,
+        "p50_us": 7011.2,
+        "p95_us": 8311.9,
+        "p99_us": 9438.0,
+        "round": 4,
+        "total_ms": 571.5861
+      },
+      {
+        "durable": false,
+        "max_us": 10066.7,
+        "mean_us": 5987.44375,
+        "min_us": 4298.5,
+        "operations": 80,
+        "ops_per_second": 167.01618282426452,
+        "p50_us": 5720.3,
+        "p95_us": 8298.5,
+        "p99_us": 10066.7,
+        "round": 4,
+        "total_ms": 478.9955
+      }
+    ]
+  },
+  "method": {
+    "append_ops_per_mode_per_round": 200,
+    "order": "alternating durable/flush order across rounds; new temp directory per mode and round",
+    "rounds": 5,
+    "stage_ops_per_mode_per_round": 80,
+    "stats": "pXX uses nearest-rank ceil(n*p), one-based converted to zero-based; summary is the median of per-round values",
+    "warmup_append": 10,
+    "warmup_stage": 5
+  },
+  "ratios": {
+    "direct_durable_over_flush_only_mean_latency": 1.4416370798880909,
+    "direct_durable_over_flush_only_throughput": 0.693655854133293,
+    "hub_stage_durable_over_flush_only_mean_latency": 1.2986098042473533,
+    "hub_stage_durable_over_flush_only_throughput": 0.7700542508837586
+  },
+  "schema": "agfm-jsonl-sync-cost-v1"
+}

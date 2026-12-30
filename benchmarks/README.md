@@ -240,6 +240,30 @@ node scripts/process-kill-recovery.mjs --out=benchmarks/results/process-kill-rec
 不追写为已验证。故本报告证明了**进程崩溃后批事务可恢复、文件不会半截解析**，没有证明断电后已 flush 数据、rename 元数据、
 所有 JSONL、磁盘硬件或所有竞态都能不丢；也未做真实 OS 重启、断电或内核故障注入。
 
+## 逐条 JSONL 同步的实测代价
+
+[`results/jsonl-sync-cost.json`](results/jsonl-sync-cost.json) 是本机一次 release 构建观测；复现：
+
+```bash
+cargo build --release --locked --example jsonl_sync_bench
+target/release/examples/jsonl_sync_bench --out benchmarks/results/jsonl-sync-cost.json
+```
+
+环境：Windows x86_64、Intel64 Family 6 Model 191 Stepping 2、20 个逻辑 CPU、release 构建，workspace 在 OS 临时目录。
+5 轮交替顺序，直接追加每模式每轮 200 次（预热 10），Hub 流水每模式每轮 80 次（预热 5），每轮 / 模式用新临时目录；
+`sync_data` 与 flush-only 均逐条返回后才计下一次。数值是每轮均值的 5 轮中位数，不把最大值当典型值。
+
+| 操作 | flush-only 平均延迟 / 吞吐 | 默认逐条同步平均延迟 / 吞吐 | 同步带来的变化 |
+|---|---:|---:|---:|
+| 直接向已有 JSONL 追加一行 | 5.345 ms / 187.1 次每秒 | 7.705 ms / 129.8 次每秒 | 延迟约 **1.44 倍**，吞吐约 **69%** |
+| `MemoryHub::stage_action` | 5.785 ms / 172.8 次每秒 | 7.513 ms / 133.1 次每秒 | 延迟约 **1.30 倍**，吞吐约 **77%** |
+
+`stage_action` 在两种模式下都还包含上下文 JSON 的原子同步，所以它的差异不是纯 JSONL 开销；直接追加一行更接近纯 JSONL
+增量。再独立运行一次得到直接追加延迟倍数约 1.37、stage 约 1.32，方向和量级一致。原始结果保留每轮均值、p50 / p95 / p99 与最大值的明细；
+本机存在明显抖动（例如一次 flush-only stage 的最大值约 224 ms），这些数字**不是跨磁盘 SLA，也不是百万级负载或长期性能测试**。
+它们只量化新默认在当前机器上的成本：约几十次每秒量级下，为每条已确认流水增加稳定存储屏障会降低吞吐约四分之一到三分之一；
+吞吐敏感的宿主可显式关闭，但不能同时要求该模式提供掉电后已确认记录不丢的保证。
+
 ## 覆盖矩阵与未声称的保证
 
 | 范围 | 真实验证入口 | 本次状态 |
@@ -250,11 +274,12 @@ node scripts/process-kill-recovery.mjs --out=benchmarks/results/process-kill-rec
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入和进程锁等 | `cargo test --workspace --locked`（47 个测试目标，306 项） | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（48 个测试目标，307 项）；release 模式同样 307 项 | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。
 
-**本轮缺口审计：** [TEST_AUDIT.md](TEST_AUDIT.md) 记录了新增的 FFI 误用边界、真实 CLI `cleanup` 和跨 OS
-进程锁测试，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实 I/O 故障注入、Linux / macOS 分支、
-C 内存安全工具、升级矩阵、压力性能和非固定模型题集。没有 LLVM 行 / 分支覆盖率数字，不把“306 项通过”写成全面覆盖。
+**缺口审计：** [TEST_AUDIT.md](TEST_AUDIT.md) 记录了新增的 FFI 误用边界、真实 CLI `cleanup`、跨 OS
+进程锁、schema 3/4/6 旧形状迁移和逐条同步实测，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实 I/O 故障注入、
+Linux / macOS 分支、C 内存安全工具、跨历史二进制的完整升级矩阵、大规模长期性能和非固定模型题集。没有 LLVM 行 / 分支
+覆盖率数字，不把“307 项通过”写成全面覆盖。

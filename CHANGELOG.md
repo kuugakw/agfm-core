@@ -45,9 +45,16 @@
   `sync_data` 防的是已确认记录的 OS / 设备缓存丢写，不防硬件 / 文件系统失信；Windows 新建小时文件的目录项没有额外目录 fsync，
   本次也没有真实断电仪可验证；这些边界写入 `DESIGN.md` / `OPERATIONS.md`，不把默认加强说成绝对硬件保证。
 - 测试缺口审计（[`benchmarks/TEST_AUDIT.md`](benchmarks/TEST_AUDIT.md)）：补 FFI NULL / 非法 UTF-8 / 可选输出边界、
-  真实 CLI `cleanup` 归档幂等、父进程持有 `MemoryHub` 时另一 OS 进程被拒且释放后可写的测试。全套 **306 项**通过；同时明确
+  真实 CLI `cleanup` 归档幂等、父进程持有 `MemoryHub` 时另一 OS 进程被拒且释放后可写的测试。全套 **307 项**通过；同时明确
   仍未验证真实断电和存储栈、ENOSPC / 同步失败 / 中途权限变化、Linux / macOS、C 内存安全工具、所有旧版本升级矩阵、
-  百万级规模及默认逐条同步后的性能。未取得 LLVM 行 / 分支覆盖率工具，不报告百分比，也不以名称引用盘点替代执行覆盖。
+  百万级规模及跨磁盘 / 长期性能。未取得 LLVM 行 / 分支覆盖率工具，不报告百分比，也不以名称引用盘点替代执行覆盖。
+- 继续补迁移 / 性能证据：新增 `tests/legacy_upgrade_matrix.rs`，分别移除 schema 3 / 4 / 6 当时不存在的层与字段，
+  验证到 schema 7 后旧知识 / Episode 保留、缺省 `concepts` 和四个主张字段为空、可继续写并可重开、doctor 健康；结合已有
+  schema 1 / 2 / 5 夹具覆盖 1–6 的旧形状（没有跨历史二进制的完整升级矩阵）。release 模式同样 **48 个测试目标、307 项**
+  通过。新增非门禁 `examples/jsonl_sync_bench.rs` 与 `benchmarks/results/jsonl-sync-cost.json`：Windows / Intel 临时目录
+  release 5 轮交替，直接追加从 flush-only 5.345 ms / 187.1 次每秒变为 7.705 ms / 129.8 次每秒（延迟 1.44 倍），
+  `stage_action` 为 5.785 → 7.513 ms（1.30 倍，包含两种模式共有的上下文原子同步）；复跑约 1.37 / 1.32 倍。仅本机观测，
+  有抖动、非跨磁盘 SLA，也不是长期或百万级性能验证。
 
 ## agfm-core 0.11.0 — 2026-12-29 · 主张时间、确定性维护、质量基准与定向擦除
 
