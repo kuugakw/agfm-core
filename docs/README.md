@@ -19,6 +19,7 @@
 | 升级到 0.11.0：新能力、示例、边界与兼容 | **[0.11.0 发布说明](release-notes-agfm-core-v0.11.0.md)** |
 | 查 `agfm` 命令、参数、JSON 输出与退出码 | [CLI 参考](CLI.md) |
 | 从 Rust 嵌入：逐层行为、字段与 API | [使用手册](USAGE.md) |
+| 查准确的公开类型、方法签名、默认值与返回结构 | [Rust API 文档（docs.rs）](https://docs.rs/agfm-core) |
 | 非 Rust 宿主接入：JSON 信封、命令和错误码 | [协议参考](PROTOCOL.md) |
 | 配置、目录、持久化保证、体检、升级和门禁 | [运行与数据](OPERATIONS.md) |
 | 理解架构、取舍和不变量 | [设计说明](DESIGN.md) · [贡献指南](../CONTRIBUTING.md) |

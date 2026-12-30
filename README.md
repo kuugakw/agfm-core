@@ -5,6 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/release-0.11.0-blue.svg)](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.11.0)
 [![crates.io](https://img.shields.io/crates/v/agfm-core.svg)](https://crates.io/crates/agfm-core)
+[![docs.rs](https://docs.rs/agfm-core/badge.svg)](https://docs.rs/agfm-core)
 
 > 给**本地 / 离线 AI 应用与 Agent** 用的分层记忆内核：纯 Rust、纯文件（JSON / JSONL）、零网络依赖、无数据库。
 > 上下文有界，记忆跨会话保留；状态可快照恢复，知识可追溯与更正，模型自述默认未确认，高风险决策先过结构闸门。
@@ -132,6 +133,7 @@ agfm -w project_memory doctor
 | 系统地了解每一层：概念、常用 API、行为与边界 | [使用手册](docs/USAGE.md) |
 | 查 `agfm` 命令、参数、JSON 与退出码 | [CLI 参考](docs/CLI.md) |
 | 非 Rust 宿主 / 语言桥：JSON 命令和错误码 | [协议参考](docs/PROTOCOL.md) |
+| 查公开类型、方法签名、默认值与返回结构 | [Rust API 文档（docs.rs）](https://docs.rs/agfm-core) |
 | 看所有文档、发布历史和版本范围 | [文档索引](docs/README.md) |
 | 跑示例、参与开发、跑完整验证 | [示例说明](examples/README.md) · [贡献指南](CONTRIBUTING.md) |
 | 看每个版本改了什么 | [CHANGELOG](CHANGELOG.md) |

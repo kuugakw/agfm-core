@@ -57,8 +57,25 @@ CI 工作流在 `.github/workflows/tests.yml`。提交前检查 `git diff --chec
   参数、退出码、数据影响必须先运行验证。质量 / 性能示例注明它不能证明什么。
 - 修改后至少做相对链接、删除文档引用、重复 / 矛盾版本声明的搜索。`docs/README.md` 是唯一导航真相来源，不再为每个旧文档保留入口。
 
-## 发布边界
+## 发布流程（维护者）
 
 **只有维护者明确说“发”才可以发布。** 日常修复不推送发布 tag、不发布 crates.io、不创建 GitHub Release，也不要把“WIP 版本”写成已发布。
-得到明确发布指令后另行核对版本号 / lockfile、全量验证、迁移说明、协议与 FFI 版本、crates.io 与 GitHub Release，再推送并检查远端 refs。
-未得到指令时，本地提交和文档更新保持未发布状态。
+得到指令后按下面的顺序走；已经发布的版本不可覆盖，任一步失败都应停在失败点，先确认哪些外部副作用已完成，不能把旧版本号重新包装成同版。
+
+1. **定版本与状态**：确认 `Cargo.toml`、`protocol/Cargo.toml` 与 `Cargo.lock`；FFI 的 `0.1.0` 是独立 ABI 预览版本，协议仍是 `publish = false`。
+   把 README、文档索引、使用手册、CLI / 协议参考、运行文档、CHANGELOG 和发布说明里的预览 / 未发布口径改为实际版本与日期，
+   文件名用 `docs/release-notes-agfm-core-v<version>.md`。搜索残留的“未发布 / 仅本地源码 / 0.10 是当前版”等矛盾声明。
+2. **跑完整门禁**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+   `cargo test --workspace --locked`、`cargo run --example demo --locked` 与质量示例 `--json`；检查本地 Markdown 链接 / 锚点与 `git diff --check`。
+   测试数写入文档时必须来自这次实际输出，旧版本数字不能沿用。
+3. **检查发布物**：核对 `cargo package --list --locked -p agfm-core` 的文件范围与 `cargo publish -p agfm-core --dry-run --locked`。
+   根 crate 的打包范围不包含作为独立 workspace 成员的 `protocol/`；发布说明、许可证与 README 必须进包，`target/`、凭据、临时 workspace 不得进包。
+4. **提交并标记**：把版本与正式文档一起提交。annotated tag 名是 `agfm-core-v<version>`，它的 peeled commit 必须等于待发布提交。
+   先核对远端 main / tag 未被他人推进；得到发布授权后推送 main，再推该 tag。
+5. **发布不可逆包**：运行 `cargo publish -p agfm-core --locked`。只发布核心包；不要为了“顺手”发布标记为 `publish = false` 的协议 / FFI crate。
+   若 crates.io 已发出但 GitHub Release 失败，不要改号重发同一版本；继续完成或如实报告剩余步骤。
+6. **GitHub Release**：从同一 tag 创建非 draft、非 prerelease 的 Release，标题 / 正文用本次发布说明的事实，并链接对应文档；
+   不要用 main 当前文档替代该 tag 的说明。发布物默认是源码包与 crates.io 包，不要虚构附加二进制资产。
+7. **发布后核验**：从远端确认 main、tag 对象和 peeled commit；确认 crates.io 目标版本存在、未 yank，下载的实际 `.crate` checksum 与 API 一致；
+   在隔离目录 `cargo install agfm-core --version <version> --locked` 并运行 `agfm --version` / 新命令帮助；确认 GitHub Release 非草稿且为预期最新版本。
+   最后把远端校验结果和仍有残留的外部步骤写清楚。
