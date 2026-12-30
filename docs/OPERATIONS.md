@@ -93,6 +93,10 @@ fn open_configured() -> Result<MemoryHub, agfm_core::MemoryError> {
 - **显式退回纯 flush**：CLI `--no-sync-jsonl-writes`（环境变量 `AGFM_NO_SYNC_JSONL_WRITES=true`）或库
   `Config::with_sync_jsonl_writes(false)` 只执行 write + flush。进程崩溃通常仍保有 OS 页缓存，但真实掉电可能丢
   最后一个写回窗口内的记录；窗口由 OS 写回策略决定，不保证恰好一小时，也不应把它当成可靠存档。
+- **追加失败不一定是“没发生”**：staging 已写完整行但 `sync_data` 报错时返回 I/O 错误并丢弃该句柄，不暗中截断
+  （它可能已对读者可见）；下一次追加从文件实际行数恢复序号，因此调用方应按可能已写、用 `dedup_id` 对账，不能
+  把错误当成事务回滚。低层 `append_json_lines*` 在写入 / 最终同步失败时会关闭 append 句柄，再用普通写句柄截断
+  本次字节并同步；若截断或该同步也失败，返回组合错误且承认回滚不可靠。它只处理单文件，不是跨文件补偿。
 - **单写者**：每 workspace 一个操作系统级排他锁，同时只能一个句柄写；读缓存和内存索引由写入 / 删除失效。没有多写者协调。
 - **有限批事务**：`write_batch` 覆盖知识、Episode、图的写删，先把这些目录备份到 `.agfm-batch-tx`，失败回滚，重开按清单收尾。
   它不覆盖上下文、归档、快照、检查点、访问审计或其它层。

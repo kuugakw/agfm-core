@@ -173,3 +173,36 @@ fn cli_no_sync_jsonl_writes_is_an_explicit_opt_out_and_still_persists_staging() 
         "opt out keeps normal flush persistence"
     );
 }
+
+#[test]
+fn cli_no_sync_environment_variable_is_honored_without_changing_the_log_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().to_string_lossy().into_owned();
+    let staged = Command::new(env!("CARGO_BIN_EXE_agfm"))
+        .env("AGFM_NO_SYNC_JSONL_WRITES", "true")
+        .args([
+            "-w",
+            &workspace,
+            "--json",
+            "stage",
+            "state",
+            "environment opt out is recorded normally",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        staged.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&staged.stderr)
+    );
+    assert_eq!(
+        json(&staged)["content"],
+        "environment opt out is recorded normally"
+    );
+    let records = json(&agfm(&workspace, &["--json", "log", "--limit", "10"]));
+    assert_eq!(records.as_array().unwrap().len(), 1);
+    assert_eq!(
+        records[0]["content"],
+        "environment opt out is recorded normally"
+    );
+}

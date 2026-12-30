@@ -274,12 +274,12 @@ target/release/examples/jsonl_sync_bench --out benchmarks/results/jsonl-sync-cos
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（48 个测试目标，307 项）；release 模式同样 307 项 | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（48 个测试目标，311 项）；release 模式同样 311 项 | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。
 
 **缺口审计：** [TEST_AUDIT.md](TEST_AUDIT.md) 记录了新增的 FFI 误用边界、真实 CLI `cleanup`、跨 OS
-进程锁、schema 3/4/6 旧形状迁移和逐条同步实测，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实 I/O 故障注入、
+进程锁、schema 3/4/6 旧形状迁移、同步失败 / 只读文件回归和逐条同步实测，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实磁盘满 / 内核 I/O 故障、
 Linux / macOS 分支、C 内存安全工具、跨历史二进制的完整升级矩阵、大规模长期性能和非固定模型题集。没有 LLVM 行 / 分支
-覆盖率数字，不把“307 项通过”写成全面覆盖。
+覆盖率数字，不把“311 项通过”写成全面覆盖。

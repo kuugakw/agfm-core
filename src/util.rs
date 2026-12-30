@@ -1,6 +1,6 @@
 //! 纯工具函数：时间戳、去重 ID、token 估算、文件名脱敏、原子写入。
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -314,6 +314,17 @@ pub fn append_json_lines_durable(path: &Path, lines: &[String]) -> Result<()> {
 }
 
 fn append_json_lines_mode(path: &Path, lines: &[String], sync_data: bool) -> Result<()> {
+    if sync_data {
+        append_json_lines_with_finalizer(path, lines, |file| file.sync_data())
+    } else {
+        append_json_lines_with_finalizer(path, lines, |_| Ok(()))
+    }
+}
+
+fn append_json_lines_with_finalizer<F>(path: &Path, lines: &[String], finalize: F) -> Result<()>
+where
+    F: FnOnce(&mut File) -> std::io::Result<()>,
+{
     if lines.is_empty() {
         return Ok(());
     }
@@ -331,17 +342,20 @@ fn append_json_lines_mode(path: &Path, lines: &[String], sync_data: bool) -> Res
     let write_result = file
         .write_all(buffer.as_bytes())
         .and_then(|_| file.flush())
-        .and_then(|_| if sync_data { file.sync_data() } else { Ok(()) });
+        .and_then(|_| finalize(&mut file));
     if let Err(err) = write_result {
         // 追加失败时截断本次已经写入的字节，避免留下半行 / 重复前缀让后续重试读到坏数据。
-        return match file.set_len(start_len) {
-            Ok(()) => {
-                let _ = file.sync_all();
-                Err(err.into())
-            }
+        // Windows 的 append 句柄没有截断所需的写权限；必须先关闭，再用普通写句柄回滚。
+        drop(file);
+        let rollback = OpenOptions::new().write(true).open(path).and_then(|file| {
+            file.set_len(start_len)?;
+            file.sync_all()
+        });
+        return match rollback {
+            Ok(()) => Err(err.into()),
             Err(rollback_err) => Err(std::io::Error::new(
                 err.kind(),
-                format!("追加 {path:?} 失败（{err}），且回滚到原长度失败（{rollback_err}）"),
+                format!("追加 {path:?} 失败（{err}），且回滚到原长度并同步失败（{rollback_err}）"),
             )
             .into()),
         };
@@ -494,6 +508,52 @@ mod tests {
         append_json_lines_durable(&path, &["{\"second\":2}".to_string()]).unwrap();
         let reopened = fs::read_to_string(&path).unwrap();
         assert_eq!(reopened, "{\"first\":1}\n{\"second\":2}\n");
+    }
+
+    #[test]
+    fn failed_sync_finalizer_rolls_back_the_attempt_and_returns_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("durable.jsonl");
+        fs::write(&path, b"{\"old\":1}\n").unwrap();
+        let err =
+            append_json_lines_with_finalizer(&path, &["{\"unconfirmed\":2}".to_string()], |_| {
+                Err(std::io::Error::other("injected sync_data failure"))
+            })
+            .unwrap_err();
+        assert!(matches!(err, MemoryError::Io(_)), "{err:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"{\"old\":1}\n");
+
+        // The handle and bytes are still usable after a failed finalizer and rollback.
+        append_json_lines_durable(&path, &["{\"confirmed\":3}".to_string()]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\"old\":1}\n{\"confirmed\":3}\n"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn read_only_file_rejects_append_without_mutating_then_works_after_permission_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("durable.jsonl");
+        fs::write(&path, b"{\"old\":1}\n").unwrap();
+        let original_permissions = fs::metadata(&path).unwrap().permissions();
+        let mut permissions = original_permissions.clone();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).unwrap();
+
+        let err = append_json_lines_durable(&path, &["{\"blocked\":2}".to_string()]).unwrap_err();
+        // Restore the original permissions, not just a default readonly=false, to keep any
+        // platform-specific ACL bits intact and satisfy the lint against broadening access.
+        fs::set_permissions(&path, original_permissions).unwrap();
+        assert!(matches!(err, MemoryError::Io(_)), "{err:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"{\"old\":1}\n");
+
+        append_json_lines_durable(&path, &["{\"allowed\":3}".to_string()]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\"old\":1}\n{\"allowed\":3}\n"
+        );
     }
 
     #[test]

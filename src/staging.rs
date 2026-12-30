@@ -147,6 +147,8 @@ pub struct StagingLog {
     last_append: Option<LastAppend>,
     #[cfg(test)]
     fail_next_rollback: bool,
+    #[cfg(test)]
+    fail_next_sync_data: bool,
 }
 
 impl StagingLog {
@@ -178,6 +180,8 @@ impl StagingLog {
             last_append: None,
             #[cfg(test)]
             fail_next_rollback: false,
+            #[cfg(test)]
+            fail_next_sync_data: false,
         })
     }
 
@@ -302,6 +306,8 @@ impl StagingLog {
         let mut line = serde_json::to_string(&record)?;
         line.push('\n');
         let sync_jsonl_writes = self.sync_jsonl_writes;
+        #[cfg(test)]
+        let fail_next_sync_data = std::mem::take(&mut self.fail_next_sync_data);
         let write_result = {
             let open = self.current.as_mut().expect("ensure_open 之后一定存在");
             let written = open
@@ -310,6 +316,10 @@ impl StagingLog {
                 .and_then(|_| open.file.flush());
             written.and_then(|_| {
                 if sync_jsonl_writes {
+                    #[cfg(test)]
+                    if fail_next_sync_data {
+                        return Err(std::io::Error::other("injected sync_data failure"));
+                    }
                     open.file.sync_data()
                 } else {
                     Ok(())
@@ -370,6 +380,11 @@ impl StagingLog {
     #[cfg(test)]
     pub(crate) fn fail_next_rollback_for_test(&mut self) {
         self.fail_next_rollback = true;
+    }
+
+    #[cfg(test)]
+    fn fail_next_sync_for_test(&mut self) {
+        self.fail_next_sync_data = true;
     }
 
     /// 追加一条流水记录到当前小时的临时文件。
@@ -696,5 +711,71 @@ mod tests {
         )
         .unwrap();
         assert_eq!(log.read_all().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn sync_failure_is_reported_and_next_append_resumes_after_the_complete_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = StagingLog::new(dir.path(), 1).unwrap();
+        let first = log
+            .append(
+                "before sync failure",
+                CoarseType::Action,
+                "test",
+                VerifyStatus::Pending,
+                RiskLevel::Low,
+                None,
+            )
+            .unwrap();
+        log.fail_next_sync_for_test();
+        let err = log
+            .append(
+                "written but synchronization reported failure",
+                CoarseType::Action,
+                "test",
+                VerifyStatus::Pending,
+                RiskLevel::Low,
+                None,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(&err, MemoryError::Io(error) if error.to_string().contains("injected sync_data failure")),
+            "{err:?}"
+        );
+        assert!(
+            log.current_file_path().is_none(),
+            "failed handle must be discarded"
+        );
+
+        // A post-write sync failure is ambiguous: the full line may already be visible.
+        // Do not silently drop or duplicate it; recover the next index from the file.
+        let before_resume = log.scan().unwrap();
+        assert_eq!(before_resume.records.len(), 2);
+        assert!(before_resume.corrupt.is_empty());
+        let next = log
+            .append(
+                "after sync failure",
+                CoarseType::Action,
+                "test",
+                VerifyStatus::Pending,
+                RiskLevel::Low,
+                None,
+            )
+            .unwrap();
+        assert_eq!(next.entry_index, first.entry_index + 2);
+        assert_ne!(next.dedup_id, first.dedup_id);
+        drop(log);
+
+        let reopened = StagingLog::new(dir.path(), 1).unwrap();
+        let scan = reopened.scan().unwrap();
+        assert!(scan.corrupt.is_empty());
+        assert_eq!(scan.records.len(), 3);
+        assert_eq!(scan.records[0].content, "before sync failure");
+        assert_eq!(
+            scan.records[1].content,
+            "written but synchronization reported failure"
+        );
+        assert_eq!(scan.records[2].content, "after sync failure");
+        assert_eq!(scan.records[2].entry_index, next.entry_index);
     }
 }
