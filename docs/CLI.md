@@ -15,11 +15,16 @@ agfm [GLOBAL OPTIONS] <COMMAND> [ARGS]
   -w, --workspace <DIR>    数据目录；默认 agfm_core_data；也可用 AGFM_WORKSPACE
       --json               成功输出为 JSON；运行错误输出 {"ok":false,"error":"..."}
       --token <TOKEN>      受限能力令牌；也可用 AGFM_TOKEN
+      --context-max-tokens N       本次打开的活动窗口估算上限；也可用 AGFM_CONTEXT_MAX_TOKENS
+      --context-eviction-ratio R   本次打开超限时一次淘汰最旧内容的比例 (0,1]；也可用 AGFM_CONTEXT_EVICTION_RATIO
   -h, --help · -V, --version
 ```
 
 - 全局选项可写在子命令前后。大多数 `--json` 输出的是领域对象本身（例如检索是数组），不是统一信封；协议信封只属于 `agfm-core-protocol`。
 - `--token` 只能用于知识、Episode 和图相关命令；宿主管理命令拒绝令牌。错误时退出码通常为 1；JSON 模式也会把错误写到 stdout 的 JSON。
+- `--context-max-tokens` / `--context-eviction-ratio` 是本地源码新增的窗口覆盖选项，分别对应 `Config::with_context_max_tokens` /
+  `with_context_eviction_ratio`。它们只在本次 `agfm` 进程打开 workspace 时生效，不写回默认配置；同一 workspace 的连续命令必须传同一组覆盖值。
+  默认仍为 128000 / 0.5。要把 CLI 当成真实模型的宿主时，须把窗口设到模型预算以内；这两个选项不改变快照精确恢复可暂时超限的语义。
 - `--state`、`--metadata`、`--details` 等 JSON 参数可传字面量，也可用 `@文件` 从文件读取。状态、元数据都应是 JSON 对象。
 
 | 退出码 | 含义 |

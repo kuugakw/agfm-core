@@ -87,3 +87,38 @@ node scripts/real-model-loop.mjs --suite=dialogue --chat-base=http://127.0.0.1:8
 第 2 轮证据没有旧版 v1，第 3 轮没有新版 v2；模型两次正确区分“现在是周四、调整前是周三”。
 报告保留每轮完整回答、证据与 token 用量。该场景只证明这条写入→取代→当前/历史召回→模型作答链能运行，
 不证明模型能自动决定何时 supersede，也不覆盖时间区间之外的所有时序边界。
+
+## 无限续聊：自动淘汰、流水取回、清空快照与恢复
+
+[`results/qwen4-2.000bpw-continuation.json`](results/qwen4-2.000bpw-continuation.json) 使用 Core 的 `stage` / `ContextWindow` /
+`context clear` / `snapshot restore`，不再走 knowledge 或 `recall_evidence`。复现：
+
+```bash
+node scripts/real-model-continuation.mjs --chat-base=http://127.0.0.1:8080 --chat-model=qwen4 \
+  --context-max-tokens=360 --eviction-ratio=0.5 \
+  --out=benchmarks/results/qwen4-2.000bpw-continuation.json
+```
+
+模型每次只收到系统规则与 Core 当前活动窗口，**不发送任何聊天历史数组，也没有使用 session**。每轮 user 原文和 assistant 回答都经
+`stage state --source user|assistant` 写入 Core；助手答案来自真实 qwen4。场景先告知合成暗号 `AMBER-7391`，随后用十八个仅要求确认
+“收到N”的轮次推动窗口滚动。这一轮观测全部 14 项检查通过：
+
+1. 淘汰前窗口用量到 **354/360**，条目 37；把第 19 轮助手回答写回时自动淘汰最旧部分，降到 **177/360**、19 条。此时
+   `context show` 已无暗号；仅向模型提供该窗口，它回答“不知道”，没有靠隐藏的聊天历史说出旧内容。
+2. 完整 staging 仍可经 Core `log` 读回 **38 条**记录，第一条用户发言逐字等于最初输入。`archive` 将这 38 条归档，
+   `skipped=0 / failed=0`，归档 JSONL 中也实际含暗号。恢复步骤使用的是 Core 从 staging 读回的旧记录；归档副本只做了落盘核对，
+   没有调用专门的归档语义检索（Core 当前也没有这种检索 API）。
+3. 宿主把该旧记录经 `context add --source history-recall` 放回窗口；真实 prompt 此时 534 tokens，模型答出 `AMBER-7391`。
+   这是宿主显式挑选并重注历史，不是 Core 自动找出旧话，也不是模型自动从无限历史中搜索。
+4. `context clear` 清空前有 **266 tokens / 23 条**；默认生成 `before_context_clear_*` 快照，清后为 0 / 0。只给空窗口加新问题，
+   qwen4 回答“不知道”。`snapshot restore` 后 token / 条目 / 原文与清空前逐项完全相等，暗号回到窗口；新进程再把同一问题 stage 进去，
+   模型答出 `AMBER-7391`。
+5. 恢复后继续一轮新对话，模型答“继续正常”。共 **24 次模型调用**、**189 次独立 Core CLI 调用**；每次 CLI 调用都重新打开磁盘 workspace，
+   所以覆盖了 Core 宿主进程重启后的状态恢复。没有重启 qwen4 服务、操作系统或磁盘。
+
+预算：Core 窗口显式设为 360 估算 tokens，24 次实际请求中 Core 的峰值观测是 **354**，全部不超过上限。真实模型侧最大 prompt 为
+**719 tokens**，`max_tokens=96`，最坏总计 815，远低于本次 Basalt 服务 `max_context=32768`；这里 Core 估算只用于活动窗口，实际模型
+用量由服务返回的 `usage.prompt_tokens` 核对。延迟和 token 总量仅属本次本机观测，不用于性能比较。
+
+保证边界：这是有界热点窗口 + 完整落盘流水 + 显式恢复的续聊验收，不是“任意长提示”。Core 不自动从全部旧流水选回相关内容，
+宿主需检索 / 选取 / 重注或提炼知识；`restore_snapshot` 是整体替换，不是增量合并；默认 staging 清理策略和磁盘寿命仍由宿主运维。

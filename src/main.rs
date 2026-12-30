@@ -42,6 +42,14 @@ struct Cli {
     #[arg(long, global = true, env = "AGFM_TOKEN", hide_env_values = true)]
     token: Option<String>,
 
+    /// 本次打开的活动上下文窗口上限（token 估算值）；覆盖默认 128000，不持久化配置
+    #[arg(long, global = true, env = "AGFM_CONTEXT_MAX_TOKENS")]
+    context_max_tokens: Option<usize>,
+
+    /// 本次打开的上下文超限时一次淘汰最旧内容的比例，取值 (0, 1]；覆盖默认 0.5，不持久化配置
+    #[arg(long, global = true, env = "AGFM_CONTEXT_EVICTION_RATIO")]
+    context_eviction_ratio: Option<f64>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -1168,6 +1176,8 @@ fn run(cli: Cli) -> CliResult {
         workspace,
         json: as_json,
         token,
+        context_max_tokens,
+        context_eviction_ratio,
         command,
     } = cli;
 
@@ -1257,11 +1267,24 @@ fn run(cli: Cli) -> CliResult {
             ))));
         }
     };
-    let opened = match admission_limit {
-        Some(limit) => MemoryHub::with_config(
-            Config::new(workspace.clone()).with_workspace_admission_bytes(limit),
-        ),
-        None => MemoryHub::open(&workspace),
+    let mut config = Config::new(workspace.clone());
+    let mut has_override = false;
+    if let Some(limit) = admission_limit {
+        config = config.with_workspace_admission_bytes(limit);
+        has_override = true;
+    }
+    if let Some(limit) = context_max_tokens {
+        config = config.with_context_max_tokens(limit);
+        has_override = true;
+    }
+    if let Some(ratio) = context_eviction_ratio {
+        config = config.with_context_eviction_ratio(ratio);
+        has_override = true;
+    }
+    let opened = if has_override {
+        MemoryHub::with_config(config)
+    } else {
+        MemoryHub::open(&workspace)
     };
     let mut hub = match opened {
         Ok(hub) => hub,

@@ -62,6 +62,11 @@ fn example() -> Result<(), agfm_core::MemoryError> {
 tokenizer。每次变更原子写入 `context_state.json`。`clear_context(None)` 默认先创建 `before_context_clear` 快照再清空，可显式关闭。
 上下文是宿主的提示窗口，不是知识库；不要把长期事实只放在这里。
 
+本地源码还给 CLI 的全局参数增加了 `--context-max-tokens` / `--context-eviction-ratio`（环境变量 `AGFM_CONTEXT_MAX_TOKENS` /
+`AGFM_CONTEXT_EVICTION_RATIO`）：只覆盖本次打开窗口的两个 `Config` 值，不持久化成 workspace 默认，缺省保持 128000 / 0.5。
+真实模型宿主必须自行把窗口限制到服务预算内并留出系统提示 / 输出余量；Core 的 token 是正文估算，不是 Qwen 的真实 tokenizer。
+无条件把这两个值改小不是扩容或长期存储方案；完整历史仍依赖 `stage_*`、归档或快照。
+
 <a id="snapshots"></a>
 ### snapshots：精确回到一个小状态
 
