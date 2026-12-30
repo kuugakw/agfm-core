@@ -1,0 +1,270 @@
+{
+  "schema": "agfm-real-model-dialogue-v1",
+  "when": "2026-12-30T10:43:23.462Z",
+  "model": "qwen4",
+  "options": {
+    "agfm": "agfm.exe",
+    "chatBase": "http://127.0.0.1:8080",
+    "chatModel": "qwen4",
+    "suite": "dialogue",
+    "modes": [
+      "retrieved"
+    ],
+    "minTrust": 1,
+    "topK": 5,
+    "tokenBudget": 1200,
+    "maxTokens": 256,
+    "timeoutMs": 180000,
+    "out": "benchmarks/results/qwen4-2.000bpw-dialogue.json",
+    "keepWorkspace": false
+  },
+  "protocol": "Each call carries only system instructions, the current AGFM evidence pack and this question. No prior user or assistant messages are sent. The host writes the two user facts and the explicit superseding claim.",
+  "rows": [
+    {
+      "turn": 1,
+      "question": "项目的代号是什么？发布窗口是每周几的几点？",
+      "asOf": null,
+      "answer": "项目的代号是**赤鸮**。发布窗口是**每周三21:00**。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 254,
+        "completion_tokens": 21,
+        "total_tokens": 275,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 2435,
+      "pack": {
+        "query": "项目的代号是什么？发布窗口是每周几的几点？",
+        "token_budget": 1200,
+        "used_tokens": 10,
+        "remaining_tokens": 1190,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 4,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 2,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "发布窗口是每周三21:00。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "dialogue-window-v1"
+            },
+            "token_estimate": 6,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.5,
+              "recency": 0.5,
+              "total": 0.875
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "项目代号是赤鸮。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "dialogue-codename"
+            },
+            "token_estimate": 4,
+            "score": {
+              "raw_relevance": 0.125,
+              "relevance": 0.9166666666666667,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.5,
+              "recency": 0.5,
+              "total": 0.8208333333333334
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "turn": 2,
+      "question": "现在最新的发布窗口是每周几的几点？",
+      "asOf": null,
+      "answer": "## 结论\n\n最新的发布窗口是**每周四 22:00**。\n\n## 依据\n\n根据记忆证据，发布窗口已从下周起改为每周四 22:00。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 255,
+        "completion_tokens": 43,
+        "total_tokens": 298,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1826,
+      "pack": {
+        "query": "现在最新的发布窗口是每周几的几点？",
+        "token_budget": 1200,
+        "used_tokens": 14,
+        "remaining_tokens": 1186,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 4,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 2,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "发布窗口从下周起改为每周四22:00。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "dialogue-window-v2"
+            },
+            "token_estimate": 10,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.5,
+              "recency": 0.5,
+              "total": 0.875
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "项目代号是赤鸮。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "dialogue-codename"
+            },
+            "token_estimate": 4,
+            "score": {
+              "raw_relevance": 0.125,
+              "relevance": 0.9166666666666667,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.5,
+              "recency": 0.5,
+              "total": 0.8208333333333334
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "turn": 3,
+      "question": "在窗口调整之前，原来的发布窗口是每周几的几点？",
+      "asOf": 15,
+      "answer": "根据记忆证据，原来的发布窗口是**每周三21:00**。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 256,
+        "completion_tokens": 18,
+        "total_tokens": 274,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1217,
+      "pack": {
+        "query": "在窗口调整之前，原来的发布窗口是每周几的几点？",
+        "token_budget": 1200,
+        "used_tokens": 10,
+        "remaining_tokens": 1190,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 4,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 2,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "发布窗口是每周三21:00。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "dialogue-window-v1"
+            },
+            "token_estimate": 6,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.5,
+              "recency": 0.5,
+              "total": 0.875
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "项目代号是赤鸮。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "dialogue-codename"
+            },
+            "token_estimate": 4,
+            "score": {
+              "raw_relevance": 0.125,
+              "relevance": 0.9166666666666667,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.5,
+              "recency": 0.5,
+              "total": 0.8208333333333334
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

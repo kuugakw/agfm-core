@@ -1,0 +1,2509 @@
+{
+  "schema": "agfm-real-model-loop-result-v1",
+  "corpusSchema": "agfm-real-model-qa-v1",
+  "when": "2026-12-30T10:34:37.169Z",
+  "model": "qwen4",
+  "options": {
+    "agfm": "agfm.exe",
+    "chatBase": "http://127.0.0.1:8080",
+    "chatModel": "qwen4",
+    "modes": [
+      "retrieved"
+    ],
+    "minTrust": 1,
+    "topK": 5,
+    "tokenBudget": 1200,
+    "maxTokens": 256,
+    "timeoutMs": 180000,
+    "out": "benchmarks/results/qwen4-2.000bpw-min-trust-1.0.json",
+    "keepWorkspace": false
+  },
+  "summary": {
+    "retrieved": {
+      "total": 20,
+      "correct": 19,
+      "unknown": 0,
+      "hits": 20,
+      "correctWhenHit": 19,
+      "accuracyWhenHit": 0.95,
+      "promptTokens": 6883,
+      "completionTokens": 1061,
+      "avgMs": 3970,
+      "evidenceTokensReportedByAgfm": 1402
+    }
+  },
+  "rows": [
+    {
+      "id": "q-port-exact",
+      "kind": "exact",
+      "target": "k_port_fixed",
+      "mode": "retrieved",
+      "question": "服务端口 8081",
+      "answer": "## 结论\n\n本地 llama-server 的服务端口固定为 **8081**，仅绑定 `127.0.0.1`，重启后端口不变。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 278,
+        "completion_tokens": 39,
+        "total_tokens": 317,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 6253,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "服务端口 8081",
+        "token_budget": 1200,
+        "used_tokens": 40,
+        "remaining_tokens": 1160,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 4,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 2,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 的服务端口固定为 8081，只绑定 127.0.0.1，重启后端口不变。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_port_fixed"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_mcp_auth"
+            },
+            "token_estimate": 19,
+            "score": {
+              "raw_relevance": 0.1,
+              "relevance": 0.7333333333333334,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7216666666666668
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-cleanup-exact",
+      "kind": "exact",
+      "target": "k_cleanup_archive",
+      "mode": "retrieved",
+      "question": "上下文清理 存档",
+      "answer": "## 上下文清理与存档机制\n\n根据记忆证据：\n\n**上下文清理的流程是：**\n\n1. **先存档** — 将整轮对话压缩成存档（archive）。\n2. **再清理** — 从上下文中清除已压缩的内容。\n3. **可恢复** — 被清出的内容可以通过 `restore` 操作调回。\n\n简言之，清理不是丢弃，而是\"先压成存档、再移出上下文\"，且存档内容支持还原。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 323,
+        "completion_tokens": 104,
+        "total_tokens": 427,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 10205,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "上下文清理 存档",
+        "token_budget": 1200,
+        "used_tokens": 64,
+        "remaining_tokens": 1136,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 6,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 3,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cleanup_archive"
+            },
+            "token_estimate": 23,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.08204334365325078,
+              "relevance": 0.6016511867905058,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6360732714138289
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "写入知识库前会脱敏 GitHub token、API key 和 Authorization 头，明文不落盘。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_redact_tokens"
+            },
+            "token_estimate": 20,
+            "score": {
+              "raw_relevance": 0.060833333333333336,
+              "relevance": 0.4461111111111112,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5349722222222224
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-redact-exact",
+      "kind": "exact",
+      "target": "k_redact_tokens",
+      "mode": "retrieved",
+      "question": "GitHub token 脱敏",
+      "answer": "**结论：** 写入知识库前会对 GitHub token 进行脱敏处理，明文不会落盘。\n\n**依据：** 知识库在写入前会脱敏 GitHub token、API key 和 Authorization 头，确保明文不落盘。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 214,
+        "completion_tokens": 50,
+        "total_tokens": 264,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 5262,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "GitHub token 脱敏",
+        "token_budget": 1200,
+        "used_tokens": 20,
+        "remaining_tokens": 1180,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 2,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "写入知识库前会脱敏 GitHub token、API key 和 Authorization 头，明文不落盘。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_redact_tokens"
+            },
+            "token_estimate": 20,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-sqlite-exact",
+      "kind": "exact",
+      "target": "k_sqlite_mirror",
+      "mode": "retrieved",
+      "question": "SQLite 镜像",
+      "answer": "根据记忆证据，关于 SQLite 镜像的定义如下：\n\n*   **定位**：SQLite 只是**可选的镜像与查询视图**，并非唯一的数据源。\n*   **默认存储**：知识默认存储在 JSON 文件中。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 213,
+        "completion_tokens": 51,
+        "total_tokens": 264,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 9905,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "SQLite 镜像",
+        "token_budget": 1200,
+        "used_tokens": 21,
+        "remaining_tokens": 1179,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 2,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-engine-exact",
+      "kind": "exact",
+      "target": "k_engine_loopback",
+      "mode": "retrieved",
+      "question": "llama-server 绑定 127.0.0.1",
+      "answer": "是的，本地 llama-server 只绑定 127.0.0.1，且端口固定为 8081，重启后不变。通过 extraArgs 也无法修改 host 或 port。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 293,
+        "completion_tokens": 45,
+        "total_tokens": 338,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 5800,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "llama-server 绑定 127.0.0.1",
+        "token_budget": 1200,
+        "used_tokens": 39,
+        "remaining_tokens": 1161,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 4,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 2,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 只绑定 127.0.0.1，extraArgs 也不能改 host 或 port。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_engine_loopback"
+            },
+            "token_estimate": 18,
+            "score": {
+              "raw_relevance": 0.13257575757575757,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 的服务端口固定为 8081，只绑定 127.0.0.1，重启后端口不变。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_port_fixed"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.12878787878787878,
+              "relevance": 0.9714285714285714,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.8764285714285714
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-conflict-exact",
+      "kind": "exact",
+      "target": "k_conflict_confirm",
+      "mode": "retrieved",
+      "question": "冲突 确认 previous_text",
+      "answer": "根据记忆证据，当新知识与已有知识冲突时，流程如下：\n\n1. **先询问用户**确认是否覆盖旧值；\n2. **确认后才覆盖**旧值；\n3. 在 `changes` 里保留 **`previous_text`**（即旧值原文）。\n\n简言之：`previous_text` 是冲突确认覆盖时，记录在 `changes` 中的旧值备份字段。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 373,
+        "completion_tokens": 91,
+        "total_tokens": 464,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 9525,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "冲突 确认 previous_text",
+        "token_budget": 1200,
+        "used_tokens": 86,
+        "remaining_tokens": 1114,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 8,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 4,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_conflict_confirm"
+            },
+            "token_estimate": 25,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_mcp_auth"
+            },
+            "token_estimate": 19,
+            "score": {
+              "raw_relevance": 0.08333333333333334,
+              "relevance": 0.6111111111111113,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6422222222222225
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cross_private"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.07323232323232323,
+              "relevance": 0.5370370370370371,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5940740740740742
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.07261904761904761,
+              "relevance": 0.5325396825396825,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5911507936507937
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-mcp-exact",
+      "kind": "exact",
+      "target": "k_mcp_auth",
+      "mode": "retrieved",
+      "question": "MCP Bearer 令牌",
+      "answer": "根据记忆证据，关于 MCP Bearer 令牌的规则如下：\n\n1. **默认状态**：MCP 出口默认是关闭的。\n2. **开启要求**：开启后，所有请求必须携带 `Authorization: Bearer <令牌>` 头部进行鉴权。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 214,
+        "completion_tokens": 61,
+        "total_tokens": 275,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 2043,
+      "judge": {
+        "correct": false,
+        "missing": [
+          [
+            "默认关闭|默认不开启|不是默认开启"
+          ]
+        ],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "MCP Bearer 令牌",
+        "token_budget": 1200,
+        "used_tokens": 19,
+        "remaining_tokens": 1181,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 2,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_mcp_auth"
+            },
+            "token_estimate": 19,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-restore-exact",
+      "kind": "exact",
+      "target": "k_restore_tail",
+      "mode": "retrieved",
+      "question": "restore 预算 尾部",
+      "answer": "**结论：** restore 按 `restoreMaxChars` 预算从尾部取最近的轮次，分批恢复，而非整份注入。\n\n**依据：** 证据1明确说明 restore 的机制是按 `restoreMaxChars` 预算从尾部取最近的轮次，分批恢复。结合证据2，上下文清理时会将整轮压成存档并从上下文中清出，之后可通过 restore 调回这些存档内容。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 271,
+        "completion_tokens": 89,
+        "total_tokens": 360,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 4410,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "restore 预算 尾部",
+        "token_budget": 1200,
+        "used_tokens": 44,
+        "remaining_tokens": 1156,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 4,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 2,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "restore 不整份注入：按 restoreMaxChars 预算从尾部取最近的轮次，分批恢复。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_restore_tail"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cleanup_archive"
+            },
+            "token_estimate": 23,
+            "score": {
+              "raw_relevance": 0.09215686274509804,
+              "relevance": 0.6758169934640523,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6842810457516341
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-conflict-para",
+      "kind": "paraphrase",
+      "target": "k_conflict_confirm",
+      "mode": "retrieved",
+      "question": "旧值被替换前会不会先问我",
+      "answer": "会先问你。当新知识与已有知识冲突时，系统会先询问你确认，确认后才覆盖旧值，并在 `changes` 里保留 `previous_text`。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 439,
+        "completion_tokens": 38,
+        "total_tokens": 477,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 2460,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "旧值被替换前会不会先问我",
+        "token_budget": 1200,
+        "used_tokens": 107,
+        "remaining_tokens": 1093,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 16,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 6,
+        "omitted_duplicates": 5,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_conflict_confirm"
+            },
+            "token_estimate": 25,
+            "score": {
+              "raw_relevance": 0.11904761904761904,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "passage",
+            "text": "写入知识库前会脱敏 GitHub token、API key 和 Authorization 头，明文不落盘。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_redact_tokens",
+              "byte_start": 0,
+              "byte_end": 93
+            },
+            "token_estimate": 20,
+            "score": {
+              "raw_relevance": 13.698678020548352,
+              "relevance": 0.9844696077782739,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.884905245055878
+            },
+            "reasons": [
+              "passage_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cleanup_archive"
+            },
+            "token_estimate": 23,
+            "score": {
+              "raw_relevance": 0.09583333333333333,
+              "relevance": 0.8049999999999999,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.76825
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cross_private"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.06628787878787878,
+              "relevance": 0.5568181818181818,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6069318181818183
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 只绑定 127.0.0.1，extraArgs 也不能改 host 或 port。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_engine_loopback"
+            },
+            "token_estimate": 18,
+            "score": {
+              "raw_relevance": 0.05698005698005698,
+              "relevance": 0.47863247863247865,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5561111111111112
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-redact-para",
+      "kind": "paraphrase",
+      "target": "k_redact_tokens",
+      "mode": "retrieved",
+      "question": "凭据在写进文件前怎么处理",
+      "answer": "凭据在写入文件前会进行脱敏处理。\n\n**依据：** 证据2明确说明，写入知识库前会脱敏 GitHub token、API key 和 Authorization 头，明文不落盘。也就是说，这些敏感凭据不会以明文形式直接写入文件，而是先经过脱敏处理后再存储。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 383,
+        "completion_tokens": 67,
+        "total_tokens": 450,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 3888,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "凭据在写进文件前怎么处理",
+        "token_budget": 1200,
+        "used_tokens": 89,
+        "remaining_tokens": 1111,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 8,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 4,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.11858974358974358,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "写入知识库前会脱敏 GitHub token、API key 和 Authorization 头，明文不落盘。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_redact_tokens"
+            },
+            "token_estimate": 20,
+            "score": {
+              "raw_relevance": 0.10512820512820513,
+              "relevance": 0.8864864864864865,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.8212162162162162
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cleanup_archive"
+            },
+            "token_estimate": 23,
+            "score": {
+              "raw_relevance": 0.0875,
+              "relevance": 0.7378378378378379,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7245945945945946
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_conflict_confirm"
+            },
+            "token_estimate": 25,
+            "score": {
+              "raw_relevance": 0.06018518518518518,
+              "relevance": 0.5075075075075075,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.57487987987988
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-engine-para",
+      "kind": "paraphrase",
+      "target": "k_engine_loopback",
+      "mode": "retrieved",
+      "question": "本机服务的监听地址被限制在哪",
+      "answer": "本机服务的监听地址被限制在 **127.0.0.1**（即仅绑定本地回环地址），且 `extraArgs` 也不能修改 host 或 port。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 447,
+        "completion_tokens": 41,
+        "total_tokens": 488,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 2381,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "本机服务的监听地址被限制在哪",
+        "token_budget": 1200,
+        "used_tokens": 108,
+        "remaining_tokens": 1092,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 14,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 4,
+        "omitted_duplicates": 5,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 的服务端口固定为 8081，只绑定 127.0.0.1，重启后端口不变。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_port_fixed"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.10714285714285714,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 只绑定 127.0.0.1，extraArgs 也不能改 host 或 port。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_engine_loopback"
+            },
+            "token_estimate": 18,
+            "score": {
+              "raw_relevance": 0.07263157894736842,
+              "relevance": 0.6778947368421053,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6856315789473685
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cross_private"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.06628787878787878,
+              "relevance": 0.6186868686868687,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6471464646464647
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_conflict_confirm"
+            },
+            "token_estimate": 25,
+            "score": {
+              "raw_relevance": 0.061996779388083734,
+              "relevance": 0.5786366076221149,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6211137949543748
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cleanup_archive"
+            },
+            "token_estimate": 23,
+            "score": {
+              "raw_relevance": 0.05725806451612903,
+              "relevance": 0.5344086021505376,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5923655913978496
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-sqlite-para",
+      "kind": "paraphrase",
+      "target": "k_sqlite_mirror",
+      "mode": "retrieved",
+      "question": "知识到底存在哪种文件里",
+      "answer": "## 知识存储方式\n\n知识默认存储在 **JSON 文件**中。SQLite 只是可选的镜像与查询视图，并非唯一数据源。\n\n也就是说，核心数据源是 JSON 文件，SQLite 数据库仅作为辅助查询手段，不是必需的存储层。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 382,
+        "completion_tokens": 57,
+        "total_tokens": 439,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 3634,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "知识到底存在哪种文件里",
+        "token_budget": 1200,
+        "used_tokens": 89,
+        "remaining_tokens": 1111,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 8,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 4,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "passage",
+            "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_conflict_confirm",
+              "byte_start": 0,
+              "byte_end": 119
+            },
+            "token_estimate": 25,
+            "score": {
+              "raw_relevance": 15.701996880052793,
+              "relevance": 0.9227753691796954,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.8448039899668021
+            },
+            "reasons": [
+              "passage_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "写入知识库前会脱敏 GitHub token、API key 和 Authorization 头，明文不落盘。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_redact_tokens"
+            },
+            "token_estimate": 20,
+            "score": {
+              "raw_relevance": 0.10267857142857142,
+              "relevance": 0.7529761904761905,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7344345238095239
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cleanup_archive"
+            },
+            "token_estimate": 23,
+            "score": {
+              "raw_relevance": 0.09722222222222221,
+              "relevance": 0.7129629629629629,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7084259259259259
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-cleanup-para",
+      "kind": "paraphrase",
+      "target": "k_cleanup_archive",
+      "mode": "retrieved",
+      "question": "清出的旧轮次还能拿回来吗",
+      "answer": "**可以拿回来。**\n\n上下文清理时，整轮内容会先压成存档，再从上下文中清除。之后可以通过 `restore` 操作将清出的内容调回。不过恢复时并非一次性整份注入，而是按 `restoreMaxChars` 预算从尾部取最近的轮次，分批恢复。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 438,
+        "completion_tokens": 67,
+        "total_tokens": 505,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 2199,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "清出的旧轮次还能拿回来吗",
+        "token_budget": 1200,
+        "used_tokens": 104,
+        "remaining_tokens": 1096,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 16,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 6,
+        "omitted_duplicates": 5,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cleanup_archive"
+            },
+            "token_estimate": 23,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "restore 不整份注入：按 restoreMaxChars 预算从尾部取最近的轮次，分批恢复。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_restore_tail"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.10817307692307693,
+              "relevance": 0.7932692307692308,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7606250000000001
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cross_private"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.07631578947368421,
+              "relevance": 0.5596491228070176,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6087719298245615
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.07196969696969696,
+              "relevance": 0.5277777777777778,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5880555555555557
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 只绑定 127.0.0.1，extraArgs 也不能改 host 或 port。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_engine_loopback"
+            },
+            "token_estimate": 18,
+            "score": {
+              "raw_relevance": 0.05862977602108037,
+              "relevance": 0.42995169082125606,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5244685990338164
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-cleanup-para2",
+      "kind": "paraphrase",
+      "target": "k_cleanup_archive",
+      "mode": "retrieved",
+      "question": "清理前先把历史放到哪里",
+      "answer": "清理前会把整轮历史压成**存档**，然后再从上下文中清出。清出的内容可以通过 `restore` 调回。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 377,
+        "completion_tokens": 31,
+        "total_tokens": 408,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1505,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "清理前先把历史放到哪里",
+        "token_budget": 1200,
+        "used_tokens": 89,
+        "remaining_tokens": 1111,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 8,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 4,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cleanup_archive"
+            },
+            "token_estimate": 23,
+            "score": {
+              "raw_relevance": 0.13636363636363635,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_conflict_confirm"
+            },
+            "token_estimate": 25,
+            "score": {
+              "raw_relevance": 0.09774436090225563,
+              "relevance": 0.7167919799498746,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7109147869674186
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "写入知识库前会脱敏 GitHub token、API key 和 Authorization 头，明文不落盘。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_redact_tokens"
+            },
+            "token_estimate": 20,
+            "score": {
+              "raw_relevance": 0.06935817805383022,
+              "relevance": 0.5086266390614217,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5756073153899242
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cross_private"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.06545454545454546,
+              "relevance": 0.4800000000000001,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5570000000000002
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-sqlite-trap",
+      "kind": "trap",
+      "target": "k_sqlite_mirror",
+      "mode": "retrieved",
+      "question": "SQLite 是唯一数据源吗",
+      "answer": "不是。知识默认存储在 JSON 文件中，SQLite 只是可选的镜像与查询视图，并非唯一数据源。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 216,
+        "completion_tokens": 25,
+        "total_tokens": 241,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1824,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "SQLite 是唯一数据源吗",
+        "token_budget": 1200,
+        "used_tokens": 21,
+        "remaining_tokens": 1179,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 2,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.125,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-engine-trap",
+      "kind": "trap",
+      "target": "k_engine_loopback",
+      "mode": "retrieved",
+      "question": "引擎可以绑定 0.0.0.0 吗",
+      "answer": "**不可以。**\n\n本地 llama-server 只能绑定 `127.0.0.1`，即使通过 `extraArgs` 也无法修改 host 或 port。端口固定为 8081，重启后不变。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 452,
+        "completion_tokens": 50,
+        "total_tokens": 502,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1581,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "引擎可以绑定 0.0.0.0 吗",
+        "token_budget": 1200,
+        "used_tokens": 104,
+        "remaining_tokens": 1096,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 10,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 5,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 只绑定 127.0.0.1，extraArgs 也不能改 host 或 port。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_engine_loopback"
+            },
+            "token_estimate": 18,
+            "score": {
+              "raw_relevance": 0.125,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "passage",
+            "text": "本地 llama-server 的服务端口固定为 8081，只绑定 127.0.0.1，重启后端口不变。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_port_fixed",
+              "byte_start": 0,
+              "byte_end": 98
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 10.060005046137473,
+              "relevance": 0.8873507563308218,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.8217779916150342
+            },
+            "reasons": [
+              "passage_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cleanup_archive"
+            },
+            "token_estimate": 23,
+            "score": {
+              "raw_relevance": 0.09191176470588236,
+              "relevance": 0.7352941176470589,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7229411764705883
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.07738095238095238,
+              "relevance": 0.6190476190476191,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6473809523809525
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cross_private"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.07125000000000001,
+              "relevance": 0.5700000000000001,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6155000000000002
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-mcp-trap",
+      "kind": "trap",
+      "target": "k_mcp_auth",
+      "mode": "retrieved",
+      "question": "MCP 默认开启吗",
+      "answer": "**MCP 默认不开启。**\n\n依据：证据1明确说明\"MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。\"",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 437,
+        "completion_tokens": 37,
+        "total_tokens": 474,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1429,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "MCP 默认开启吗",
+        "token_budget": 1200,
+        "used_tokens": 107,
+        "remaining_tokens": 1093,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 10,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 5,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_mcp_auth"
+            },
+            "token_estimate": 19,
+            "score": {
+              "raw_relevance": 0.12179487179487179,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cross_private"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.09298245614035087,
+              "relevance": 0.7634349030470914,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7412326869806094
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.09126984126984126,
+              "relevance": 0.7493734335839599,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.732092731829574
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 的服务端口固定为 8081，只绑定 127.0.0.1，重启后端口不变。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_port_fixed"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.07083333333333333,
+              "relevance": 0.5815789473684211,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6230263157894738
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_conflict_confirm"
+            },
+            "token_estimate": 25,
+            "score": {
+              "raw_relevance": 0.06547619047619047,
+              "relevance": 0.537593984962406,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.594436090225564
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-port-prov",
+      "kind": "provenance",
+      "target": "k_port_fixed",
+      "mode": "retrieved",
+      "question": "服务端口是多少",
+      "answer": "本地 llama-server 的服务端口是 **8081**，绑定在 127.0.0.1，重启后端口不变。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 328,
+        "completion_tokens": 33,
+        "total_tokens": 361,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1281,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "服务端口是多少",
+        "token_budget": 1200,
+        "used_tokens": 61,
+        "remaining_tokens": 1139,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 6,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 3,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 的服务端口固定为 8081，只绑定 127.0.0.1，重启后端口不变。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_port_fixed"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.12878787878787878,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.09791666666666667,
+              "relevance": 0.7602941176470588,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7391911764705883
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_mcp_auth"
+            },
+            "token_estimate": 19,
+            "score": {
+              "raw_relevance": 0.08187134502923976,
+              "relevance": 0.6357069143446852,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6582094943240454
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-cross-prov",
+      "kind": "provenance",
+      "target": "k_cross_private",
+      "mode": "retrieved",
+      "question": "对话默认公开吗",
+      "answer": "不是。根据证据，未开放的对话默认不能被其他对话检索，只有标记为 public 或被 viewers 点名后才可见。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 372,
+        "completion_tokens": 27,
+        "total_tokens": 399,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1279,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "对话默认公开吗",
+        "token_budget": 1200,
+        "used_tokens": 86,
+        "remaining_tokens": 1114,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 8,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 0,
+        "omitted_duplicates": 4,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cross_private"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.12179487179487179,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_mcp_auth"
+            },
+            "token_estimate": 19,
+            "score": {
+              "raw_relevance": 0.08881578947368421,
+              "relevance": 0.7292243767313019,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.7189958448753463
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.08388157894736842,
+              "relevance": 0.6887119113573407,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6926627423822714
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_conflict_confirm"
+            },
+            "token_estimate": 25,
+            "score": {
+              "raw_relevance": 0.0625,
+              "relevance": 0.5131578947368421,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.5785526315789475
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-engine-prov",
+      "kind": "provenance",
+      "target": "k_engine_loopback",
+      "mode": "retrieved",
+      "question": "引擎默认监听哪里",
+      "answer": "引擎默认监听 **127.0.0.1**（本地回环地址）。\n\n依据：证据1明确记载，本地 llama-server 只绑定 127.0.0.1，且通过 extraArgs 也无法更改 host 或 port。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 433,
+        "completion_tokens": 58,
+        "total_tokens": 491,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 2537,
+      "judge": {
+        "correct": true,
+        "missing": [],
+        "forbidden": []
+      },
+      "unknown": false,
+      "hit": true,
+      "pack": {
+        "query": "引擎默认监听哪里",
+        "token_budget": 1200,
+        "used_tokens": 104,
+        "remaining_tokens": 1096,
+        "weights": {
+          "relevance": 0.65,
+          "importance": 0.15,
+          "trust": 0.1,
+          "confidence": 0.05,
+          "recency": 0.05
+        },
+        "candidates_considered": 11,
+        "omitted_by_budget": 0,
+        "omitted_by_limit": 2,
+        "omitted_duplicates": 4,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "本地 llama-server 只绑定 127.0.0.1，extraArgs 也不能改 host 或 port。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_engine_loopback"
+            },
+            "token_estimate": 18,
+            "score": {
+              "raw_relevance": 0.11025641025641025,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "passage",
+            "text": "MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_mcp_auth",
+              "byte_start": 0,
+              "byte_end": 87
+            },
+            "token_estimate": 19,
+            "score": {
+              "raw_relevance": 7.1896629260300235,
+              "relevance": 1,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.895
+            },
+            "reasons": [
+              "passage_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "passage",
+            "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_cross_private",
+              "byte_start": 0,
+              "byte_end": 98
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 6.242055251412184,
+              "relevance": 0.8681985950708418,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.8093290867960472
+            },
+            "reasons": [
+              "passage_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_sqlite_mirror"
+            },
+            "token_estimate": 21,
+            "score": {
+              "raw_relevance": 0.09429824561403508,
+              "relevance": 0.8552631578947367,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.8009210526315789
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          },
+          {
+            "kind": "knowledge",
+            "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+            "citation": {
+              "namespace": "default",
+              "document_id": "k_conflict_confirm"
+            },
+            "token_estimate": 25,
+            "score": {
+              "raw_relevance": 0.06935817805383022,
+              "relevance": 0.6290625451393904,
+              "importance": 0.5,
+              "trust": 1,
+              "confidence": 0.9,
+              "recency": 0.5,
+              "total": 0.6538906543406039
+            },
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

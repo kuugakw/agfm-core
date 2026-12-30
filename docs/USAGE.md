@@ -148,6 +148,11 @@ CLI 为 `lifecycle NOW --stale-after N [--apply]`，默认只预览。
 Knowledge 整条、BM25 passage、Active Episode、图关联知识；每路默认最多 `candidate_limit=32`。可按 `namespace`、`required_tags`、
 `include_archived` 过滤，可关闭后三路。`now` + `recency_half_life` 才启用新鲜度；`as_of` 是 0.11.0 字段，只作用于知识及其派生候选。
 
+**本地源码新增，尚未发布：** `EvidenceOptions::min_trust(0.0..=1.0)` 设置候选的最低 trust 权重（含端点）。默认 `0.0` 保持原行为；
+例如 `min_trust(1.0)` 只保留已确认知识及其 passage / 图关联，排除未确认的 user / authored / model 说法与中性 trust 的 Episode。
+过滤发生在评分、`top_k` 与 token 预算选择之前，低信任候选不会占名额；若要回答“只依据已确认事实”，应由宿主显式选择该下限。
+目前只有 Rust 库与 CLI `evidence --min-trust N` 提供该选项，线协议 v10 尚未扩展。
+
 每路相关度先除以本路最高原始分，再按权重
 `EvidenceWeights { relevance=.65, importance=.15, trust=.10, confidence=.05, recency=.05 }` 得总分（权重可改，非负、和 > 0，最终归一化）。
 Episode 的 trust / confidence 中性为 0.5；知识缺省 confidence 也中性。`EvidenceItem` 返回原始 / 归一化信号、总分、稳定引用、理由与图路径，

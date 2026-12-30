@@ -96,10 +96,15 @@ agfm evidence QUERY --token-budget N [--top-k 12] [--candidate-limit 32]
   [--namespace NS] [--mode hybrid|bm25|vector] [--include-archived] [--tag TAG]...
   [--no-passages] [--no-episodes] [--no-graph] [--graph-max-hops 2]
   [--passage-chars 400] [--passage-overlap 80] [--now N] [--recency-half-life N] [--as-of N]
+  [--min-trust 0.0..1.0]
 ```
 
 `evidence` 只读地从知识 / passage / Active Episode / 图关联取候选，在近似 token 预算内贪心装入。`--json` 输出 `EvidencePack`；人类模式显示理由、
 分数分解、引用与图路径。它不调用模型、不保证最优；预算只估算正文，真实模型 tokenizer 需宿主留余量。`--as-of` 为 0.11.0 新增，不改变 Episode 通道。
+
+`--min-trust N` 是本地源码新增、尚未发布的选项：只保留 trust 权重不低于 `N` 的候选（含端点），并在评分、`top_k` 与预算选择前过滤。
+缺省 `0.0` 不改变旧行为；`--min-trust 1.0` 只留已确认知识及其 passage / 图关联，排除未确认说法与中性 trust 的 Episode。
+适合“只依据已确认事实回答”的宿主；线协议 v10 尚未提供此字段。
 
 ## Episode 与概念图
 

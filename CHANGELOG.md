@@ -3,6 +3,16 @@
 > 按时间倒序记录全部变化。最新已发布版本是 **0.11.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.11.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布（本地源码）— 真实模型闭环：证据召回信任下限
+
+- 通过 Basalt-Ada 上的 Qwen4 2.000 bpw 做真实多轮证据答题时，默认 `recall_evidence` 会把低信任说法和高信任事实一起交给模型。
+  模型通常能识别 trust 差异，但仍可能复述被否定的错误说法，甚至把未确认内容当成答案。
+- `EvidenceOptions::min_trust(f64)` / CLI `evidence --min-trust N` 新增 `[0.0, 1.0]` 的候选信任下限，缺省 `0.0` 保持原行为。
+  过滤先于评分、top-k、去重和预算，`1.0` 只保留已确认知识及其 passage / 图关联（并排除中性 Episode）；不改变派生关系或写入治理。
+- CLI 新增可复现真实模型工具 `scripts/real-model-loop.mjs` 及自包含语料 `benchmarks/real-model-qa.json`；`--suite=dialogue` 还验证了
+  写入事实 → 当前召回 → 显式取代 → 当前 / 历史时间点分别召回的三轮真实调用，每次不携带聊天历史。它不是 `cargo` 门禁或生产 SLA。
+  线协议仍为 v10，未增加该字段；此功能只在本机源码 / CLI 可用，尚未随 crates.io 新版本发布。
+
 ## agfm-core 0.11.0 — 2026-12-29 · 主张时间、确定性维护、质量基准与定向擦除
 
 > 已发布核心与随源码协议 crate 0.11.0，磁盘 schema 7，线协议 v10；FFI 预览仍为独立版本 0.1.0。

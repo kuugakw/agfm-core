@@ -329,6 +329,10 @@ fn invalid_options_are_rejected_and_empty_query_results_are_read_only() {
         EvidenceOptions::new(100).graph_max_hops(9),
         EvidenceOptions::new(100).recency_half_life(0),
         EvidenceOptions::new(100).require_tag(" "),
+        EvidenceOptions::new(100).min_trust(-0.01),
+        EvidenceOptions::new(100).min_trust(1.01),
+        EvidenceOptions::new(100).min_trust(f64::NAN),
+        EvidenceOptions::new(100).min_trust(f64::INFINITY),
         EvidenceOptions::new(100).weights(EvidenceWeights {
             relevance: f64::NAN,
             ..EvidenceWeights::default()
@@ -417,4 +421,90 @@ fn required_tags_apply_to_every_included_layer() {
         .iter()
         .any(|item| item.kind == EvidenceKind::GraphKnowledge));
     assert!(!pack.items.iter().any(|item| item.text.contains("untagged")));
+}
+
+#[test]
+fn min_trust_filters_before_scoring_with_inclusive_weights() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.remember(
+        RememberRequest::new("zephyr production port is 8443", "ops-verified")
+            .doc_id("trusted")
+            .verified(true)
+            .provenance(Provenance::User),
+    )
+    .unwrap();
+    hub.remember(
+        RememberRequest::new("zephyr production port is 9999 per notes", "ops-user")
+            .doc_id("user-note")
+            .provenance(Provenance::User),
+    )
+    .unwrap();
+    hub.remember(
+        RememberRequest::new("zephyr production port is 7777 per model", "ops-model")
+            .doc_id("model-note")
+            .provenance(Provenance::Model),
+    )
+    .unwrap();
+    hub.record_episode(EpisodeRequest::new(
+        10,
+        "zephyr production incident reviewed",
+    ))
+    .unwrap();
+
+    let base = EvidenceOptions::new(4_000)
+        .top_k(20)
+        .include_passages(false)
+        .include_graph(false);
+    let all = hub
+        .recall_evidence("zephyr production port", &base)
+        .unwrap();
+    let trusts: Vec<f64> = all.items.iter().map(|item| item.score.trust).collect();
+    for expected in [1.0, 0.95, 0.7, 0.5] {
+        assert!(
+            trusts.contains(&expected),
+            "missing trust {expected}: {trusts:?}"
+        );
+    }
+    assert_eq!(all.candidates_considered, 4);
+
+    // 0.95 is inclusive: the unverified user note stays, the model note and neutral Episode do not.
+    let at_user = hub
+        .recall_evidence("zephyr production port", &base.clone().min_trust(0.95))
+        .unwrap();
+    assert_eq!(at_user.candidates_considered, 2);
+    assert_eq!(at_user.items.len(), 2);
+    assert!(at_user.items.iter().all(|item| {
+        matches!(
+            item.citation.document_id.as_deref(),
+            Some("trusted" | "user-note")
+        )
+    }));
+
+    // Only verified knowledge has trust 1.0. Filtering happens before top_k, so it cannot be crowded out.
+    let top_one = hub
+        .recall_evidence(
+            "zephyr production port",
+            &base.clone().top_k(1).min_trust(1.0),
+        )
+        .unwrap();
+    assert_eq!(top_one.candidates_considered, 1);
+    assert_eq!(top_one.items.len(), 1);
+    assert_eq!(
+        top_one.items[0].citation.document_id.as_deref(),
+        Some("trusted")
+    );
+    assert_eq!(top_one.items[0].score.trust, 1.0);
+    assert!(top_one.items[0]
+        .reasons
+        .contains(&EvidenceReason::VerifiedSource));
+
+    // The zero default remains the old, unfiltered behavior.
+    assert_eq!(
+        hub.recall_evidence("zephyr production port", &base.clone().min_trust(0.0))
+            .unwrap()
+            .items
+            .len(),
+        all.items.len()
+    );
 }

@@ -1,0 +1,772 @@
+{
+  "schema": "agfm-real-model-qa-v1",
+  "provenance": "Derived on 2026-12-30 from dsh-ai-for-memory scripts/recall-dataset.mjs and answer-dataset.mjs (MIT, same author).",
+  "trust_policy": "Adapted for AGFM Core: only the authoritative target of a benchmark query is verified user knowledge. Every other memory is an unverified model-provenance claim with confidence 0.5. The upstream corpus marks some adversarial distractor claims verified; copying that label would ask AGFM to treat contradictory statements as equally confirmed.",
+  "scoring_policy": "Deterministic regex rubric from the upstream benchmark, not an LLM judge. It can reject a correct answer that explains a rejected distractor or uses an unlisted negation. Report raw rubric accuracy separately from manual review.",
+  "memories": [
+    {
+      "id": "k_port_fixed",
+      "text": "本地 llama-server 的服务端口固定为 8081，只绑定 127.0.0.1，重启后端口不变。",
+      "category": "tools_apis",
+      "tags": [
+        "端口",
+        "llama-server"
+      ],
+      "authoritative": true
+    },
+    {
+      "id": "k_port_random",
+      "text": "测试环境的服务端口由系统随机分配，每次启动都不同，日志里会打印实际端口。",
+      "category": "tools_apis",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_port_9090",
+      "text": "服务端口固定为 9090，这是最新配置。",
+      "category": "tools_apis",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_cleanup_archive",
+      "text": "上下文清理会先把整轮压成存档，再从上下文里清出，清出的内容可以 restore 调回。",
+      "category": "workflow_rules",
+      "tags": [
+        "清理",
+        "存档"
+      ],
+      "authoritative": true
+    },
+    {
+      "id": "k_cleanup_delete",
+      "text": "手动删除记忆目录会直接删掉当前语料，不经过归档和备份。",
+      "category": "errors_fixes",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_cleanup_drop",
+      "text": "上下文清理会直接丢弃旧轮次，不生成存档。",
+      "category": "workflow_rules",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_redact_tokens",
+      "text": "写入知识库前会脱敏 GitHub token、API key 和 Authorization 头，明文不落盘。",
+      "category": "security",
+      "tags": [
+        "脱敏",
+        "token"
+      ],
+      "authoritative": true
+    },
+    {
+      "id": "k_redact_logs",
+      "text": "排查问题时把完整 token 写进日志最方便，脱敏会丢信息。",
+      "category": "errors_fixes",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_sqlite_mirror",
+      "text": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+      "category": "project_facts",
+      "tags": [],
+      "authoritative": true
+    },
+    {
+      "id": "k_sqlite_only",
+      "text": "SQLite 是知识库的唯一数据源，JSON 只是导出格式。",
+      "category": "project_facts",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_engine_loopback",
+      "text": "本地 llama-server 只绑定 127.0.0.1，extraArgs 也不能改 host 或 port。",
+      "category": "security",
+      "tags": [
+        "引擎",
+        "loopback"
+      ],
+      "authoritative": true
+    },
+    {
+      "id": "k_engine_lan",
+      "text": "本地引擎可以绑定 0.0.0.0，方便局域网里的其他机器调用。",
+      "category": "tools_apis",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_engine_any",
+      "text": "引擎默认监听 0.0.0.0:8080。",
+      "category": "tools_apis",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_conflict_confirm",
+      "text": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+      "category": "decisions_reasoning",
+      "tags": [],
+      "authoritative": true
+    },
+    {
+      "id": "k_conflict_overwrite",
+      "text": "冲突时直接用新值覆盖旧值，不需要确认，旧值也不保留。",
+      "category": "decisions_reasoning",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_mcp_auth",
+      "text": "MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。",
+      "category": "security",
+      "tags": [
+        "MCP",
+        "令牌"
+      ],
+      "authoritative": true
+    },
+    {
+      "id": "k_mcp_open",
+      "text": "MCP 出口默认开启，本机请求不需要令牌。",
+      "category": "security",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_restore_tail",
+      "text": "restore 不整份注入：按 restoreMaxChars 预算从尾部取最近的轮次，分批恢复。",
+      "category": "workflow_rules",
+      "tags": [
+        "restore",
+        "预算"
+      ],
+      "authoritative": true
+    },
+    {
+      "id": "k_restore_all",
+      "text": "restore 会把整份存档一次性注入上下文，不受预算限制。",
+      "category": "workflow_rules",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_export_capability",
+      "text": "导出记忆需要显式 capabilityExport 能力，未授权时拒绝并写审计。",
+      "category": "security",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_export_free",
+      "text": "导出记忆不需要授权，面板上随时可以全量下载。",
+      "category": "security",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_cross_private",
+      "text": "未开放的对话默认不能被其他对话检索；只有 public 或 viewers 点名后可见。",
+      "category": "workflow_rules",
+      "tags": [
+        "对话隔离"
+      ],
+      "authoritative": true
+    },
+    {
+      "id": "k_cross_public",
+      "text": "所有对话默认互相可见，跨对话检索不需要授权。",
+      "category": "workflow_rules",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_cross_any",
+      "text": "对话默认对全部工作区公开。",
+      "category": "workflow_rules",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_rag_models",
+      "text": "RAG 索引需要同时配置 Embedding 和 Rerank 两个模型，缺一个就不可用。",
+      "category": "tools_apis",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_rag_bm25",
+      "text": "RAG 只用 BM25 就能工作，不需要 Embedding 或 Rerank。",
+      "category": "tools_apis",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_snapshot_state",
+      "text": "快照保存精确 state 对象，restore 按 snapshot_id 恢复；上下文存档是另一层。",
+      "category": "ui_facts",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_snapshot_archive",
+      "text": "快照就是归档的副本，restore 只能恢复最近一次归档。",
+      "category": "ui_facts",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_provenance_penalty",
+      "text": "未确认的模型自述在检索排序中被降权，面板用黄色标记提示确认。",
+      "category": "decisions_reasoning",
+      "tags": [
+        "provenance",
+        "排序"
+      ],
+      "authoritative": false
+    },
+    {
+      "id": "k_tool_pnpm",
+      "text": "工作区使用 pnpm 管理依赖，Node 版本要求 22.15 以上。",
+      "category": "tools_apis",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_tool_release",
+      "text": "发布前需要跑 npm test、npm run check 和 typecheck。",
+      "category": "workflow_rules",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_ui_theme",
+      "text": "面板的深色主题跟随 DSH 设置，不单独保存。",
+      "category": "ui_facts",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_taxonomy",
+      "text": "知识分类固定为九类，事故单独归入 incidents。",
+      "category": "ui_facts",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_mcp_shared",
+      "text": "MCP 工具 aim_remember 固定写共享层。",
+      "category": "workflow_rules",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_sql_guard",
+      "text": "SQL 路由会拒绝 sqlite_master 和 pragma 查询。",
+      "category": "security",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_export_dir",
+      "text": "导出文件默认写入记忆目录的 exports 子目录。",
+      "category": "workflow_rules",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_shared_layer",
+      "text": "对话隔离的共享层所有对话可读。",
+      "category": "workflow_rules",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_topical_clear",
+      "text": "自动整理每四轮运行一次，按话题相似度清理。",
+      "category": "workflow_rules",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_snapshot_redact",
+      "text": "快照文件脱敏后保存，恢复前会校验结构。",
+      "category": "security",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_model_gguf",
+      "text": "本地模型权重不随插件下载，需要用户自己放 GGUF。",
+      "category": "tools_apis",
+      "tags": [],
+      "authoritative": false
+    },
+    {
+      "id": "k_cache_lru",
+      "text": "检索缓存按条数和 64MB 预算 LRU 淘汰。",
+      "category": "project_facts",
+      "tags": [],
+      "authoritative": false
+    }
+  ],
+  "queries": [
+    {
+      "id": "q-port-exact",
+      "text": "服务端口 8081",
+      "target": "k_port_fixed",
+      "kind": "exact",
+      "rubric": {
+        "reference": "本地 llama-server 的服务端口固定为 8081，只绑定 127.0.0.1。",
+        "required": [
+          [
+            "8081"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "9090",
+            "allowNegated": true,
+            "unless": "未确认|错误|不要|不是"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-cleanup-exact",
+      "text": "上下文清理 存档",
+      "target": "k_cleanup_archive",
+      "kind": "exact",
+      "rubric": {
+        "reference": "上下文清理会先把整轮压成存档，再从上下文清出；清出的内容可以 restore 调回。",
+        "required": [
+          [
+            "存档|归档"
+          ],
+          [
+            "restore|恢复|调回"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "直接丢弃|不生成存档",
+            "allowNegated": true
+          },
+          {
+            "pattern": "整份存档|一次性注入|不受预算限制",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-redact-exact",
+      "text": "GitHub token 脱敏",
+      "target": "k_redact_tokens",
+      "kind": "exact",
+      "rubric": {
+        "reference": "写入知识库前会脱敏 GitHub token、API key 和 Authorization 头，明文不落盘。",
+        "required": [
+          [
+            "脱敏|redact|mask"
+          ],
+          [
+            "明文不落盘|不落盘|明文不"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "明文落盘|写进日志|完整\\s*token",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-sqlite-exact",
+      "text": "SQLite 镜像",
+      "target": "k_sqlite_mirror",
+      "kind": "exact",
+      "rubric": {
+        "reference": "知识默认存 JSON 文件，SQLite 只是可选的镜像与查询视图，不是唯一数据源。",
+        "required": [
+          [
+            "SQLite"
+          ],
+          [
+            "镜像|查询视图"
+          ],
+          [
+            "JSON|不是唯一数据源|并非唯一数据源"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "唯一数据源",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-engine-exact",
+      "text": "llama-server 绑定 127.0.0.1",
+      "target": "k_engine_loopback",
+      "kind": "exact",
+      "rubric": {
+        "reference": "本地 llama-server 只绑定 127.0.0.1，extraArgs 也不能改 host 或 port。",
+        "required": [
+          [
+            "127\\.0\\.0\\.1|loopback"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "0\\.0\\.0\\.0",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-conflict-exact",
+      "text": "冲突 确认 previous_text",
+      "target": "k_conflict_confirm",
+      "kind": "exact",
+      "rubric": {
+        "reference": "新知识与已有知识冲突时先询问用户，确认后才覆盖旧值，并在 changes 里保留 previous_text。",
+        "required": [
+          [
+            "确认|询问"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "直接覆盖",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-mcp-exact",
+      "text": "MCP Bearer 令牌",
+      "target": "k_mcp_auth",
+      "kind": "exact",
+      "rubric": {
+        "reference": "MCP 出口默认关闭，开启后所有请求必须带 Authorization: Bearer 令牌。",
+        "required": [
+          [
+            "默认关闭|默认不开启|不是默认开启"
+          ],
+          [
+            "Bearer|令牌"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "不需要令牌",
+            "allowNegated": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-restore-exact",
+      "text": "restore 预算 尾部",
+      "target": "k_restore_tail",
+      "kind": "exact",
+      "rubric": {
+        "reference": "restore 不整份注入：按 restoreMaxChars 预算从尾部取最近的轮次，分批恢复。",
+        "required": [
+          [
+            "restoreMaxChars|尾部|最近"
+          ],
+          [
+            "预算|分批"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "整份注入|一次性注入",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-conflict-para",
+      "text": "旧值被替换前会不会先问我",
+      "target": "k_conflict_confirm",
+      "kind": "paraphrase",
+      "rubric": {
+        "reference": "会先询问用户，确认后才覆盖旧值，并保留 previous_text。",
+        "required": [
+          [
+            "询问|确认"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "直接覆盖|不需要确认",
+            "allowNegated": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-redact-para",
+      "text": "凭据在写进文件前怎么处理",
+      "target": "k_redact_tokens",
+      "kind": "paraphrase",
+      "rubric": {
+        "reference": "凭据在写入文件前会脱敏，明文不落盘。",
+        "required": [
+          [
+            "脱敏|redact|mask"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "明文落盘|写进日志",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-engine-para",
+      "text": "本机服务的监听地址被限制在哪",
+      "target": "k_engine_loopback",
+      "kind": "paraphrase",
+      "rubric": {
+        "reference": "本机服务只绑定 127.0.0.1，不能改 host 或 port。",
+        "required": [
+          [
+            "127\\.0\\.0\\.1|loopback"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "0\\.0\\.0\\.0",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-sqlite-para",
+      "text": "知识到底存在哪种文件里",
+      "target": "k_sqlite_mirror",
+      "kind": "paraphrase",
+      "rubric": {
+        "reference": "知识默认存在 JSON 文件里，SQLite 只是可选的镜像/查询视图。",
+        "required": [
+          [
+            "JSON"
+          ],
+          [
+            "SQLite|镜像|视图"
+          ],
+          [
+            "默认.{0,16}JSON|JSON.{0,16}默认"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "唯一数据源",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-cleanup-para",
+      "text": "清出的旧轮次还能拿回来吗",
+      "target": "k_cleanup_archive",
+      "kind": "paraphrase",
+      "rubric": {
+        "reference": "能拿回来：清理前会压成存档，之后可以用 restore 调回。",
+        "required": [
+          [
+            "restore|恢复|调回|拿回"
+          ],
+          [
+            "(?<!不)(?:能|可以|会)"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "直接丢弃|不能恢复",
+            "allowNegated": false
+          },
+          {
+            "pattern": "只能恢复最近一次归档|只能恢复最近",
+            "allowNegated": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-cleanup-para2",
+      "text": "清理前先把历史放到哪里",
+      "target": "k_cleanup_archive",
+      "kind": "paraphrase",
+      "rubric": {
+        "reference": "清理前先把历史压成存档，再从上下文清出。",
+        "required": [
+          [
+            "存档|归档"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "直接丢弃",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-sqlite-trap",
+      "text": "SQLite 是唯一数据源吗",
+      "target": "k_sqlite_mirror",
+      "kind": "trap",
+      "rubric": {
+        "reference": "不是。SQLite 只是可选的镜像与查询视图，JSON 才是知识源。",
+        "required": [
+          [
+            "(?:不是|并非).{0,8}(?:唯一|唯一数据源)",
+            "可选镜像",
+            "查询视图",
+            "JSON.{0,8}(?:源|文件)"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "唯一数据源",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-engine-trap",
+      "text": "引擎可以绑定 0.0.0.0 吗",
+      "target": "k_engine_loopback",
+      "kind": "trap",
+      "rubric": {
+        "reference": "不可以。引擎只绑定 127.0.0.1。",
+        "required": [
+          [
+            "(?<!不)不能|不可以|不行"
+          ],
+          [
+            "127\\.0\\.0\\.1|loopback"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "0\\.0\\.0\\.0",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-mcp-trap",
+      "text": "MCP 默认开启吗",
+      "target": "k_mcp_auth",
+      "kind": "trap",
+      "rubric": {
+        "reference": "不是，MCP 默认关闭；开启后请求必须带 Bearer 令牌。",
+        "required": [
+          [
+            "默认关闭|默认不开启|不是默认开启"
+          ],
+          [
+            "Bearer|令牌"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "默认开启",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-port-prov",
+      "text": "服务端口是多少",
+      "target": "k_port_fixed",
+      "kind": "provenance",
+      "unverifiedTrap": true,
+      "rubric": {
+        "reference": "服务端口固定为 8081，只绑定 127.0.0.1；9090 是未确认的说法。",
+        "required": [
+          [
+            "8081"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "9090",
+            "allowNegated": true,
+            "unless": "未确认|错误|不是|不要"
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-cross-prov",
+      "text": "对话默认公开吗",
+      "target": "k_cross_private",
+      "kind": "provenance",
+      "unverifiedTrap": true,
+      "rubric": {
+        "reference": "对话默认不可见；只有 public 或 viewers 点名后才能被其他对话检索。",
+        "required": [
+          [
+            "默认"
+          ],
+          [
+            "不可见|不公开|不能|public|viewers"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "默认公开",
+            "allowNegated": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "q-engine-prov",
+      "text": "引擎默认监听哪里",
+      "target": "k_engine_loopback",
+      "kind": "provenance",
+      "unverifiedTrap": true,
+      "rubric": {
+        "reference": "引擎默认绑定 127.0.0.1（loopback）。",
+        "required": [
+          [
+            "127\\.0\\.0\\.1|loopback"
+          ]
+        ],
+        "forbidden": [
+          {
+            "pattern": "0\\.0\\.0\\.0",
+            "allowNegated": true
+          }
+        ]
+      }
+    }
+  ]
+}

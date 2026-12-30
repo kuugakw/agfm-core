@@ -234,6 +234,9 @@ enum Command {
         /// 逻辑时间点：只纳入当时有效且未被已生效取代遮蔽的知识 / passage / 图关联
         #[arg(long)]
         as_of: Option<i64>,
+        /// 仅纳入 trust 权重不低于该值的候选（0.0～1.0，含端点）；1.0 只留已确认知识，排除未确认说法和中性 Episode
+        #[arg(long)]
+        min_trust: Option<f64>,
     },
     /// 审计由 Episode 证据支撑的知识，并可显式软归档隔离失效派生知识（宿主命令）
     Derived {
@@ -1768,6 +1771,7 @@ fn run(cli: Cli) -> CliResult {
             now,
             recency_half_life,
             as_of,
+            min_trust,
         } => {
             let mut options = EvidenceOptions::new(token_budget)
                 .top_k(top_k)
@@ -1795,6 +1799,9 @@ fn run(cli: Cli) -> CliResult {
             }
             if let Some(at) = as_of {
                 options = options.as_of(at);
+            }
+            if let Some(value) = min_trust {
+                options = options.min_trust(value);
             }
             let pack = if let Some(token) = &token {
                 let mut session = hub.session(token)?;

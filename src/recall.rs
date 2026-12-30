@@ -128,6 +128,11 @@ pub struct EvidenceOptions {
     pub as_of: Option<i64>,
     /// 评分权重，默认见 [`EvidenceWeights::default`]。
     pub weights: EvidenceWeights,
+    /// 最低 trust 权重（含端点）。低于该值的候选在评分和 top-k 选择前移除；默认 `0.0` 不过滤。
+    ///
+    /// `1.0` 只保留已确认的知识及由它生成的 passage / 图关联；未确认的
+    /// `user=0.95`、`authored=0.85`、`model=0.70` 和中性 Episode `0.50` 都不进入证据包。
+    pub min_trust: f64,
 }
 
 impl EvidenceOptions {
@@ -152,6 +157,7 @@ impl EvidenceOptions {
             recency_half_life: None,
             as_of: None,
             weights: EvidenceWeights::default(),
+            min_trust: 0.0,
         }
     }
 
@@ -262,6 +268,15 @@ impl EvidenceOptions {
         self
     }
 
+    /// 设置最低 trust 权重（含端点，`[0.0, 1.0]`）；`0.0` 表示不过滤。
+    ///
+    /// 过滤发生在评分、去重、token 预算和 `top_k` 选择之前，因此低信任候选不会
+    /// 占用名额或预算。`1.0` 只保留已确认知识及其 passage / 图关联，并排除中性 trust 的 Episode。
+    pub fn min_trust(mut self, value: f64) -> Self {
+        self.min_trust = value;
+        self
+    }
+
     fn validate(&self) -> Result<()> {
         if self.token_budget == 0 {
             return Err(MemoryError::InvalidInput("token_budget 必须大于 0".into()));
@@ -285,6 +300,11 @@ impl EvidenceOptions {
                     "recency_half_life 必须大于 0".into(),
                 ));
             }
+        }
+        if !self.min_trust.is_finite() || !(0.0..=1.0).contains(&self.min_trust) {
+            return Err(MemoryError::InvalidInput(
+                "min_trust 必须是 [0.0, 1.0] 范围内的有限数".into(),
+            ));
         }
         if self.required_tags.iter().any(|tag| tag.trim().is_empty()) {
             return Err(MemoryError::InvalidInput(
@@ -647,6 +667,8 @@ pub(crate) fn recall_evidence_scoped(
         }
     }
 
+    candidates.retain(|candidate| candidate.trust >= options.min_trust);
+
     let mut max_raw = std::collections::HashMap::new();
     for candidate in &candidates {
         if candidate.raw_relevance > 0.0 && candidate.raw_relevance.is_finite() {
@@ -790,6 +812,7 @@ impl MemoryHub {
     /// 只读、不调用模型、不写盘。返回条目的 `token_estimate` 使用
     /// `util::estimate_tokens(text)` 估算，不是某个模型的真实 tokenizer；
     /// 元数据 / 引用不计入预算。这是确定性的贪心选择，不保证背包最优。
+    /// [`EvidenceOptions::min_trust`] 在评分前过滤候选，供需要只读已确认事实的宿主使用。
     pub fn recall_evidence(&self, query: &str, options: &EvidenceOptions) -> Result<EvidencePack> {
         recall_evidence_scoped(self, query, options, None)
     }

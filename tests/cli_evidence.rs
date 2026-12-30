@@ -171,3 +171,66 @@ fn cli_evidence_accepts_scoped_token_and_rejects_bad_budget() {
     assert_eq!(value["ok"], false);
     assert!(value["error"].as_str().unwrap().contains("token_budget"));
 }
+
+#[test]
+fn cli_evidence_min_trust_filters_unverified_knowledge_and_neutral_episodes() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().to_string_lossy().into_owned();
+    {
+        let mut hub = MemoryHub::open(dir.path()).unwrap();
+        hub.remember(
+            RememberRequest::new("nebula production port is 8443", "ops-verified")
+                .doc_id("nebula-trusted")
+                .verified(true),
+        )
+        .unwrap();
+        hub.remember(
+            RememberRequest::new("nebula production port is 9999 per model", "ops-note")
+                .doc_id("nebula-unverified"),
+        )
+        .unwrap();
+        hub.record_episode(agfm_core::EpisodeRequest::new(
+            10,
+            "nebula production incident",
+        ))
+        .unwrap();
+    }
+
+    let out = agfm(&[
+        "-w",
+        &workspace,
+        "--json",
+        "evidence",
+        "nebula production port",
+        "--token-budget",
+        "2000",
+        "--no-passages",
+        "--no-graph",
+        "--min-trust",
+        "1.0",
+    ]);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let items = value["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{value}");
+    assert_eq!(items[0]["citation"]["document_id"], "nebula-trusted");
+    assert_eq!(items[0]["score"]["trust"], 1.0);
+    assert!(!value.to_string().contains("nebula-unverified"));
+    assert!(!value.to_string().contains("nebula production incident"));
+
+    let invalid = agfm(&[
+        "-w",
+        &workspace,
+        "evidence",
+        "nebula",
+        "--token-budget",
+        "100",
+        "--min-trust",
+        "1.1",
+    ]);
+    assert!(!invalid.status.success());
+}
