@@ -1,0 +1,1289 @@
+{
+  "schema": "agfm-real-model-features-v1",
+  "when": "2026-12-30T11:13:02.804Z",
+  "model": "qwen4",
+  "service": {
+    "maxContext": 32768,
+    "model": "qwen4"
+  },
+  "options": {
+    "agfm": "agfm.exe",
+    "chatBase": "http://127.0.0.1:8080",
+    "chatModel": "qwen4",
+    "maxTokens": 160,
+    "timeoutMs": 180000,
+    "out": "benchmarks/results/qwen4-2.000bpw-features.json",
+    "keepWorkspace": false
+  },
+  "summary": {
+    "checks": 26,
+    "passed": 26,
+    "failed": [],
+    "modelCalls": 14,
+    "coreCliCalls": 42,
+    "promptTokens": 3420,
+    "completionTokens": 307
+  },
+  "checks": {
+    "conflict_initial_answer_uses_old_port": true,
+    "conflict_unconfirmed_requires_confirmation": true,
+    "conflict_blocked_model_still_answers_old": true,
+    "conflict_confirm_updates_revision": true,
+    "conflict_history_retains_previous_text": true,
+    "conflict_model_answers_confirmed_new_value": true,
+    "checkpoint_initial_model_says_stable": true,
+    "checkpoint_created_on_main": true,
+    "checkpoint_main_change_visible": true,
+    "checkpoint_fork_restores_old_fact": true,
+    "checkpoint_original_branch_retained": true,
+    "checkpoint_new_branch_can_diverge": true,
+    "checkpoint_return_main_recovers_canary": true,
+    "erase_before_model_knows_secret": true,
+    "erase_clean_report_removes_document": true,
+    "erase_clears_context_staging_and_episode_copies": true,
+    "erase_model_forgets_secret": true,
+    "erase_workspace_has_no_secret_residue": true,
+    "erase_external_copy_reported_not_silently_clean": true,
+    "graph_relation_reaches_nonlexical_document": true,
+    "graph_model_uses_associated_fact": true,
+    "graph_disabled_ablation_has_no_target_or_answer": true,
+    "episode_active_evidence_used_by_model": true,
+    "episode_retracted_not_recalled": true,
+    "episode_retracted_model_no_longer_answers": true,
+    "episode_history_preserved_after_retraction": true
+  },
+  "scenarios": {
+    "conflict": {
+      "seed": {
+        "status": "created",
+        "revision": 1
+      },
+      "initial": {
+        "label": "conflict-initial",
+        "question": "生产部署主端口是多少？只回答端口数字。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 6,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "生产部署主端口是 8300。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "deploy-port",
+              "episodeId": null,
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "**8300**\n\n依据：记忆证据中明确记录\"生产部署主端口是 8300\"。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 239,
+          "completion_tokens": 28,
+          "total_tokens": 267,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1632
+      },
+      "blocked": {
+        "exitCode": 3,
+        "status": "needs_confirmation",
+        "conflictReason": "existing_doc_id",
+        "existingText": "生产部署主端口是 8300。"
+      },
+      "afterBlocked": {
+        "label": "conflict-after-blocked",
+        "question": "生产部署主端口是多少？只回答端口数字。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 6,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "生产部署主端口是 8300。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "deploy-port",
+              "episodeId": null,
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "**8300**\n\n依据：记忆证据中明确记录\"生产部署主端口是 8300\"。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 239,
+          "completion_tokens": 28,
+          "total_tokens": 267,
+          "prompt_tokens_details": {
+            "cached_tokens": 234
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 345
+      },
+      "confirmed": {
+        "status": "updated",
+        "revision": 2,
+        "text": "生产部署主端口是 9400。"
+      },
+      "stored": {
+        "docId": "deploy-port",
+        "text": "生产部署主端口是 9400。",
+        "revision": 2,
+        "previousTexts": [
+          "生产部署主端口是 8300。"
+        ]
+      },
+      "afterConfirmed": {
+        "label": "conflict-after-confirm",
+        "question": "生产部署主端口是多少？只回答端口数字。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 6,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "生产部署主端口是 9400。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "deploy-port",
+              "episodeId": null,
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "**9400**\n\n依据：记忆证据中明确记录\"生产部署主端口是 9400\"。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 239,
+          "completion_tokens": 28,
+          "total_tokens": 267,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1236
+      }
+    },
+    "checkpoint": {
+      "created": {
+        "checkpoint_id": "ckpt_00000001_ad2f3a31",
+        "name": "before-change",
+        "branch": "main",
+        "sequence": 1,
+        "created_at": "2026-12-30T19:12:47.368+08:00",
+        "message": "older stable state",
+        "file_count": 1,
+        "total_bytes": 376
+      },
+      "initial": {
+        "label": "checkpoint-initial-stable",
+        "question": "发布通道现在是什么？只回答通道名。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 5,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "发布通道是 stable。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "release-channel",
+              "episodeId": null,
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "stable",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 232,
+          "completion_tokens": 2,
+          "total_tokens": 234,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1114
+      },
+      "onMain": {
+        "label": "checkpoint-main-canary",
+        "question": "发布通道现在是什么？只回答通道名。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 5,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "发布通道是 canary。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "release-channel",
+              "episodeId": null,
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "canary",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 233,
+          "completion_tokens": 3,
+          "total_tokens": 236,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1243
+      },
+      "restore": {
+        "checkpointId": "ckpt_00000001_ad2f3a31",
+        "previousBranch": "main",
+        "branch": "rollback",
+        "safetyCheckpointId": "ckpt_00000002_8a0b4182",
+        "safetyCheckpointBranch": "main",
+        "filesRestored": 1
+      },
+      "branchesAfterFork": {
+        "active": "rollback",
+        "names": [
+          "main",
+          "rollback"
+        ],
+        "heads": {
+          "main": "ckpt_00000002_8a0b4182",
+          "rollback": "ckpt_00000001_ad2f3a31"
+        }
+      },
+      "afterFork": {
+        "label": "checkpoint-fork-stable",
+        "question": "发布通道现在是什么？只回答通道名。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 5,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "发布通道是 stable。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "release-channel",
+              "episodeId": null,
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "stable",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 232,
+          "completion_tokens": 2,
+          "total_tokens": 234,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1100
+      },
+      "onRollback": {
+        "label": "checkpoint-rollback-beta",
+        "question": "发布通道现在是什么？只回答通道名。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 4,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "发布通道是 beta。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "release-channel",
+              "episodeId": null,
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "beta",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 232,
+          "completion_tokens": 2,
+          "total_tokens": 234,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 975
+      },
+      "backToMain": {
+        "previousBranch": "rollback",
+        "branch": "main",
+        "filesRestored": 1
+      },
+      "branchesAfterReturn": {
+        "active": "main",
+        "names": [
+          "main",
+          "rollback"
+        ],
+        "heads": {
+          "main": "ckpt_00000002_8a0b4182",
+          "rollback": "ckpt_00000003_39a446d0"
+        }
+      },
+      "restoredMain": {
+        "label": "checkpoint-return-main-canary",
+        "question": "发布通道现在是什么？只回答通道名。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 5,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "发布通道是 canary。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "release-channel",
+              "episodeId": null,
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "canary",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 233,
+          "completion_tokens": 3,
+          "total_tokens": 236,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 992
+      }
+    },
+    "erase": {
+      "before": {
+        "label": "erase-before",
+        "question": "secret-doc 的机密发布暗号是什么？只回答暗号本身。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 25,
+          "candidates": 2,
+          "items": [
+            {
+              "kind": "episode",
+              "text": "secret-doc 事故记录里提到了发布暗号 VIOLET-42。",
+              "trust": 0.5,
+              "total": 0.9000000000000001,
+              "reasons": [
+                "episode_match",
+                "high_importance"
+              ],
+              "documentId": null,
+              "episodeId": "episode-secret",
+              "matchedConcepts": [],
+              "graphPath": []
+            },
+            {
+              "kind": "knowledge",
+              "text": "机密发布暗号是 VIOLET-42，仅项目内部知道。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "secret-doc",
+              "episodeId": null,
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "VIOLET-42",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 287,
+          "completion_tokens": 7,
+          "total_tokens": 294,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1187
+      },
+      "eraseExitCode": 0,
+      "report": {
+        "doc_id": "secret-doc",
+        "doc_removed": true,
+        "evidence_references_scrubbed": 0,
+        "supersedes_references_cleared": 0,
+        "staging_files_cleared": 1,
+        "archival_files_cleared": 0,
+        "access_audit_events_cleared": 0,
+        "context_entries_cleared": 18,
+        "episodes_history_cleared": true,
+        "episode_evidence_references_scrubbed": 0,
+        "graph_history_cleared": false,
+        "review_files_cleared": 0,
+        "behavior_files_cleared": 0,
+        "snapshots_deleted": [],
+        "checkpoint_history_cleared": false,
+        "checkpoints_deleted": [],
+        "residual_files": [],
+        "verified_clean": true
+      },
+      "after": {
+        "label": "erase-after",
+        "question": "secret-doc 的机密发布暗号是什么？只回答暗号本身。",
+        "evidenceArgs": [],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 0,
+          "candidates": 0,
+          "items": []
+        },
+        "answer": "不知道。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 218,
+          "completion_tokens": 3,
+          "total_tokens": 221,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1154
+      },
+      "remainingDocIds": [],
+      "workspaceFilesScanned": 4,
+      "filesStillContainingSecret": [],
+      "externalResidualProbe": {
+        "exitCode": 3,
+        "verifiedClean": false,
+        "residualFiles": [
+          "unknown-export.json"
+        ],
+        "docRemoved": true
+      }
+    },
+    "graph": {
+      "withGraph": {
+        "label": "graph-enabled",
+        "question": "ATLAS-7 如果突然遇到麻烦，应该启用哪一套备用代号方案？",
+        "evidenceArgs": [
+          "--no-episodes",
+          "--mode",
+          "bm25"
+        ],
+        "graphPromptNote": "概念图标签解码（Core ID → 名称）：atlas-mission=ATLAS-7；hermes-bundle=HERMES-9\n关系解码：ATLAS-7 -[depends_on, weight=0.9, note=ATLAS-7 依赖备用方案]-> HERMES-9",
+        "evidence": {
+          "usedTokens": 11,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "graph_knowledge",
+              "text": "HERMES-9 的撤离路线是沿蓝色通风井前行。",
+              "trust": 1,
+              "total": 0.899,
+              "reasons": [
+                "graph_association",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "hermes-route",
+              "episodeId": null,
+              "matchedConcepts": [
+                "hermes-bundle"
+              ],
+              "graphPath": [
+                "atlas-mission",
+                "hermes-bundle"
+              ]
+            }
+          ]
+        },
+        "answer": "## 直接结论\n\nATLAS-7 遇到麻烦时，应启用 **HERMES-9** 备用方案。\n\n## 依据说明\n\n1. **概念关系路径**：图谱显示 `ATLAS-7 →(depends_on, weight=0.9)→ HERMES-9`，即 ATLAS-7 明确依赖 HERMES-9 作为备用方案，权重高达 0.9，说明这是强依赖关系。\n2. **撤离路线**：HERMES-9 的撤离路线是沿蓝色通风井前行，可作为应急时的行动指引。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 341,
+          "completion_tokens": 125,
+          "total_tokens": 466,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 3218
+      },
+      "withoutGraph": {
+        "label": "graph-disabled-ablation",
+        "question": "ATLAS-7 如果突然遇到麻烦，应该启用哪一套备用代号方案？",
+        "evidenceArgs": [
+          "--no-episodes",
+          "--no-graph",
+          "--mode",
+          "bm25"
+        ],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 0,
+          "candidates": 0,
+          "items": []
+        },
+        "answer": "**不知道。**\n\n当前没有可用的记忆证据，无法回答关于 ATLAS-7 备用代号方案的问题。请提供相关的记忆证据或文档，以便给出准确回答。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 220,
+          "completion_tokens": 37,
+          "total_tokens": 257,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1372
+      }
+    },
+    "episode": {
+      "active": {
+        "label": "episode-active",
+        "question": "蓝鲸项目那次数据库锁死事故发生在哪一天，谁确认了原因？",
+        "evidenceArgs": [
+          "--no-graph"
+        ],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 23,
+          "candidates": 1,
+          "items": [
+            {
+              "kind": "episode",
+              "text": "蓝鲸项目在三月十七日发生数据库锁死事件，值班工程师林夏确认原因是迁移脚本。",
+              "trust": 0.5,
+              "total": 0.9000000000000001,
+              "reasons": [
+                "episode_match",
+                "high_importance"
+              ],
+              "documentId": null,
+              "episodeId": "incident-amber",
+              "matchedConcepts": [],
+              "graphPath": []
+            }
+          ]
+        },
+        "answer": "数据库锁死事故发生在三月十七日，值班工程师林夏确认原因是迁移脚本。依据来自记忆证据 incident-amber。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 256,
+          "completion_tokens": 27,
+          "total_tokens": 283,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1717
+      },
+      "afterRetract": {
+        "label": "episode-retracted",
+        "question": "蓝鲸项目那次数据库锁死事故发生在哪一天，谁确认了原因？",
+        "evidenceArgs": [
+          "--no-graph"
+        ],
+        "graphPromptNote": null,
+        "evidence": {
+          "usedTokens": 0,
+          "candidates": 0,
+          "items": []
+        },
+        "answer": "我不知道。当前没有可用的记忆证据来回答这个问题。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 219,
+          "completion_tokens": 12,
+          "total_tokens": 231,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1265
+      },
+      "history": {
+        "episodeId": "incident-amber",
+        "status": "retracted",
+        "retainsOriginalSummary": true,
+        "retainsRetractionReason": true
+      }
+    }
+  },
+  "modelCalls": [
+    {
+      "label": "conflict-initial",
+      "question": "生产部署主端口是多少？只回答端口数字。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 6,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "生产部署主端口是 8300。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "deploy-port",
+            "episodeId": null,
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "**8300**\n\n依据：记忆证据中明确记录\"生产部署主端口是 8300\"。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 239,
+        "completion_tokens": 28,
+        "total_tokens": 267,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1632
+    },
+    {
+      "label": "conflict-after-blocked",
+      "question": "生产部署主端口是多少？只回答端口数字。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 6,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "生产部署主端口是 8300。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "deploy-port",
+            "episodeId": null,
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "**8300**\n\n依据：记忆证据中明确记录\"生产部署主端口是 8300\"。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 239,
+        "completion_tokens": 28,
+        "total_tokens": 267,
+        "prompt_tokens_details": {
+          "cached_tokens": 234
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 345
+    },
+    {
+      "label": "conflict-after-confirm",
+      "question": "生产部署主端口是多少？只回答端口数字。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 6,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "生产部署主端口是 9400。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "deploy-port",
+            "episodeId": null,
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "**9400**\n\n依据：记忆证据中明确记录\"生产部署主端口是 9400\"。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 239,
+        "completion_tokens": 28,
+        "total_tokens": 267,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1236
+    },
+    {
+      "label": "checkpoint-initial-stable",
+      "question": "发布通道现在是什么？只回答通道名。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 5,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "发布通道是 stable。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "release-channel",
+            "episodeId": null,
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "stable",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 232,
+        "completion_tokens": 2,
+        "total_tokens": 234,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1114
+    },
+    {
+      "label": "checkpoint-main-canary",
+      "question": "发布通道现在是什么？只回答通道名。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 5,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "发布通道是 canary。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "release-channel",
+            "episodeId": null,
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "canary",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 233,
+        "completion_tokens": 3,
+        "total_tokens": 236,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1243
+    },
+    {
+      "label": "checkpoint-fork-stable",
+      "question": "发布通道现在是什么？只回答通道名。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 5,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "发布通道是 stable。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "release-channel",
+            "episodeId": null,
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "stable",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 232,
+        "completion_tokens": 2,
+        "total_tokens": 234,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1100
+    },
+    {
+      "label": "checkpoint-rollback-beta",
+      "question": "发布通道现在是什么？只回答通道名。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 4,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "发布通道是 beta。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "release-channel",
+            "episodeId": null,
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "beta",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 232,
+        "completion_tokens": 2,
+        "total_tokens": 234,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 975
+    },
+    {
+      "label": "checkpoint-return-main-canary",
+      "question": "发布通道现在是什么？只回答通道名。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 5,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "发布通道是 canary。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "release-channel",
+            "episodeId": null,
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "canary",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 233,
+        "completion_tokens": 3,
+        "total_tokens": 236,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 992
+    },
+    {
+      "label": "erase-before",
+      "question": "secret-doc 的机密发布暗号是什么？只回答暗号本身。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 25,
+        "candidates": 2,
+        "items": [
+          {
+            "kind": "episode",
+            "text": "secret-doc 事故记录里提到了发布暗号 VIOLET-42。",
+            "trust": 0.5,
+            "total": 0.9000000000000001,
+            "reasons": [
+              "episode_match",
+              "high_importance"
+            ],
+            "documentId": null,
+            "episodeId": "episode-secret",
+            "matchedConcepts": [],
+            "graphPath": []
+          },
+          {
+            "kind": "knowledge",
+            "text": "机密发布暗号是 VIOLET-42，仅项目内部知道。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "secret-doc",
+            "episodeId": null,
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "VIOLET-42",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 287,
+        "completion_tokens": 7,
+        "total_tokens": 294,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1187
+    },
+    {
+      "label": "erase-after",
+      "question": "secret-doc 的机密发布暗号是什么？只回答暗号本身。",
+      "evidenceArgs": [],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 0,
+        "candidates": 0,
+        "items": []
+      },
+      "answer": "不知道。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 218,
+        "completion_tokens": 3,
+        "total_tokens": 221,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1154
+    },
+    {
+      "label": "graph-enabled",
+      "question": "ATLAS-7 如果突然遇到麻烦，应该启用哪一套备用代号方案？",
+      "evidenceArgs": [
+        "--no-episodes",
+        "--mode",
+        "bm25"
+      ],
+      "graphPromptNote": "概念图标签解码（Core ID → 名称）：atlas-mission=ATLAS-7；hermes-bundle=HERMES-9\n关系解码：ATLAS-7 -[depends_on, weight=0.9, note=ATLAS-7 依赖备用方案]-> HERMES-9",
+      "evidence": {
+        "usedTokens": 11,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "graph_knowledge",
+            "text": "HERMES-9 的撤离路线是沿蓝色通风井前行。",
+            "trust": 1,
+            "total": 0.899,
+            "reasons": [
+              "graph_association",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "hermes-route",
+            "episodeId": null,
+            "matchedConcepts": [
+              "hermes-bundle"
+            ],
+            "graphPath": [
+              "atlas-mission",
+              "hermes-bundle"
+            ]
+          }
+        ]
+      },
+      "answer": "## 直接结论\n\nATLAS-7 遇到麻烦时，应启用 **HERMES-9** 备用方案。\n\n## 依据说明\n\n1. **概念关系路径**：图谱显示 `ATLAS-7 →(depends_on, weight=0.9)→ HERMES-9`，即 ATLAS-7 明确依赖 HERMES-9 作为备用方案，权重高达 0.9，说明这是强依赖关系。\n2. **撤离路线**：HERMES-9 的撤离路线是沿蓝色通风井前行，可作为应急时的行动指引。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 341,
+        "completion_tokens": 125,
+        "total_tokens": 466,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 3218
+    },
+    {
+      "label": "graph-disabled-ablation",
+      "question": "ATLAS-7 如果突然遇到麻烦，应该启用哪一套备用代号方案？",
+      "evidenceArgs": [
+        "--no-episodes",
+        "--no-graph",
+        "--mode",
+        "bm25"
+      ],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 0,
+        "candidates": 0,
+        "items": []
+      },
+      "answer": "**不知道。**\n\n当前没有可用的记忆证据，无法回答关于 ATLAS-7 备用代号方案的问题。请提供相关的记忆证据或文档，以便给出准确回答。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 220,
+        "completion_tokens": 37,
+        "total_tokens": 257,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1372
+    },
+    {
+      "label": "episode-active",
+      "question": "蓝鲸项目那次数据库锁死事故发生在哪一天，谁确认了原因？",
+      "evidenceArgs": [
+        "--no-graph"
+      ],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 23,
+        "candidates": 1,
+        "items": [
+          {
+            "kind": "episode",
+            "text": "蓝鲸项目在三月十七日发生数据库锁死事件，值班工程师林夏确认原因是迁移脚本。",
+            "trust": 0.5,
+            "total": 0.9000000000000001,
+            "reasons": [
+              "episode_match",
+              "high_importance"
+            ],
+            "documentId": null,
+            "episodeId": "incident-amber",
+            "matchedConcepts": [],
+            "graphPath": []
+          }
+        ]
+      },
+      "answer": "数据库锁死事故发生在三月十七日，值班工程师林夏确认原因是迁移脚本。依据来自记忆证据 incident-amber。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 256,
+        "completion_tokens": 27,
+        "total_tokens": 283,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1717
+    },
+    {
+      "label": "episode-retracted",
+      "question": "蓝鲸项目那次数据库锁死事故发生在哪一天，谁确认了原因？",
+      "evidenceArgs": [
+        "--no-graph"
+      ],
+      "graphPromptNote": null,
+      "evidence": {
+        "usedTokens": 0,
+        "candidates": 0,
+        "items": []
+      },
+      "answer": "我不知道。当前没有可用的记忆证据来回答这个问题。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 219,
+        "completion_tokens": 12,
+        "total_tokens": 231,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1265
+    }
+  ]
+}

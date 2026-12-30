@@ -122,3 +122,40 @@ node scripts/real-model-continuation.mjs --chat-base=http://127.0.0.1:8080 --cha
 
 保证边界：这是有界热点窗口 + 完整落盘流水 + 显式恢复的续聊验收，不是“任意长提示”。Core 不自动从全部旧流水选回相关内容，
 宿主需检索 / 选取 / 重注或提炼知识；`restore_snapshot` 是整体替换，不是增量合并；默认 staging 清理策略和磁盘寿命仍由宿主运维。
+
+## 其他真实宿主能力：冲突、分支、擦除、图和 Episode
+
+[`results/qwen4-2.000bpw-features.json`](results/qwen4-2.000bpw-features.json) 在五个独立临时 workspace 中执行，
+均为真实 qwen4，共 **14 次模型调用、42 次 Core CLI 调用**，**26 项检查全部通过**。复现：
+
+```bash
+node scripts/real-model-features.mjs --chat-base=http://127.0.0.1:8080 --chat-model=qwen4 \
+  --out=benchmarks/results/qwen4-2.000bpw-features.json
+```
+
+1. **冲突闸门与确认更正（6 项）**：验证知识“生产部署主端口是 8300”时，模型答对 8300。写入同 doc_id 的新值 9400 而不确认，
+   CLI 退出码 3、`status=needs_confirmation`、`conflict_reason=existing_doc_id`，模型仍只答 8300。带 `--confirm` 后 revision 变 2，
+   存储正文是 9400，变更历史的 `previous_text` 保留 8300；模型改答 9400。Core 没有静默覆盖冲突主张。
+2. **检查点、回退与分支（7 项）**：`stable` 时在 `main` 创建检查点，随后改成 `canary`，模型答 canary。用目标检查点加
+   `--branch rollback` 恢复后，模型答 stable，原 `main` 头仍保留包含 canary 的自动保护检查点。在 rollback 再改成 beta，模型答 beta；
+   恢复 main 的保护检查点后又答 canary。这里是整套业务状态恢复，不是只回滚知识表。
+3. **定向硬擦除（6 项）**：写入已验证秘密文档并 stage 一份含 doc_id 的原文、记录一个含 doc_id 的 Episode；擦除前证据有
+   knowledge + episode，模型答 `VIOLET-42`。`erase secret-doc` 返回 `doc_removed=true`、`verified_clean=true`、
+   `residual_files=[]`；报告清除 staging 文件 1 个、context 条目 18 个，并清除含目标 ID 的 Episode 历史。擦除后证据为空，
+   模型答“不知道”，扫描 workspace 四个余留文件未再找到暗号。另放一个 Core 不认识的 `unknown-export.json` 含第二目标 ID，
+   再擦除时退出码 3、`verified_clean=false`、`residual_files=["unknown-export.json"]`，且仍如实报告目标知识已删除。
+   这证明擦除覆盖 Core 管理的副本，不是声称能删除外部备份。
+4. **图关联证据（3 项，发现一个宿主集成要求）**：概念 ATLAS-7 经 `depends_on` 关系连到 HERMES-9，已验证知识只写
+   “HERMES-9 的撤离路线是沿蓝色通风井前行”，与查询没有可用词面交集。用 BM25 并关闭 Episode 后启用图，证据包仅返回一条
+   `graph_knowledge`：doc=`hermes-route`、reasons 含 `graph_association`、matched_concepts=`hermes-bundle`、
+   graph_path=`atlas-mission → hermes-bundle`；关闭图则证据为零、模型答“不知道”。qwen4 最终能答“HERMES-9，沿蓝色通风井”，
+   但初次测试时它只看到内部 concept ID 就拒绝作答。宿主又经 Core 的 `graph concept list` / `graph relation list` 解码为
+   `ATLAS-7 -[depends_on, weight=0.9]-> HERMES-9` 后才正确使用。**结论：图召回有效，但 evidence pack 给的是机器 ID 和路径，
+   模型宿主需要把节点名称、关系类型和说明一并解析进提示；直接把 JSON ID 丢给模型不足以稳定使用。**
+5. **Episode 使用与撤回（4 项）**：活动 Episode 含“蓝鲸项目在三月十七日发生数据库锁死事件，值班工程师林夏确认原因是迁移脚本”。
+   证据只为 `episode`、reason 含 `episode_match`；qwen4 正确答出日期和林夏。撤回后默认证据不再包含该 Episode，模型答“不知道”；
+   `episode get` 仍保留原摘要与撤回原因，状态为 `retracted`。即默认使用面撤下，但历史可审计。
+
+本次总计模型 prompt 3420 tokens、completion 307 tokens，延迟不用于性能比较。测试是单次受控场景，不是所有冲突阈值、复杂分支、
+跨层引用或擦除残留的穷举。图证据的 ID 解码问题在宿主脚本中解决，本次没有为它改 Core 协议或证据 JSON；若要降低其他宿主的接入成本，
+后续可考虑在 EvidenceItem 中附带概念显示名与关系说明，但那是接口扩展，不是本次已交付的保证。
