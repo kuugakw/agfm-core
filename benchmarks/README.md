@@ -159,3 +159,65 @@ node scripts/real-model-features.mjs --chat-base=http://127.0.0.1:8080 --chat-mo
 本次总计模型 prompt 3420 tokens、completion 307 tokens，延迟不用于性能比较。测试是单次受控场景，不是所有冲突阈值、复杂分支、
 跨层引用或擦除残留的穷举。图证据的 ID 解码问题在宿主脚本中解决，本次没有为它改 Core 协议或证据 JSON；若要降低其他宿主的接入成本，
 后续可考虑在 EvidenceItem 中附带概念显示名与关系说明，但那是接口扩展，不是本次已交付的保证。
+
+## 长文档、能力令牌、生命周期与完整维护
+
+[`results/qwen4-2.000bpw-knowledge-maintenance.json`](results/qwen4-2.000bpw-knowledge-maintenance.json) 是另外四个隔离 workspace
+的真实 qwen4 验收：**14 次模型调用、42 次 Core CLI 调用，21 项检查全部通过**。复现：
+
+```bash
+node scripts/real-model-knowledge-maintenance.mjs --chat-base=http://127.0.0.1:8080 --chat-model=qwen4 \
+  --out=benchmarks/results/qwen4-2.000bpw-knowledge-maintenance.json
+```
+
+1. **预算内 passage（3 项）**：一份 1355 字符的已验证维保手册完整知识估算 **855 tokens**，题目问主轴轴承润滑周期。
+   `--token-budget 200 --passage-chars 160` 时，证据只含一条 **100 tokens** 的 passage，`reasons=passage_match`，
+   字节范围 1680–2160，窗口实际包含“十七天”；完整知识因预算被省略。qwen4 回答“十七天”。这证明长文档可以降级取精确窗口，
+   不是把整篇知识硬塞进去；预算单位仍是 Core 的近似估算。
+2. **namespace / 能力令牌隔离（6 项）**：alpha 中放 `ALPHA-ONLY-314`，beta 中放 `BETA-SECRET-271`。仅授 alpha `read` 的令牌
+   查询时证据只有 `alpha-doc`，模型只答 `ALPHA-ONLY-314`，证据 JSON 不含 beta 秘密；无令牌对照能看到两个 doc，模型也列出两者。
+   显式请求 beta 被拒绝，撤销令牌后 query 再被拒绝。审计记录撤销及两次 denied。报告只保留 token_id / label / rights，
+   不含令牌明文。
+3. **TTL 生命周期（6 项）**：`SPRING-8` 带 TTL 与逻辑强化锚点，到期后 `lifecycle` 不加 `--apply` 只报告 `ttl_expired` 候选，
+   知识仍 active，模型仍答对。实际 apply 后状态 archived，默认证据为空、模型答“不知道”；显式 `--include-archived`
+   仍可召回并答对。`knowledge reinforce --now 200` 后状态 active、重要度 1→2、revision 3，默认证据和模型答案恢复。
+   即预览是只读、遗忘是软归档、恢复需宿主显式动作。
+4. **一次完整维护（6 项）**：先只巩固将撤回的 Episode，得到未验证的派生知识；撤回来源后，维护前 `derived audit` 报受影响，
+   默认证据仍会使用旧“全量复制到磁带库”说法，说明失效不会自动传播。带策略调用 `maintain` 后，旧派生知识被软归档隔离
+   并在默认证据中消失（归档仍可审计）；另一条活跃重要 Episode 被巩固为新的未验证知识，模型答“两把实体钥匙”；
+   TTL 到期知识被归档，模型答“不知道”。同一策略重跑 `created=0 / quarantined=0 / lifecycle archived=0`，所有 revision 不变。
+   这是 Core 文档明定的宿主义务：派生依赖失效后必须运行审计／隔离／维护；它不自动改写或证明派生知识。
+
+本报告 14 次模型用量合计 prompt 2346、completion 257 tokens；仍是单次受控观测。
+
+## 不需要模型的宿主治理冒烟
+
+[`results/host-capabilities-smoke.json`](results/host-capabilities-smoke.json) 只用真实 CLI 与磁盘，**18 次调用、17 项全部通过**：
+
+```bash
+node scripts/host-capabilities-smoke.mjs --out=benchmarks/results/host-capabilities-smoke.json
+```
+
+- **决策结构闸门（6 项）**：低风险 auto approved；高风险缺正反理由为 `missing_sides`；有正反理由但可逆未给恢复路径为
+  `missing_recovery`；给了可恢复路径才 approved；即使有恢复文字，`irreversible=true` 仍被 rejected；五次审查都落盘，
+  workflow/reviews 有 5 条记录。
+- **行为三态（4 项）**：注册为 in_progress → done → in_progress → retired，最终读取保留原 pattern / description；
+  转换日志依次记录三条 from/to，旧状态没有丢失。
+- **运维（7 项）**：`AGFM_WORKSPACE_ADMISSION_BYTES=1` 时真实写入退出 1、错误说明超写入门槛；撤掉门槛后可写。
+  doctor 报 healthy、5 个受检文件，usage 总字节及分区与 doctor 完全一致，stats 反映 1 条知识、1 条 staging；
+  recover 在健康 workspace 上退出 0、恢复事务 0 条；在隔离 workspace 的 staging 末尾故意追加坏 JSONL 后，doctor 退出 2，
+  报 staging 第 2 行解析错误。这个测试证明检测，不会假装自动修复损坏行。
+
+## 覆盖矩阵与未声称的保证
+
+| 范围 | 真实验证入口 | 本次状态 |
+|---|---|---|
+| 证据信任排序 / `min_trust`、当前与历史主张、显式取代 | [min-trust 0](results/qwen4-2.000bpw-min-trust-0.json)、[min-trust 1](results/qwen4-2.000bpw-min-trust-1.0.json)、[dialogue](results/qwen4-2.000bpw-dialogue.json) | 真实 qwen4 |
+| 有界窗口、自动淘汰、staging / archival、清空快照、恢复与续聊 | [continuation](results/qwen4-2.000bpw-continuation.json) | 真实 qwen4 |
+| 冲突确认、检查点分支、定向擦除、图关联、Episode 使用 / 撤回 | [features](results/qwen4-2.000bpw-features.json) | 真实 qwen4 |
+| 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
+| 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定、失败注入与并发锁等 | `cargo test --workspace --locked`（47 个测试目标，301 项） | 自动门禁，不逐项接真实模型 |
+
+到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
+这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。

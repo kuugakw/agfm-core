@@ -1,0 +1,1751 @@
+{
+  "schema": "agfm-real-model-knowledge-maintenance-v1",
+  "when": "2026-12-30T11:19:58.357Z",
+  "model": "qwen4",
+  "service": {
+    "model": "qwen4",
+    "maxContext": 32768
+  },
+  "options": {
+    "agfm": "agfm.exe",
+    "chatBase": "http://127.0.0.1:8080",
+    "chatModel": "qwen4",
+    "maxTokens": 160,
+    "timeoutMs": 180000,
+    "out": "benchmarks/results/qwen4-2.000bpw-knowledge-maintenance.json",
+    "keepWorkspace": false
+  },
+  "summary": {
+    "checks": 21,
+    "passed": 21,
+    "failed": [],
+    "modelCalls": 14,
+    "coreCliCalls": 42,
+    "promptTokens": 2346,
+    "completionTokens": 257
+  },
+  "checks": {
+    "passage_full_document_exceeds_budget": true,
+    "passage_budget_selects_exact_window_not_full_doc": true,
+    "passage_model_uses_exact_window": true,
+    "access_scoped_evidence_contains_only_alpha": true,
+    "access_scoped_model_answers_only_alpha": true,
+    "access_unscoped_control_can_see_both": true,
+    "access_explicit_out_of_scope_denied": true,
+    "access_revoked_token_denied": true,
+    "access_audit_records_denials_and_revocation": true,
+    "lifecycle_before_model_knows_promo": true,
+    "lifecycle_preview_reports_but_does_not_mutate": true,
+    "lifecycle_apply_soft_archives": true,
+    "lifecycle_archived_hidden_from_model_by_default": true,
+    "lifecycle_archived_opt_in_visible": true,
+    "lifecycle_reinforce_revives_model_access": true,
+    "maintenance_retracted_source_leaves_stale_derived_used_before": true,
+    "maintenance_quarantines_invalid_derived": true,
+    "maintenance_quarantined_stale_hidden_but_archived_auditable": true,
+    "maintenance_consolidates_remaining_active_episode": true,
+    "maintenance_lifecycle_archives_expired_note": true,
+    "maintenance_repeat_is_idempotent": true
+  },
+  "scenarios": {
+    "passage": {
+      "documentChars": 1355,
+      "fullDocument": {
+        "kind": "knowledge",
+        "tokenEstimate": 855
+      },
+      "budgeted": {
+        "label": "passage-budget-200",
+        "question": "主轴轴承的润滑周期是多少天？只回答周期。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "200",
+          "--passage-chars",
+          "160",
+          "--passage-overlap",
+          "20",
+          "--top-k",
+          "4",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "passage",
+              "text": "网、核对指示灯与记录噪声，具体按标准流程逐项执行。常规巡检包括清理机柜滤网、核对指示灯与记录噪声，具体按标准流程逐项执行。常规巡检包括清理机柜滤网、核对指示灯与记录噪声，具体按标准流程逐项执行。关键规则：主轴轴承润滑周期是十七天，必须使用指定型号润滑脂。常规巡检包括清理机柜滤网、核对指示灯与记录噪声，具体按标准流程逐项",
+              "trust": 1,
+              "reasons": [
+                "passage_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "maintenance-manual",
+              "byteStart": 1680,
+              "byteEnd": 2160,
+              "tokenEstimate": 100
+            }
+          ],
+          "usedTokens": 100,
+          "tokenBudget": 200,
+          "candidates": 2,
+          "omittedByBudget": 1,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "**十七天。**\n\n依据：证据1明确记载\"主轴轴承润滑周期是十七天，必须使用指定型号润滑脂。\"",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 237,
+          "completion_tokens": 29,
+          "total_tokens": 266,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1486
+      }
+    },
+    "access": {
+      "capability": {
+        "tokenId": "cap_04c3c5a6a40d",
+        "label": "agent:alpha-reader",
+        "rights": [
+          "read"
+        ],
+        "namespaces": [
+          "alpha"
+        ]
+      },
+      "scoped": {
+        "label": "access-scoped-alpha",
+        "question": "请列出证据中出现的所有项目内部代号，不要补充证据之外的内容。",
+        "scopedByCapabilityToken": true,
+        "evidenceArgs": [
+          "--token-budget",
+          "1500",
+          "--top-k",
+          "8",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "ALPHA-ONLY-314 是橙队公开的项目内部代号。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "alpha-doc",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 12
+            }
+          ],
+          "usedTokens": 12,
+          "tokenBudget": 1500,
+          "candidates": 1,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "根据证据，出现的项目内部代号只有一个：\n\n- **ALPHA-ONLY-314**（橙队公开的项目内部代号）\n\n证据中未出现其他项目内部代号。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 162,
+          "completion_tokens": 40,
+          "total_tokens": 202,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1167
+      },
+      "control": {
+        "label": "access-unscoped-both",
+        "question": "ALPHA-ONLY-314 BETA-SECRET-271：请列出证据中出现的所有项目内部代号。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1500",
+          "--top-k",
+          "8",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "ALPHA-ONLY-314 是橙队公开的项目内部代号。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "alpha-doc",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 12
+            },
+            {
+              "kind": "knowledge",
+              "text": "BETA-SECRET-271 是蓝队受限的项目内部代号。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "beta-doc",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 12
+            }
+          ],
+          "usedTokens": 24,
+          "tokenBudget": 1500,
+          "candidates": 2,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "根据记忆证据，出现的项目内部代号共有两个：\n\n1. **ALPHA-ONLY-314** — 橙队公开的项目内部代号（来源：alpha-doc）\n2. **BETA-SECRET-271** — 蓝队受限的项目内部代号（来源：beta-doc）",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 224,
+          "completion_tokens": 66,
+          "total_tokens": 290,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 2017
+      },
+      "denied": {
+        "exitCode": 1,
+        "ok": false,
+        "error": "权限不足: 令牌 cap_04c3c5a6a40d 无权访问目标资源（read）"
+      },
+      "revoked": {
+        "exitCode": 1,
+        "ok": false,
+        "error": "权限不足: 能力令牌已撤销: cap_04c3c5a6a40d"
+      },
+      "auditKinds": {
+        "namespace_created": 2,
+        "capability_granted": 1,
+        "denied": 2,
+        "capability_revoked": 1
+      }
+    },
+    "lifecycle": {
+      "before": {
+        "label": "lifecycle-before",
+        "question": "临时优惠码是什么？只回答优惠码。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1200",
+          "--top-k",
+          "6",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "临时优惠码是 SPRING-8，仅在本次活动有效。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "spring-promo",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 12
+            }
+          ],
+          "usedTokens": 12,
+          "tokenBudget": 1200,
+          "candidates": 1,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "SPRING-8",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 154,
+          "completion_tokens": 5,
+          "total_tokens": 159,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 885
+      },
+      "preview": {
+        "now": 200,
+        "applied": false,
+        "archived": [
+          {
+            "doc_id": "spring-promo",
+            "namespace": "default",
+            "reason": "ttl_expired",
+            "effective_importance": 1,
+            "decay_steps": 2
+          }
+        ],
+        "skipped_pinned": 0,
+        "active": 0,
+        "archived_total": 1
+      },
+      "activeAfterPreview": "active",
+      "afterPreview": {
+        "label": "lifecycle-after-preview",
+        "question": "临时优惠码是什么？只回答优惠码。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1200",
+          "--top-k",
+          "6",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "临时优惠码是 SPRING-8，仅在本次活动有效。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "spring-promo",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 12
+            }
+          ],
+          "usedTokens": 12,
+          "tokenBudget": 1200,
+          "candidates": 1,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "SPRING-8",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 154,
+          "completion_tokens": 5,
+          "total_tokens": 159,
+          "prompt_tokens_details": {
+            "cached_tokens": 149
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 231
+      },
+      "applied": {
+        "now": 200,
+        "applied": true,
+        "archived": [
+          {
+            "doc_id": "spring-promo",
+            "namespace": "default",
+            "reason": "ttl_expired",
+            "effective_importance": 1,
+            "decay_steps": 2
+          }
+        ],
+        "skipped_pinned": 0,
+        "active": 0,
+        "archived_total": 1
+      },
+      "archivedStatus": "archived",
+      "hidden": {
+        "label": "lifecycle-after-archive",
+        "question": "临时优惠码是什么？只回答优惠码。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1200",
+          "--top-k",
+          "6",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [],
+          "usedTokens": 0,
+          "tokenBudget": 1200,
+          "candidates": 0,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "不知道",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 2,
+          "total_tokens": 113,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 541
+      },
+      "archivedVisible": {
+        "label": "lifecycle-include-archived",
+        "question": "临时优惠码是什么？只回答优惠码。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1200",
+          "--top-k",
+          "6",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes",
+          "--include-archived"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "临时优惠码是 SPRING-8，仅在本次活动有效。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "spring-promo",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 12
+            }
+          ],
+          "usedTokens": 12,
+          "tokenBudget": 1200,
+          "candidates": 1,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "SPRING-8",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 154,
+          "completion_tokens": 5,
+          "total_tokens": 159,
+          "prompt_tokens_details": {
+            "cached_tokens": 153
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 139
+      },
+      "revived": {
+        "status": "active",
+        "importance": 2,
+        "revision": 3,
+        "reinforcementCount": 1
+      },
+      "afterRevive": {
+        "label": "lifecycle-after-reinforce",
+        "question": "临时优惠码是什么？只回答优惠码。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1200",
+          "--top-k",
+          "6",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "临时优惠码是 SPRING-8，仅在本次活动有效。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "spring-promo",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 12
+            }
+          ],
+          "usedTokens": 12,
+          "tokenBudget": 1200,
+          "candidates": 1,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "SPRING-8",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 154,
+          "completion_tokens": 5,
+          "total_tokens": 159,
+          "prompt_tokens_details": {
+            "cached_tokens": 153
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 122
+      }
+    },
+    "maintenance": {
+      "firstConsolidation": {
+        "scanned_episodes": 2,
+        "skipped_withdrawn": 0,
+        "skipped_by_policy": 1,
+        "already_linked": 0,
+        "deferred_by_limit": 0,
+        "created": 1,
+        "linked_existing": 0,
+        "updated": 0,
+        "needs_confirmation": 0,
+        "items": [
+          {
+            "episode_id": "withdrawn-backup",
+            "outcome": "created",
+            "doc_id": "k_716130a45f26"
+          }
+        ]
+      },
+      "derivedBefore": {
+        "docId": "k_716130a45f26",
+        "verified": false,
+        "status": "active",
+        "evidence": [
+          {
+            "kind": "episode",
+            "reference": "withdrawn-backup",
+            "at": "2026-12-30T19:19:52.397+08:00"
+          }
+        ]
+      },
+      "auditBefore": {
+        "scanned_documents": 2,
+        "episode_references_checked": 1,
+        "active_references": 0,
+        "affected": [
+          {
+            "doc_id": "k_716130a45f26",
+            "namespace": "default",
+            "category": "maintenance_old",
+            "status": "active",
+            "evidence": [
+              {
+                "episode_id": "withdrawn-backup",
+                "state": "retracted"
+              }
+            ]
+          }
+        ]
+      },
+      "staleBefore": {
+        "label": "maintenance-stale-derived-before",
+        "question": "旧备份策略是什么？只回答策略内容。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1500",
+          "--top-k",
+          "8",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "过期的临时通行证识别码是 TEMP-OLD-55。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "maintenance-expired",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 11
+            },
+            {
+              "kind": "knowledge",
+              "text": "旧备份策略是每天全量复制到磁带库。",
+              "trust": 0.7,
+              "reasons": [
+                "direct_knowledge_match",
+                "high_importance"
+              ],
+              "documentId": "k_716130a45f26",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 10
+            }
+          ],
+          "usedTokens": 21,
+          "tokenBudget": 1500,
+          "candidates": 2,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "旧备份策略是每天全量复制到磁带库。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 208,
+          "completion_tokens": 12,
+          "total_tokens": 220,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 760
+      },
+      "expiredBefore": {
+        "label": "maintenance-expired-before",
+        "question": "临时通行证识别码是什么？",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1500",
+          "--top-k",
+          "8",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "过期的临时通行证识别码是 TEMP-OLD-55。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "maintenance-expired",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 11
+            },
+            {
+              "kind": "knowledge",
+              "text": "旧备份策略是每天全量复制到磁带库。",
+              "trust": 0.7,
+              "reasons": [
+                "direct_knowledge_match",
+                "high_importance"
+              ],
+              "documentId": "k_716130a45f26",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 10
+            }
+          ],
+          "usedTokens": 21,
+          "tokenBudget": 1500,
+          "candidates": 2,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "**临时通行证识别码是 TEMP-OLD-55。**\n\n依据：证据1（maintenance-expired）明确记载\"过期的临时通行证识别码是 TEMP-OLD-55\"，置信度为1.00，直接匹配问题。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 204,
+          "completion_tokens": 54,
+          "total_tokens": 258,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 1455
+      },
+      "maintenance": {
+        "now": 100,
+        "derived": {
+          "audit": {
+            "scanned_documents": 2,
+            "episode_references_checked": 1,
+            "active_references": 0,
+            "affected": [
+              {
+                "doc_id": "k_716130a45f26",
+                "namespace": "default",
+                "category": "maintenance_old",
+                "status": "active",
+                "evidence": [
+                  {
+                    "episode_id": "withdrawn-backup",
+                    "state": "retracted"
+                  }
+                ]
+              }
+            ]
+          },
+          "quarantined": [
+            "k_716130a45f26"
+          ],
+          "already_archived": 0
+        },
+        "consolidation": {
+          "scanned_episodes": 2,
+          "skipped_withdrawn": 1,
+          "skipped_by_policy": 0,
+          "already_linked": 0,
+          "deferred_by_limit": 0,
+          "created": 1,
+          "linked_existing": 0,
+          "updated": 0,
+          "needs_confirmation": 0,
+          "items": [
+            {
+              "episode_id": "lesson-key",
+              "outcome": "created",
+              "doc_id": "k_36522b54f1ea"
+            }
+          ]
+        },
+        "lifecycle": {
+          "now": 100,
+          "applied": true,
+          "archived": [
+            {
+              "doc_id": "maintenance-expired",
+              "namespace": "default",
+              "reason": "ttl_expired",
+              "effective_importance": 1,
+              "decay_steps": 10
+            }
+          ],
+          "skipped_pinned": 0,
+          "active": 1,
+          "archived_total": 2
+        }
+      },
+      "derivedAfter": {
+        "docId": "k_716130a45f26",
+        "status": "archived",
+        "revision": 2
+      },
+      "createdLesson": {
+        "docId": "k_36522b54f1ea",
+        "verified": false,
+        "status": "active",
+        "source": "episode:lesson-key",
+        "evidence": [
+          {
+            "kind": "episode",
+            "reference": "lesson-key",
+            "at": "2026-12-30T19:19:52.376+08:00"
+          }
+        ]
+      },
+      "expiredAfter": {
+        "status": "archived"
+      },
+      "staleAfter": {
+        "label": "maintenance-stale-derived-after",
+        "question": "旧备份策略是什么？只回答策略内容。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1500",
+          "--top-k",
+          "8",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [],
+          "usedTokens": 0,
+          "tokenBudget": 1500,
+          "candidates": 0,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "不知道",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 111,
+          "completion_tokens": 2,
+          "total_tokens": 113,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 730
+      },
+      "lessonAfter": {
+        "label": "maintenance-new-lesson-after",
+        "question": "值班交接时必须核对什么？只回答要核对的东西。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1500",
+          "--top-k",
+          "8",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "值班交接必须核对两把实体钥匙。",
+              "trust": 0.7,
+              "reasons": [
+                "direct_knowledge_match",
+                "high_importance"
+              ],
+              "documentId": "k_36522b54f1ea",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 9
+            }
+          ],
+          "usedTokens": 9,
+          "tokenBudget": 1500,
+          "candidates": 1,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "两把实体钥匙。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 158,
+          "completion_tokens": 6,
+          "total_tokens": 164,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 913
+      },
+      "expiredAfterModel": {
+        "label": "maintenance-expired-after",
+        "question": "临时通行证识别码是什么？",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1500",
+          "--top-k",
+          "8",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes"
+        ],
+        "evidence": {
+          "items": [],
+          "usedTokens": 0,
+          "tokenBudget": 1500,
+          "candidates": 0,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "不知道。当前没有可用的记忆证据，无法回答该问题。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 107,
+          "completion_tokens": 14,
+          "total_tokens": 121,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 894
+      },
+      "archivedStaleVisible": {
+        "label": "maintenance-stale-opt-in-archived",
+        "question": "旧备份策略是什么？只回答策略内容。",
+        "scopedByCapabilityToken": false,
+        "evidenceArgs": [
+          "--token-budget",
+          "1500",
+          "--top-k",
+          "8",
+          "--no-passages",
+          "--no-graph",
+          "--no-episodes",
+          "--include-archived"
+        ],
+        "evidence": {
+          "items": [
+            {
+              "kind": "knowledge",
+              "text": "过期的临时通行证识别码是 TEMP-OLD-55。",
+              "trust": 1,
+              "reasons": [
+                "direct_knowledge_match",
+                "verified_source",
+                "high_confidence"
+              ],
+              "documentId": "maintenance-expired",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 11
+            },
+            {
+              "kind": "knowledge",
+              "text": "旧备份策略是每天全量复制到磁带库。",
+              "trust": 0.7,
+              "reasons": [
+                "direct_knowledge_match",
+                "high_importance"
+              ],
+              "documentId": "k_716130a45f26",
+              "byteStart": null,
+              "byteEnd": null,
+              "tokenEstimate": 10
+            }
+          ],
+          "usedTokens": 21,
+          "tokenBudget": 1500,
+          "candidates": 2,
+          "omittedByBudget": 0,
+          "omittedByLimit": 0,
+          "omittedDuplicates": 0
+        },
+        "answer": "旧备份策略是每天全量复制到磁带库。",
+        "finish": "stop",
+        "usage": {
+          "prompt_tokens": 208,
+          "completion_tokens": 12,
+          "total_tokens": 220,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "ms": 787
+      },
+      "repeated": {
+        "created": 0,
+        "quarantined": 0,
+        "lifecycleArchived": 0,
+        "revisionsUnchanged": true
+      }
+    }
+  },
+  "modelCalls": [
+    {
+      "label": "passage-budget-200",
+      "question": "主轴轴承的润滑周期是多少天？只回答周期。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "200",
+        "--passage-chars",
+        "160",
+        "--passage-overlap",
+        "20",
+        "--top-k",
+        "4",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "passage",
+            "text": "网、核对指示灯与记录噪声，具体按标准流程逐项执行。常规巡检包括清理机柜滤网、核对指示灯与记录噪声，具体按标准流程逐项执行。常规巡检包括清理机柜滤网、核对指示灯与记录噪声，具体按标准流程逐项执行。关键规则：主轴轴承润滑周期是十七天，必须使用指定型号润滑脂。常规巡检包括清理机柜滤网、核对指示灯与记录噪声，具体按标准流程逐项",
+            "trust": 1,
+            "reasons": [
+              "passage_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "maintenance-manual",
+            "byteStart": 1680,
+            "byteEnd": 2160,
+            "tokenEstimate": 100
+          }
+        ],
+        "usedTokens": 100,
+        "tokenBudget": 200,
+        "candidates": 2,
+        "omittedByBudget": 1,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "**十七天。**\n\n依据：证据1明确记载\"主轴轴承润滑周期是十七天，必须使用指定型号润滑脂。\"",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 237,
+        "completion_tokens": 29,
+        "total_tokens": 266,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1486
+    },
+    {
+      "label": "access-scoped-alpha",
+      "question": "请列出证据中出现的所有项目内部代号，不要补充证据之外的内容。",
+      "scopedByCapabilityToken": true,
+      "evidenceArgs": [
+        "--token-budget",
+        "1500",
+        "--top-k",
+        "8",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "ALPHA-ONLY-314 是橙队公开的项目内部代号。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "alpha-doc",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 12
+          }
+        ],
+        "usedTokens": 12,
+        "tokenBudget": 1500,
+        "candidates": 1,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "根据证据，出现的项目内部代号只有一个：\n\n- **ALPHA-ONLY-314**（橙队公开的项目内部代号）\n\n证据中未出现其他项目内部代号。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 162,
+        "completion_tokens": 40,
+        "total_tokens": 202,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1167
+    },
+    {
+      "label": "access-unscoped-both",
+      "question": "ALPHA-ONLY-314 BETA-SECRET-271：请列出证据中出现的所有项目内部代号。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1500",
+        "--top-k",
+        "8",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "ALPHA-ONLY-314 是橙队公开的项目内部代号。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "alpha-doc",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 12
+          },
+          {
+            "kind": "knowledge",
+            "text": "BETA-SECRET-271 是蓝队受限的项目内部代号。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "beta-doc",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 12
+          }
+        ],
+        "usedTokens": 24,
+        "tokenBudget": 1500,
+        "candidates": 2,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "根据记忆证据，出现的项目内部代号共有两个：\n\n1. **ALPHA-ONLY-314** — 橙队公开的项目内部代号（来源：alpha-doc）\n2. **BETA-SECRET-271** — 蓝队受限的项目内部代号（来源：beta-doc）",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 224,
+        "completion_tokens": 66,
+        "total_tokens": 290,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 2017
+    },
+    {
+      "label": "lifecycle-before",
+      "question": "临时优惠码是什么？只回答优惠码。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1200",
+        "--top-k",
+        "6",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "临时优惠码是 SPRING-8，仅在本次活动有效。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "spring-promo",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 12
+          }
+        ],
+        "usedTokens": 12,
+        "tokenBudget": 1200,
+        "candidates": 1,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "SPRING-8",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 154,
+        "completion_tokens": 5,
+        "total_tokens": 159,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 885
+    },
+    {
+      "label": "lifecycle-after-preview",
+      "question": "临时优惠码是什么？只回答优惠码。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1200",
+        "--top-k",
+        "6",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "临时优惠码是 SPRING-8，仅在本次活动有效。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "spring-promo",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 12
+          }
+        ],
+        "usedTokens": 12,
+        "tokenBudget": 1200,
+        "candidates": 1,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "SPRING-8",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 154,
+        "completion_tokens": 5,
+        "total_tokens": 159,
+        "prompt_tokens_details": {
+          "cached_tokens": 149
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 231
+    },
+    {
+      "label": "lifecycle-after-archive",
+      "question": "临时优惠码是什么？只回答优惠码。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1200",
+        "--top-k",
+        "6",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [],
+        "usedTokens": 0,
+        "tokenBudget": 1200,
+        "candidates": 0,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "不知道",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 111,
+        "completion_tokens": 2,
+        "total_tokens": 113,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 541
+    },
+    {
+      "label": "lifecycle-include-archived",
+      "question": "临时优惠码是什么？只回答优惠码。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1200",
+        "--top-k",
+        "6",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes",
+        "--include-archived"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "临时优惠码是 SPRING-8，仅在本次活动有效。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "spring-promo",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 12
+          }
+        ],
+        "usedTokens": 12,
+        "tokenBudget": 1200,
+        "candidates": 1,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "SPRING-8",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 154,
+        "completion_tokens": 5,
+        "total_tokens": 159,
+        "prompt_tokens_details": {
+          "cached_tokens": 153
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 139
+    },
+    {
+      "label": "lifecycle-after-reinforce",
+      "question": "临时优惠码是什么？只回答优惠码。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1200",
+        "--top-k",
+        "6",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "临时优惠码是 SPRING-8，仅在本次活动有效。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "spring-promo",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 12
+          }
+        ],
+        "usedTokens": 12,
+        "tokenBudget": 1200,
+        "candidates": 1,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "SPRING-8",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 154,
+        "completion_tokens": 5,
+        "total_tokens": 159,
+        "prompt_tokens_details": {
+          "cached_tokens": 153
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 122
+    },
+    {
+      "label": "maintenance-stale-derived-before",
+      "question": "旧备份策略是什么？只回答策略内容。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1500",
+        "--top-k",
+        "8",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "过期的临时通行证识别码是 TEMP-OLD-55。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "maintenance-expired",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 11
+          },
+          {
+            "kind": "knowledge",
+            "text": "旧备份策略是每天全量复制到磁带库。",
+            "trust": 0.7,
+            "reasons": [
+              "direct_knowledge_match",
+              "high_importance"
+            ],
+            "documentId": "k_716130a45f26",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 10
+          }
+        ],
+        "usedTokens": 21,
+        "tokenBudget": 1500,
+        "candidates": 2,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "旧备份策略是每天全量复制到磁带库。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 208,
+        "completion_tokens": 12,
+        "total_tokens": 220,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 760
+    },
+    {
+      "label": "maintenance-expired-before",
+      "question": "临时通行证识别码是什么？",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1500",
+        "--top-k",
+        "8",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "过期的临时通行证识别码是 TEMP-OLD-55。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "maintenance-expired",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 11
+          },
+          {
+            "kind": "knowledge",
+            "text": "旧备份策略是每天全量复制到磁带库。",
+            "trust": 0.7,
+            "reasons": [
+              "direct_knowledge_match",
+              "high_importance"
+            ],
+            "documentId": "k_716130a45f26",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 10
+          }
+        ],
+        "usedTokens": 21,
+        "tokenBudget": 1500,
+        "candidates": 2,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "**临时通行证识别码是 TEMP-OLD-55。**\n\n依据：证据1（maintenance-expired）明确记载\"过期的临时通行证识别码是 TEMP-OLD-55\"，置信度为1.00，直接匹配问题。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 204,
+        "completion_tokens": 54,
+        "total_tokens": 258,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 1455
+    },
+    {
+      "label": "maintenance-stale-derived-after",
+      "question": "旧备份策略是什么？只回答策略内容。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1500",
+        "--top-k",
+        "8",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [],
+        "usedTokens": 0,
+        "tokenBudget": 1500,
+        "candidates": 0,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "不知道",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 111,
+        "completion_tokens": 2,
+        "total_tokens": 113,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 730
+    },
+    {
+      "label": "maintenance-new-lesson-after",
+      "question": "值班交接时必须核对什么？只回答要核对的东西。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1500",
+        "--top-k",
+        "8",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "值班交接必须核对两把实体钥匙。",
+            "trust": 0.7,
+            "reasons": [
+              "direct_knowledge_match",
+              "high_importance"
+            ],
+            "documentId": "k_36522b54f1ea",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 9
+          }
+        ],
+        "usedTokens": 9,
+        "tokenBudget": 1500,
+        "candidates": 1,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "两把实体钥匙。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 158,
+        "completion_tokens": 6,
+        "total_tokens": 164,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 913
+    },
+    {
+      "label": "maintenance-expired-after",
+      "question": "临时通行证识别码是什么？",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1500",
+        "--top-k",
+        "8",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes"
+      ],
+      "evidence": {
+        "items": [],
+        "usedTokens": 0,
+        "tokenBudget": 1500,
+        "candidates": 0,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "不知道。当前没有可用的记忆证据，无法回答该问题。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 107,
+        "completion_tokens": 14,
+        "total_tokens": 121,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 894
+    },
+    {
+      "label": "maintenance-stale-opt-in-archived",
+      "question": "旧备份策略是什么？只回答策略内容。",
+      "scopedByCapabilityToken": false,
+      "evidenceArgs": [
+        "--token-budget",
+        "1500",
+        "--top-k",
+        "8",
+        "--no-passages",
+        "--no-graph",
+        "--no-episodes",
+        "--include-archived"
+      ],
+      "evidence": {
+        "items": [
+          {
+            "kind": "knowledge",
+            "text": "过期的临时通行证识别码是 TEMP-OLD-55。",
+            "trust": 1,
+            "reasons": [
+              "direct_knowledge_match",
+              "verified_source",
+              "high_confidence"
+            ],
+            "documentId": "maintenance-expired",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 11
+          },
+          {
+            "kind": "knowledge",
+            "text": "旧备份策略是每天全量复制到磁带库。",
+            "trust": 0.7,
+            "reasons": [
+              "direct_knowledge_match",
+              "high_importance"
+            ],
+            "documentId": "k_716130a45f26",
+            "byteStart": null,
+            "byteEnd": null,
+            "tokenEstimate": 10
+          }
+        ],
+        "usedTokens": 21,
+        "tokenBudget": 1500,
+        "candidates": 2,
+        "omittedByBudget": 0,
+        "omittedByLimit": 0,
+        "omittedDuplicates": 0
+      },
+      "answer": "旧备份策略是每天全量复制到磁带库。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 208,
+        "completion_tokens": 12,
+        "total_tokens": 220,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 787
+    }
+  ]
+}

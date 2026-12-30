@@ -1,0 +1,251 @@
+{
+  "schema": "agfm-host-capabilities-smoke-v1",
+  "when": "2026-12-30T11:20:56.814Z",
+  "options": {
+    "agfm": "agfm.exe",
+    "out": "benchmarks/results/host-capabilities-smoke.json"
+  },
+  "summary": {
+    "checks": 17,
+    "passed": 17,
+    "failed": [],
+    "cliCalls": 18
+  },
+  "checks": {
+    "decisions_low_risk_auto_approved": true,
+    "decisions_high_risk_missing_sides_blocks": true,
+    "decisions_reversible_without_recovery_blocks": true,
+    "decisions_recoverable_high_risk_approved": true,
+    "decisions_irreversible_rejected_even_with_recovery_text": true,
+    "decisions_persisted_audit_records": true,
+    "behaviors_register_starts_in_progress": true,
+    "behaviors_transitions_are_done_in_progress_retired": true,
+    "behaviors_final_readback_keeps_definition": true,
+    "behaviors_transition_log_audits_all_three_changes": true,
+    "admission_blocks_write_above_limit": true,
+    "admission_without_gate_allows_write": true,
+    "doctor_reports_healthy_workspace": true,
+    "stats_reflect_persisted_knowledge_and_staging": true,
+    "usage_matches_doctor_accounting": true,
+    "recover_healthy_workspace_succeeds": true,
+    "doctor_detects_corrupt_jsonl_with_exit_two": true
+  },
+  "scenarios": {
+    "decisions": {
+      "low": {
+        "decision_id": "decision_67a2f12859d5b1a3",
+        "decision_text": "整理项目文件",
+        "risk_level": "low",
+        "thesis": "",
+        "antithesis": "",
+        "irreversible": null,
+        "recoverable_via": "",
+        "reviewed": false,
+        "approved": true,
+        "outcome": "approved",
+        "reason": "low 风险决策在当前配置下无需审查，自动放行",
+        "audit": {
+          "thesis_weight": 0,
+          "antithesis_weight": 0,
+          "risk_adjusted_score": 0,
+          "risk_multiplier": 1,
+          "risk_level": "low",
+          "thesis_length": 0,
+          "antithesis_length": 0,
+          "advisory_only": true,
+          "gate": "auto"
+        },
+        "timestamp": "2026-12-30T19:20:56.373+08:00"
+      },
+      "missing": {
+        "decision_id": "decision_f0a2ed30c839cc6d",
+        "decision_text": "重装依赖",
+        "risk_level": "high",
+        "thesis": "",
+        "antithesis": "",
+        "irreversible": null,
+        "recoverable_via": "",
+        "reviewed": true,
+        "approved": false,
+        "outcome": "needs_more_info",
+        "reason": "缺少正面和/或反面理由，无法完成正反合审查；请补充 thesis 与 antithesis 后重试。",
+        "audit": {
+          "thesis_weight": 0,
+          "antithesis_weight": 0,
+          "risk_adjusted_score": 0,
+          "risk_multiplier": 1.5,
+          "risk_level": "high",
+          "thesis_length": 0,
+          "antithesis_length": 0,
+          "advisory_only": true,
+          "gate": "missing_sides"
+        },
+        "timestamp": "2026-12-30T19:20:56.416+08:00"
+      },
+      "noRecovery": {
+        "decision_id": "decision_56c3da7e6f6d657a",
+        "decision_text": "重装依赖",
+        "risk_level": "high",
+        "thesis": "修复损坏库",
+        "antithesis": "可能中断服务",
+        "irreversible": false,
+        "recoverable_via": "",
+        "reviewed": true,
+        "approved": false,
+        "outcome": "needs_more_info",
+        "reason": "irreversible=false 但缺少 recoverable_via；请写明如何回滚 / 恢复（备份、快照、重新部署等）。",
+        "audit": {
+          "thesis_weight": 0.4545,
+          "antithesis_weight": 0.5455,
+          "risk_adjusted_score": 0.8182,
+          "risk_multiplier": 1.5,
+          "risk_level": "high",
+          "thesis_length": 5,
+          "antithesis_length": 6,
+          "advisory_only": true,
+          "gate": "missing_recovery"
+        },
+        "timestamp": "2026-12-30T19:20:56.436+08:00"
+      },
+      "recoverable": {
+        "decision_id": "decision_de0608a27337c292",
+        "decision_text": "重装依赖",
+        "risk_level": "high",
+        "thesis": "修复损坏库",
+        "antithesis": "可能中断服务",
+        "irreversible": false,
+        "recoverable_via": "回滚到上一个 lockfile 快照",
+        "reviewed": true,
+        "approved": true,
+        "outcome": "approved",
+        "reason": "irreversible=false，可恢复路径：回滚到上一个 lockfile 快照",
+        "audit": {
+          "thesis_weight": 0.4545,
+          "antithesis_weight": 0.5455,
+          "risk_adjusted_score": 0.8182,
+          "risk_multiplier": 1.5,
+          "risk_level": "high",
+          "thesis_length": 5,
+          "antithesis_length": 6,
+          "advisory_only": true,
+          "gate": "recoverable"
+        },
+        "timestamp": "2026-12-30T19:20:56.459+08:00"
+      },
+      "irreversible": {
+        "decision_id": "decision_d3d7535f427aafe3",
+        "decision_text": "删除唯一备份",
+        "risk_level": "high",
+        "thesis": "释放空间",
+        "antithesis": "无法恢复",
+        "irreversible": true,
+        "recoverable_via": "无",
+        "reviewed": true,
+        "approved": false,
+        "outcome": "rejected",
+        "reason": "操作被标记为不可逆（irreversible=true），高风险审查拒绝放行；请先拆成可恢复的小步骤，或由用户明确授权。",
+        "audit": {
+          "thesis_weight": 0.5,
+          "antithesis_weight": 0.5,
+          "risk_adjusted_score": 0.75,
+          "risk_multiplier": 1.5,
+          "risk_level": "high",
+          "thesis_length": 4,
+          "antithesis_length": 4,
+          "advisory_only": true,
+          "gate": "irreversible"
+        },
+        "timestamp": "2026-12-30T19:20:56.484+08:00"
+      },
+      "persistedReviewFiles": 5
+    },
+    "behaviors": {
+      "registered": {
+        "behaviorId": "handle_timeout",
+        "status": "in_progress",
+        "pattern": "重试3次然后记录错误并通知用户"
+      },
+      "transitions": [
+        "done",
+        "in_progress",
+        "retired"
+      ],
+      "final": {
+        "status": "retired",
+        "pattern": "重试3次然后记录错误并通知用户",
+        "description": "超时处理"
+      },
+      "transitionLog": [
+        {
+          "from": "in_progress",
+          "to": "done"
+        },
+        {
+          "from": "done",
+          "to": "in_progress"
+        },
+        {
+          "from": "in_progress",
+          "to": "retired"
+        }
+      ]
+    },
+    "operations": {
+      "admissionBlocked": {
+        "exitCode": 1,
+        "ok": false,
+        "error": "超出配额: workspace 常规文件占用 217 字节已达到 / 超过写入门槛 1 字节；只读、删除 / 清理与恢复仍可继续"
+      },
+      "normalWrite": {
+        "docId": "ok-doc",
+        "status": "created"
+      },
+      "healthy": {
+        "healthy": true,
+        "busy": false,
+        "checkedFiles": 5,
+        "issues": 0,
+        "totalBytes": 1122
+      },
+      "stats": {
+        "knowledgeDocs": 1,
+        "stagingRecords": 1,
+        "snapshots": 0,
+        "checkpoints": 0
+      },
+      "usage": {
+        "totalBytes": 1122,
+        "byArea": {
+          "access": 117,
+          "archival": 0,
+          "checkpoints": 0,
+          "context": 273,
+          "episodes": 0,
+          "graph": 0,
+          "knowledge": 333,
+          "metadata": 100,
+          "other": 0,
+          "snapshots": 0,
+          "staging": 299,
+          "transactions": 0,
+          "workflow": 0
+        }
+      },
+      "recoverHealthyExit": 0,
+      "recoveredTransactions": [],
+      "recoveredHealthy": true,
+      "corruptDoctor": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "staging",
+            "path": "staging\\staging_20261230T1900.jsonl",
+            "line": 2,
+            "message": "key must be a string at line 1 column 2"
+          }
+        ]
+      }
+    }
+  }
+}

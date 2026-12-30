@@ -3,7 +3,7 @@
 > 按时间倒序记录全部变化。最新已发布版本是 **0.11.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.11.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
-## 未发布（本地源码）— 真实模型闭环：信任下限、有界续聊与恢复
+## 未发布（本地源码）— 真实模型闭环：信任、续聊、知识维护与宿主治理
 
 - 通过 Basalt-Ada 上的 Qwen4 2.000 bpw 做真实多轮证据答题时，默认 `recall_evidence` 会把低信任说法和高信任事实一起交给模型。
   模型通常能识别 trust 差异，但仍可能复述被否定的错误说法，甚至把未确认内容当成答案。
@@ -21,6 +21,16 @@
   拦截且确认后保留 `previous_text`；检查点回退到 `rollback` 分支后可答旧值，原 `main` 的较新值保留并可恢复；定向擦除后知识 / staging /
   context / Episode 副本和模型答案不再含暗号，外部未知副本被报告为非干净；图关联证据可召回非词面文档，但宿主须先把 Core 的节点 ID
   和关系解码成人名再交给模型，否则 qwen4 会因只看到内部 ID 而拒绝作答；活动 Episode 可被模型使用，撤回后默认证据不再召回而历史仍可查。
+- 新增 `scripts/real-model-knowledge-maintenance.mjs`，真实 qwen4 再跑 **21 项检查（全部通过，14 次模型调用）**：1355 字文档全篇估算
+  855 tokens 放不进 200 预算时，Core 只装入 100-token 的精确 passage，模型据它答出“十七天”；namespace 只授权 alpha 时证据和回答都
+  不含 beta 秘密，无令牌对照能看到两者，越权与撤销后调用都被拒绝并留审计；TTL 预览不改状态，实际软归档后默认证据与模型都忘掉，
+  `--include-archived` 仍可核对，reinforce 后恢复；完整维护一次完成失效派生隔离、活跃 Episode 巩固、过期知识软归档，重复运行
+  created / quarantined / lifecycle archived 均为 0 且 revision 不变。也实测到撤回来源后、显式维护前派生知识仍会被默认证据使用，
+  这是核心文档声明的显式治理边界，不是自动传播。
+- 新增无模型 `scripts/host-capabilities-smoke.mjs`：真实 CLI 与磁盘验证 **17 项（全部通过）**，覆盖决策五条结构闸门与审计落盘、
+  行为三态及转换日志、`AGFM_WORKSPACE_ADMISSION_BYTES` 写入门槛、doctor 健康与坏 JSONL 检测（退出码 2）、stats / usage 一致、
+  健康 workspace 的 recover。配额策略、批量原子性、线协议 / FFI 和失败注入仍由 `cargo test --workspace --locked` 的 301 项测试覆盖，
+  本次没有把它们全部重写成真实模型脚本。
 
 ## agfm-core 0.11.0 — 2026-12-29 · 主张时间、确定性维护、质量基准与定向擦除
 
