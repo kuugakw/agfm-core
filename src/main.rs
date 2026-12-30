@@ -50,6 +50,15 @@ struct Cli {
     #[arg(long, global = true, env = "AGFM_CONTEXT_EVICTION_RATIO")]
     context_eviction_ratio: Option<f64>,
 
+    /// 关闭 JSONL 追加后的逐条 sync_data，换取吞吐；默认每条成功追加都同步到稳定存储
+    #[arg(
+        long,
+        global = true,
+        env = "AGFM_NO_SYNC_JSONL_WRITES",
+        action = clap::ArgAction::SetTrue
+    )]
+    no_sync_jsonl_writes: bool,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -1178,6 +1187,7 @@ fn run(cli: Cli) -> CliResult {
         token,
         context_max_tokens,
         context_eviction_ratio,
+        no_sync_jsonl_writes,
         command,
     } = cli;
 
@@ -1279,6 +1289,10 @@ fn run(cli: Cli) -> CliResult {
     }
     if let Some(ratio) = context_eviction_ratio {
         config = config.with_context_eviction_ratio(ratio);
+        has_override = true;
+    }
+    if no_sync_jsonl_writes {
+        config = config.with_sync_jsonl_writes(false);
         has_override = true;
     }
     let opened = if has_override {

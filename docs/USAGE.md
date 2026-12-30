@@ -56,6 +56,11 @@ fn example() -> Result<(), agfm_core::MemoryError> {
 `hub.process_archival(None)` 按粗分类归档待处理流水，`archive_to_category` 可显式指定分类；重复处理不会重复追加同分类记录。
 归档是逐行追加与幂等重放的组合，不是跨文件事务；存在解析失败时 `full_cleanup()` 不会删除相关过期文件。归档文件是历史，不应随意编辑。
 
+本地源码新增 `Config::sync_jsonl_writes`，默认 `true`：每次 staging / archival / 审计 / 行为迁移 JSONL 追加都会在
+flush 后执行 `sync_data`，再返回成功；小时文件格式与轮转规则不变。可用 `.with_sync_jsonl_writes(false)` 或 CLI
+`--no-sync-jsonl-writes` 显式关闭。关闭后仍逐条 flush 到 OS，不等于每条已到物理介质；真实断电风险与目录项 / 硬件
+边界见 [持久化与失败语义](OPERATIONS.md#4-持久化与失败语义)。
+
 ### context：有界短期窗口
 
 `add_to_context(text, source)` 追加条目；超过 `context_max_tokens` 时淘汰最旧部分，单条过大则截断。当前 token 数是近似估算，不是模型

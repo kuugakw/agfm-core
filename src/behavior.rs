@@ -58,11 +58,12 @@ pub struct BehaviorStore {
     transitions_log: PathBuf,
     behaviors: BTreeMap<String, Behavior>,
     blocked_ids: HashSet<String>,
+    sync_jsonl_writes: bool,
 }
 
 impl BehaviorStore {
     /// 打开（或创建）`<workspace>/workflow/behaviors/` 并加载已有行为。
-    pub(crate) fn new(workspace: &Path) -> Result<Self> {
+    pub(crate) fn new(workspace: &Path, sync_jsonl_writes: bool) -> Result<Self> {
         let workflow_dir = workspace.join("workflow");
         let behaviors_dir = workflow_dir.join("behaviors");
         fs::create_dir_all(&behaviors_dir)?;
@@ -71,6 +72,7 @@ impl BehaviorStore {
             transitions_log: workflow_dir.join("transitions.log"),
             behaviors: BTreeMap::new(),
             blocked_ids: HashSet::new(),
+            sync_jsonl_writes,
         };
         store.load()?;
         Ok(store)
@@ -135,7 +137,11 @@ impl BehaviorStore {
 
     fn append_transition(&self, transition: &BehaviorTransition) -> Result<()> {
         let line = serde_json::to_string(transition)?;
-        util::append_json_lines(&self.transitions_log, &[line])
+        if self.sync_jsonl_writes {
+            util::append_json_lines_durable(&self.transitions_log, &[line])
+        } else {
+            util::append_json_lines(&self.transitions_log, &[line])
+        }
     }
 
     /// 重放上次中断留下的写前意图：日志缺失时补写，然后清除 pending 标记。

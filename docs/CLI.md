@@ -17,6 +17,7 @@ agfm [GLOBAL OPTIONS] <COMMAND> [ARGS]
       --token <TOKEN>      受限能力令牌；也可用 AGFM_TOKEN
       --context-max-tokens N       本次打开的活动窗口估算上限；也可用 AGFM_CONTEXT_MAX_TOKENS
       --context-eviction-ratio R   本次打开超限时一次淘汰最旧内容的比例 (0,1]；也可用 AGFM_CONTEXT_EVICTION_RATIO
+      --no-sync-jsonl-writes       显式关闭 JSONL 追加的逐条 sync_data；默认开启同步，也可用 AGFM_NO_SYNC_JSONL_WRITES=true
   -h, --help · -V, --version
 ```
 
@@ -25,6 +26,9 @@ agfm [GLOBAL OPTIONS] <COMMAND> [ARGS]
 - `--context-max-tokens` / `--context-eviction-ratio` 是本地源码新增的窗口覆盖选项，分别对应 `Config::with_context_max_tokens` /
   `with_context_eviction_ratio`。它们只在本次 `agfm` 进程打开 workspace 时生效，不写回默认配置；同一 workspace 的连续命令必须传同一组覆盖值。
   默认仍为 128000 / 0.5。要把 CLI 当成真实模型的宿主时，须把窗口设到模型预算以内；这两个选项不改变快照精确恢复可暂时超限的语义。
+- JSONL 追加默认逐条持久化：`stage`、归档、访问审计、行为迁移在写入并 flush 后同步数据，才返回成功，所以断电风险
+  不等于“当前小时全部未保存”。`--no-sync-jsonl-writes` 仅本次进程显式退回纯 flush，不推荐用于不能重建的流水；它不把
+  多文件写入变成事务。目录项 / 硬件边界见[运行与数据](OPERATIONS.md#4-持久化与失败语义)。
 - `--state`、`--metadata`、`--details` 等 JSON 参数可传字面量，也可用 `@文件` 从文件读取。状态、元数据都应是 JSON 对象。
 
 | 退出码 | 含义 |

@@ -235,9 +235,10 @@ node scripts/process-kill-recovery.mjs --out=benchmarks/results/process-kill-rec
 
 **边界（不能把它叫真断电）：** 强杀只终止进程，Windows 已把写入缓存在 OS 中，掉电会丢失的页缓存 / 磁盘写缓存本次仍在。
 源码核对：`write_atomic` 顺序是临时文件 → 文件 `sync_all` → rename；`sync_parent_dir` 只在 Unix 使用并忽略失败，Windows 上是空实现。
-[`DESIGN.md`](<../docs/DESIGN.md>) 与 [`OPERATIONS.md`](<../docs/OPERATIONS.md>) 也明确说 staging / archival / 审计等 JSONL 追加只 flush，
-不逐条 fsync，真实掉电可能丢最后几条，且没有所有 Store 的通用 WAL。故本次证明了**进程崩溃后批事务可恢复、文件不会半截解析**，
-没有证明断电后已 flush 数据、rename 元数据、所有 JSONL、磁盘硬件或所有竞态都能不丢；也未做真实 OS 重启、断电或内核故障注入。
+本报告采集时的默认实现中，staging / archival / 审计等 JSONL 追加只 flush、不逐条 fsync；随后已将新写入默认改为
+`sync_data`（见 [`OPERATIONS.md`](<../docs/OPERATIONS.md>)），但**没有为这次改动重新做或声称真实断电试验**，历史报告也
+不追写为已验证。故本报告证明了**进程崩溃后批事务可恢复、文件不会半截解析**，没有证明断电后已 flush 数据、rename 元数据、
+所有 JSONL、磁盘硬件或所有竞态都能不丢；也未做真实 OS 重启、断电或内核故障注入。
 
 ## 覆盖矩阵与未声称的保证
 
@@ -249,7 +250,7 @@ node scripts/process-kill-recovery.mjs --out=benchmarks/results/process-kill-rec
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定、失败注入与并发锁等 | `cargo test --workspace --locked`（47 个测试目标，301 项） | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定、失败注入与并发锁等 | `cargo test --workspace --locked`（47 个测试目标，303 项） | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。

@@ -427,14 +427,18 @@ impl LoadedStores {
             &mut episodes,
         )?;
         Ok(Self {
-            staging: StagingLog::new(workspace, config.staging_roll_hours)?,
-            archival: ArchivalStore::new(workspace)?,
+            staging: StagingLog::new_with_durability(
+                workspace,
+                config.staging_roll_hours,
+                config.sync_jsonl_writes,
+            )?,
+            archival: ArchivalStore::new(workspace, config.sync_jsonl_writes)?,
             snapshots: SnapshotStore::new(workspace)?,
             knowledge,
             episodes,
             graph: GraphStore::new(workspace)?,
             decisions: DecisionStore::new(workspace, config.review_high_risk_only)?,
-            behaviors: BehaviorStore::new(workspace)?,
+            behaviors: BehaviorStore::new(workspace, config.sync_jsonl_writes)?,
             context: ContextWindow::open(
                 workspace,
                 config.context_max_tokens,
@@ -534,7 +538,7 @@ impl MemoryHub {
 
         let loaded = LoadedStores::load(&config, &workspace)?;
         let checkpoints = MemoryCheckpointStore::new(&workspace)?;
-        let access = AccessStore::new(&workspace)?;
+        let access = AccessStore::new(&workspace, config.sync_jsonl_writes)?;
         if let Some(mut meta) = meta_to_upgrade {
             // 所有 Store 成功加载后才升级标记；写入失败则本次打开失败且旧标记保持不变。
             meta["schema_version"] = json!(SCHEMA_VERSION);

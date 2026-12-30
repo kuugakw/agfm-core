@@ -142,3 +142,34 @@ fn cli_context_config_rejects_zero_limit_and_invalid_ratio() {
     );
     assert!(!too_large.status.success());
 }
+
+#[test]
+fn cli_no_sync_jsonl_writes_is_an_explicit_opt_out_and_still_persists_staging() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().to_string_lossy().into_owned();
+    let staged = agfm(
+        &workspace,
+        &[
+            "--no-sync-jsonl-writes",
+            "--json",
+            "stage",
+            "state",
+            "opt out keeps normal flush persistence",
+            "--source",
+            "smoke",
+        ],
+    );
+    assert_eq!(
+        json(&staged)["content"],
+        "opt out keeps normal flush persistence"
+    );
+    let records = json(&agfm(
+        &workspace,
+        &["--no-sync-jsonl-writes", "--json", "log", "--limit", "10"],
+    ));
+    assert_eq!(records.as_array().unwrap().len(), 1);
+    assert_eq!(
+        records[0]["content"],
+        "opt out keeps normal flush persistence"
+    );
+}

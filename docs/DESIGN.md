@@ -56,7 +56,9 @@ staging / archival / 审计是追加 JSONL。检索、标签、向量和 passage
 - 单条写入尽量把状态变更限制在一个原子文件替换或可重放的追加记录。
 - `write_batch` 覆盖 knowledge、Episode 与 graph：先备份三个目录，失败则恢复，进程中断由下次打开按事务清单收尾。
 - 检查点恢复先核对副本大小与哈希，再交换 live 路径并重建 Store；`clear_all` 也是带备份的 rename 事务。
-- 流水与归档追加不逐条 `fsync`，掉电可能丢最后几条；它们也不是跨文件全局事务，靠 `dedup_id` 重放收敛。
+- 流水、归档、访问审计与行为迁移的 JSONL 追加默认在 flush 后逐次 `sync_data`，成功返回不依赖进程退出或稍后的
+  OS 写回。它们仍不是跨文件全局事务，靠 `dedup_id` 重放收敛；显式关闭 `sync_jsonl_writes` 后退回纯 flush，
+  真实掉电可能丢最后若干条。文件同步也不替代备份、目录项持久性或硬件 / 文件系统的真实保证。
 - 回滚或恢复本身失败时 hub 进入 **poisoned**：变更被拒绝，读取与体检仍可做；丢弃句柄重新 `open` 才能继续。
 
 ### 3.3 为什么要 poisoned

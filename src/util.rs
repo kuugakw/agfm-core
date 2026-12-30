@@ -302,6 +302,18 @@ pub fn repair_trailing_newline(path: &Path) -> Result<()> {
 
 /// 向 JSONL 文件追加若干条已经序列化好的单行 JSON。
 pub fn append_json_lines(path: &Path, lines: &[String]) -> Result<()> {
+    append_json_lines_mode(path, lines, false)
+}
+
+/// 向 JSONL 文件追加并在 flush 后 `sync_data`，返回成功前要求数据同步到稳定存储。
+///
+/// 只保证本文件已写入的数据；不把多文件 / 多 Store 变成事务。新建文件的目录项在 Windows
+/// 上没有额外的目录 fsync，硬件或文件系统仍可能违反同步承诺。
+pub fn append_json_lines_durable(path: &Path, lines: &[String]) -> Result<()> {
+    append_json_lines_mode(path, lines, true)
+}
+
+fn append_json_lines_mode(path: &Path, lines: &[String], sync_data: bool) -> Result<()> {
     if lines.is_empty() {
         return Ok(());
     }
@@ -316,7 +328,11 @@ pub fn append_json_lines(path: &Path, lines: &[String]) -> Result<()> {
     }
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     let start_len = file.metadata()?.len();
-    if let Err(err) = file.write_all(buffer.as_bytes()).and_then(|_| file.flush()) {
+    let write_result = file
+        .write_all(buffer.as_bytes())
+        .and_then(|_| file.flush())
+        .and_then(|_| if sync_data { file.sync_data() } else { Ok(()) });
+    if let Err(err) = write_result {
         // 追加失败时截断本次已经写入的字节，避免留下半行 / 重复前缀让后续重试读到坏数据。
         return match file.set_len(start_len) {
             Ok(()) => {
@@ -468,6 +484,16 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[2], "{\"c\":3}");
+    }
+
+    #[test]
+    fn durable_append_persists_complete_lines_across_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("durable.jsonl");
+        append_json_lines_durable(&path, &["{\"first\":1}".to_string()]).unwrap();
+        append_json_lines_durable(&path, &["{\"second\":2}".to_string()]).unwrap();
+        let reopened = fs::read_to_string(&path).unwrap();
+        assert_eq!(reopened, "{\"first\":1}\n{\"second\":2}\n");
     }
 
     #[test]

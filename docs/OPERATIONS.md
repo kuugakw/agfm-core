@@ -36,6 +36,7 @@ fn open_configured() -> Result<MemoryHub, agfm_core::MemoryError> {
 | `workspace` | `agfm_core_data` | 数据目录；CLI 用 `-w` / `AGFM_WORKSPACE` 覆盖 |
 | `context_max_tokens` | `128000` | 上下文估算 token 上限；淘汰比例默认 0.5 |
 | `staging_roll_hours` | `1` | 流水按小时滚动；`retention_days` 默认 7 影响清理 |
+| `sync_jsonl_writes` | `true` | 每条 JSONL 追加 flush 后再 `sync_data`；设 `false` 可退回纯 flush 换吞吐 |
 | `rag_top_k` | `5` | 普通知识检索未给 `top_k` 时的默认值 |
 | `review_high_risk_only` | `true` | 决策审查只对高风险要求完整论证；中风险可改为也审查 |
 | `snapshot_on_context_clear` | `true` | 清空上下文前是否先快照 |
@@ -82,8 +83,16 @@ fn open_configured() -> Result<MemoryHub, agfm_core::MemoryError> {
 ## 4. 持久化与失败语义
 
 - **整文件 JSON**：临时文件写完、同步、rename 替换。知识 / Episode 单条独立文件；概念图整图保存在一个文件中。
-- **JSONL 追加**：staging、archival、审计、行为迁移日志逐行追加并 flush；最后若干条可能未落稳到物理介质，且没有全局 WAL。
-  归档的幂等靠 `dedup_id`，不要依赖一条 marker。
+- **JSONL 追加（默认逐条同步）**：staging、archival、访问审计、行为迁移日志逐行追加并 flush。默认
+  `sync_jsonl_writes=true`：数据写完后调用 `sync_data`，成功后追加才返回；`archival::append` 与 behavior 的日志
+  同步失败会作为错误返回，访问审计仍是尽力写入、不会改变授权结果。因此成功返回的流水不依赖进程退出或稍后的
+  OS 写回；断电不会仅仅因为当前小时还没滚动就删掉已经成功同步的记录。每小时文件只是分组和轮转边界，不是延迟
+  保存一小时。仍没有全局 WAL：staging、context 等跨文件可能不一致，靠 `dedup_id` 重放收敛，归档的幂等不要
+  依赖某条 marker。`sync_data` 不能防硬件 / 文件系统撒谎，Windows 上新建小时文件的目录项没有额外的目录 fsync；
+  严格物理掉电证明仍需目标机器与存储栈试验。
+- **显式退回纯 flush**：CLI `--no-sync-jsonl-writes`（环境变量 `AGFM_NO_SYNC_JSONL_WRITES=true`）或库
+  `Config::with_sync_jsonl_writes(false)` 只执行 write + flush。进程崩溃通常仍保有 OS 页缓存，但真实掉电可能丢
+  最后一个写回窗口内的记录；窗口由 OS 写回策略决定，不保证恰好一小时，也不应把它当成可靠存档。
 - **单写者**：每 workspace 一个操作系统级排他锁，同时只能一个句柄写；读缓存和内存索引由写入 / 删除失效。没有多写者协调。
 - **有限批事务**：`write_batch` 覆盖知识、Episode、图的写删，先把这些目录备份到 `.agfm-batch-tx`，失败回滚，重开按清单收尾。
   它不覆盖上下文、归档、快照、检查点、访问审计或其它层。

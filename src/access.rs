@@ -415,11 +415,12 @@ pub(crate) struct AccessStore {
     dir: PathBuf,
     namespaces: BTreeMap<String, NamespaceRecord>,
     capabilities: BTreeMap<String, CapabilityRecord>,
+    sync_jsonl_writes: bool,
 }
 
 impl AccessStore {
     /// 打开（或初始化）`access/`。命名空间注册表总是包含 [`DEFAULT_NAMESPACE`]。
-    pub(crate) fn new(workspace: &Path) -> Result<Self> {
+    pub(crate) fn new(workspace: &Path, sync_jsonl_writes: bool) -> Result<Self> {
         let dir = workspace.join(ACCESS_DIR);
         fs::create_dir_all(&dir)?;
         let namespaces_path = dir.join(NAMESPACES_FILE);
@@ -459,6 +460,7 @@ impl AccessStore {
             dir,
             namespaces,
             capabilities,
+            sync_jsonl_writes,
         };
         if !store.namespaces.contains_key(DEFAULT_NAMESPACE) {
             store.namespaces.insert(
@@ -789,7 +791,13 @@ impl AccessStore {
         let Ok(line) = serde_json::to_string(&event) else {
             return;
         };
-        let _ = util::append_json_lines(&self.audit_path(), &[line]);
+        let appended = if self.sync_jsonl_writes {
+            util::append_json_lines_durable(&self.audit_path(), &[line])
+        } else {
+            util::append_json_lines(&self.audit_path(), &[line])
+        };
+        // 审计是尽力落盘；即使同步失败也不能改变授权结果。
+        let _ = appended;
     }
 
     /// 读取全部审计事件；坏行跳过（`doctor` 会报出）。

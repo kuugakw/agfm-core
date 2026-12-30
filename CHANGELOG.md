@@ -3,7 +3,7 @@
 > 按时间倒序记录全部变化。最新已发布版本是 **0.11.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.11.0`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
-## 未发布（本地源码）— 真实模型闭环：信任、续聊、知识维护与宿主治理
+## 未发布（本地源码）— 真实模型闭环、JSONL 持久化与强杀恢复
 
 - 通过 Basalt-Ada 上的 Qwen4 2.000 bpw 做真实多轮证据答题时，默认 `recall_evidence` 会把低信任说法和高信任事实一起交给模型。
   模型通常能识别 trust 差异，但仍可能复述被否定的错误说法，甚至把未确认内容当成答案。
@@ -29,14 +29,21 @@
   这是核心文档声明的显式治理边界，不是自动传播。
 - 新增无模型 `scripts/host-capabilities-smoke.mjs`：真实 CLI 与磁盘验证 **17 项（全部通过）**，覆盖决策五条结构闸门与审计落盘、
   行为三态及转换日志、`AGFM_WORKSPACE_ADMISSION_BYTES` 写入门槛、doctor 健康与坏 JSONL 检测（退出码 2）、stats / usage 一致、
-  健康 workspace 的 recover。配额策略、批量原子性、线协议 / FFI 和失败注入仍由 `cargo test --workspace --locked` 的 301 项测试覆盖，
+健康 workspace 的 recover。配额策略、批量原子性、线协议 / FFI 和失败注入仍由 `cargo test --workspace --locked` 的自动测试覆盖，
   本次没有把它们全部重写成真实模型脚本。
 - 新增 `examples/crash_writer.rs` 与 `scripts/process-kill-recovery.mjs`，对运行中的持续批写入进程做 **24 次真实强制终止**
   （Windows `TerminateProcess` / Node SIGKILL），再以全新 CLI 进程 doctor → recover → doctor 并逐条核对：23 次留下批事务目录，
   其中 12 次恢复前 live knowledge 是不完整的 32 条批次之外的部分状态；恢复后 216/216 项检查通过，最终文档数全在 32 条批次边界，
   ID / 正文 / 元数据完整，23 个事务目录与 19 个强杀留下的临时文件全部清理，stats 与列表一致。**这不是实际断电**：OS 页缓存仍在；
-  `write_atomic` 有文件 `sync_all` + rename，但 Windows 无父目录 fsync，JSONL 追加也不逐条 fsync。真实掉电仍可能丢失最后流水或
-  目录元数据，不能把本次进程崩溃结论当成物理掉电持久性证明。
+  `write_atomic` 有文件 `sync_all` + rename，但 Windows 无父目录 fsync。采集该报告时 JSONL 追加默认不逐条 fsync；报告记录的是
+  当时版本的进程崩溃恢复，不能追写成物理掉电持久性证明。
+- 流水按小时轮转不等于整小时只在内存。针对性修改：`Config::sync_jsonl_writes` 新增并**默认 `true`**；staging 每追加一条在
+  `write_all` + `flush` 后调用 `sync_data`，同步成功才返回并推进序号。归档（单条 / 批量）、行为迁移也用同步追加并传播错误；
+  访问审计仍按原契约尽力写，尝试同步但失败不改变授权。新增 `util::append_json_lines_durable` 保留原 `append_json_lines` 的
+  flush-only 低层语义；库可用 `.with_sync_jsonl_writes(false)`、CLI 可用 `--no-sync-jsonl-writes` /
+  `AGFM_NO_SYNC_JSONL_WRITES=true` 显式退出逐条同步。小时文件格式、轮转和 `dedup_id` 不变，仍非跨文件事务或所有 Store 的 WAL。
+  `sync_data` 防的是已确认记录的 OS / 设备缓存丢写，不防硬件 / 文件系统失信；Windows 新建小时文件的目录项没有额外目录 fsync，
+  本次也没有真实断电仪可验证；这些边界写入 `DESIGN.md` / `OPERATIONS.md`，不把默认加强说成绝对硬件保证。
 
 ## agfm-core 0.11.0 — 2026-12-29 · 主张时间、确定性维护、质量基准与定向擦除
 

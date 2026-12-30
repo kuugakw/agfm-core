@@ -26,6 +26,9 @@ pub struct Config {
     pub snapshot_on_context_clear: bool,
     /// 临时流水文件保留天数；超过后可被 `full_cleanup` 清理。
     pub retention_days: u32,
+    /// 每次 JSONL 追加（流水、归档、访问审计、行为迁移）完成 flush 后是否同步数据到稳定存储；
+    /// 默认 `true`，让已返回成功的单条追加不再只停留在进程 / OS 缓存。设为 `false` 可换追加吞吐。
+    pub sync_jsonl_writes: bool,
     /// 知识冲突检测的 Jaccard 相似度阈值，取值 `[0, 1]`；`0` 表示关闭相似文本拦截。
     pub conflict_threshold: f64,
     /// hybrid 检索中向量通道在 RRF 融合里的权重（BM25 通道固定为 1.0）。
@@ -54,6 +57,7 @@ impl Default for Config {
             review_high_risk_only: true,
             snapshot_on_context_clear: true,
             retention_days: 7,
+            sync_jsonl_writes: true,
             conflict_threshold: 0.6,
             hybrid_vector_weight: 0.5,
             search_cache_entries: 32,
@@ -164,6 +168,13 @@ impl Config {
         self
     }
 
+    /// 设置 JSONL 追加是否逐条同步到稳定存储。默认开启；关闭后只 flush，进程仍活但真正掉电
+    /// 可能丢最后几条已追加记录。本开关不改变 staging 的小时文件格式或轮转边界。
+    pub fn with_sync_jsonl_writes(mut self, enabled: bool) -> Self {
+        self.sync_jsonl_writes = enabled;
+        self
+    }
+
     /// 设置知识相似文本冲突阈值（`0` 关闭相似拦截）。
     pub fn with_conflict_threshold(mut self, value: f64) -> Self {
         self.conflict_threshold = value;
@@ -214,6 +225,7 @@ mod tests {
         assert_eq!(config.context_max_tokens, 128_000);
         assert_eq!(config.rag_top_k, 5);
         assert!(config.snapshot_on_context_clear);
+        assert!(config.sync_jsonl_writes);
     }
 
     #[test]
@@ -250,6 +262,7 @@ mod tests {
             .with_review_high_risk_only(false)
             .with_snapshot_on_context_clear(false)
             .with_retention_days(2)
+            .with_sync_jsonl_writes(false)
             .with_conflict_threshold(0.0)
             .with_hybrid_vector_weight(0.3)
             .with_quota_policy(QuotaPolicy::new().with_max_batch_operations(8))
@@ -260,6 +273,7 @@ mod tests {
         assert_eq!(config.context_max_tokens, 100);
         assert_eq!(config.staging_roll_hours, 6);
         assert!(!config.review_high_risk_only);
+        assert!(!config.sync_jsonl_writes);
         assert_eq!(config.conflict_threshold, 0.0);
         assert_eq!(config.quotas.max_batch_operations, Some(8));
         assert!(config.persist_quota_policy);

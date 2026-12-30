@@ -62,16 +62,18 @@ struct ArchiveEntry<'a> {
 pub struct ArchivalStore {
     archival_dir: PathBuf,
     processed: HashMap<ArchiveCategory, HashSet<String>>,
+    sync_jsonl_writes: bool,
 }
 
 impl ArchivalStore {
     /// 打开（或创建）`<workspace>/archival/`。
-    pub(crate) fn new(workspace: &Path) -> Result<Self> {
+    pub(crate) fn new(workspace: &Path, sync_jsonl_writes: bool) -> Result<Self> {
         let archival_dir = workspace.join("archival");
         fs::create_dir_all(&archival_dir)?;
         Ok(Self {
             archival_dir,
             processed: HashMap::new(),
+            sync_jsonl_writes,
         })
     }
 
@@ -156,7 +158,12 @@ impl ArchivalStore {
             metadata: record.metadata.as_ref(),
         };
         let line = serde_json::to_string(&entry)?;
-        if let Err(err) = util::append_json_lines(&self.category_file(category), &[line]) {
+        let appended = if self.sync_jsonl_writes {
+            util::append_json_lines_durable(&self.category_file(category), &[line])
+        } else {
+            util::append_json_lines(&self.category_file(category), &[line])
+        };
+        if let Err(err) = appended {
             // 失败后丢弃缓存：下次重新从文件读取，避免与磁盘不一致
             self.processed.remove(&category);
             return Err(err);
@@ -246,7 +253,12 @@ impl ArchivalStore {
                 };
                 lines.push(serde_json::to_string(&entry)?);
             }
-            if let Err(err) = util::append_json_lines(&self.category_file(target), &lines) {
+            let appended = if self.sync_jsonl_writes {
+                util::append_json_lines_durable(&self.category_file(target), &lines)
+            } else {
+                util::append_json_lines(&self.category_file(target), &lines)
+            };
+            if let Err(err) = appended {
                 self.processed.remove(&target);
                 return Err(err);
             }

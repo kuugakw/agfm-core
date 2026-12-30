@@ -141,6 +141,7 @@ pub struct StagingLog {
     workspace: PathBuf,
     staging_dir: PathBuf,
     roll_hours: u32,
+    sync_jsonl_writes: bool,
     current: Option<OpenFile>,
     counted_lines: HashMap<PathBuf, u64>,
     last_append: Option<LastAppend>,
@@ -150,7 +151,16 @@ pub struct StagingLog {
 
 impl StagingLog {
     /// 打开（或创建）`<workspace>/staging/`。
+    #[cfg(test)]
     pub(crate) fn new(workspace: &Path, roll_hours: u32) -> Result<Self> {
+        Self::new_with_durability(workspace, roll_hours, true)
+    }
+
+    pub(crate) fn new_with_durability(
+        workspace: &Path,
+        roll_hours: u32,
+        sync_jsonl_writes: bool,
+    ) -> Result<Self> {
         if !(1..=24).contains(&roll_hours) {
             return Err(MemoryError::Config(
                 "staging_roll_hours 必须是 1~24 之间的整数".into(),
@@ -162,6 +172,7 @@ impl StagingLog {
             workspace: workspace.to_path_buf(),
             staging_dir,
             roll_hours,
+            sync_jsonl_writes,
             current: None,
             counted_lines: HashMap::new(),
             last_append: None,
@@ -290,11 +301,20 @@ impl StagingLog {
         };
         let mut line = serde_json::to_string(&record)?;
         line.push('\n');
+        let sync_jsonl_writes = self.sync_jsonl_writes;
         let write_result = {
             let open = self.current.as_mut().expect("ensure_open 之后一定存在");
-            open.file
+            let written = open
+                .file
                 .write_all(line.as_bytes())
-                .and_then(|_| open.file.flush())
+                .and_then(|_| open.file.flush());
+            written.and_then(|_| {
+                if sync_jsonl_writes {
+                    open.file.sync_data()
+                } else {
+                    Ok(())
+                }
+            })
         };
         if let Err(err) = write_result {
             // 失败后不能再沿用一个可能已经写了半行的句柄；关闭并丢弃行数缓存，
