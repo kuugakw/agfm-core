@@ -7,10 +7,11 @@
 
 | 通道 | 核心版本 | workspace schema | JSON 协议 | 命令数 |
 |---|---|---|---|---:|
-| 最新发布 | 0.11.0 | 7 | v10 | 28 |
-| 上一版 | 0.10.0 | 6 | v9 | 25 |
+| 最新发布 | 0.11.1 | 7 | v10 | 28 |
+| 上一版 | 0.11.0 | 7 | v10 | 28 |
 
-0.11.0 已于 2026-12-29 发布。它打开 schema 6 workspace 时会把 `meta.json` 升为 7；知识新增的
+0.11.1 已于 2026-12-30 发布，磁盘 schema 7、线协议 v10 与 0.11.0 相同，已有 schema 7 workspace 无需迁移。
+0.11.0 打开 schema 6 workspace 时会把 `meta.json` 升为 7；知识新增的
 `claim_key / valid_from / valid_until / supersedes` 都可缺省。**0.10.0 及更早二进制会拒绝更高 schema**，避免读后写回丢字段。
 真实数据升级前备份；要回退程序时恢复升级前的整个目录，而不是让旧程序强行打开新目录。完整变更见[0.11.0 发布说明](release-notes-agfm-core-v0.11.0.md#兼容与升级)。
 
@@ -157,7 +158,8 @@ cargo run --example demo --locked
 cargo run --example memory_quality --locked -- --json
 ```
 
-0.11.0 发布候选 workspace 共 **297 项测试通过**：core 与两个可选子 crate 的单元 / 集成测试，以及嵌入真实 Markdown 的文档编译测试。
+0.11.1 发布 workspace 在 debug 与 release 模式均为 **48 个测试目标、311 项通过**：core 与两个可选子 crate 的单元 /
+集成测试，以及嵌入真实 Markdown 的文档编译测试。历史 0.11.0 发布候选 workspace 的 **297 项通过**保留在当版记录中。
 文档代码块是编译契约，修改公开 API 时要同步文档。质量基准的指标含义见[0.11.0 发布说明](release-notes-agfm-core-v0.11.0.md#3-可重复的记忆质量基准)，
 它和内存检索基准不属同一类：
 

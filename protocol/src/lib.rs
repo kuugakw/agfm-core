@@ -26,7 +26,7 @@ use agfm_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 当前 JSON 线协议版本（0.11.0 为 v10）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
+/// 当前 JSON 线协议版本（0.11.1 为 v10）。请求必须显式携带同值 `protocol_version`；响应信封也总回报本版本。
 ///
 /// 不兼容的命令 / 字段变化必须提升这个版本，而不是复用当前版本悄悄改语义。
 /// v2 相对于 v1 新增 `write_batch` 与 `quota_exceeded`；v3 增加运行中读取 / 替换配额策略与用量观测；

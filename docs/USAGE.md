@@ -1,7 +1,7 @@
 # AGFM Core 使用手册
 
-> 面向集成者：每一层解决什么问题、常用 API、行为与边界。本文对应最新发布 **0.11.0**（2026-12-29）。
-> 第一次接入先读[根 README](../README.md)；0.11.0 的任务示例见[发布说明](release-notes-agfm-core-v0.11.0.md)。命令行见 [CLI 参考](CLI.md)，
+> 面向集成者：每一层解决什么问题、常用 API、行为与边界。本文对应最新发布 **0.11.1**（2026-12-30）。
+> 第一次接入先读[根 README](../README.md)；0.11.1 的持久化变化与边界见[发布说明](release-notes-agfm-core-v0.11.1.md)，0.11.0 的任务示例见[上一版发布说明](release-notes-agfm-core-v0.11.0.md)。命令行见 [CLI 参考](CLI.md)，
 > 协议见[协议参考](PROTOCOL.md)，配置与运维见[运行与数据](OPERATIONS.md)。精确字段、方法和错误类型以
 > [docs.rs 的 Rust API 文档](https://docs.rs/agfm-core)或本地 `cargo doc --workspace --no-deps --open` 为准。
 
@@ -56,7 +56,7 @@ fn example() -> Result<(), agfm_core::MemoryError> {
 `hub.process_archival(None)` 按粗分类归档待处理流水，`archive_to_category` 可显式指定分类；重复处理不会重复追加同分类记录。
 归档是逐行追加与幂等重放的组合，不是跨文件事务；存在解析失败时 `full_cleanup()` 不会删除相关过期文件。归档文件是历史，不应随意编辑。
 
-本地源码新增 `Config::sync_jsonl_writes`，默认 `true`：每次 staging / archival / 审计 / 行为迁移 JSONL 追加都会在
+0.11.1 新增 `Config::sync_jsonl_writes`，默认 `true`：每次 staging / archival / 审计 / 行为迁移 JSONL 追加都会在
 flush 后执行 `sync_data`，再返回成功；小时文件格式与轮转规则不变。可用 `.with_sync_jsonl_writes(false)` 或 CLI
 `--no-sync-jsonl-writes` 显式关闭。关闭后仍逐条 flush 到 OS，不等于每条已到物理介质；真实断电风险与目录项 / 硬件
 边界见 [持久化与失败语义](OPERATIONS.md#4-持久化与失败语义)。
@@ -67,7 +67,7 @@ flush 后执行 `sync_data`，再返回成功；小时文件格式与轮转规�
 tokenizer。每次变更原子写入 `context_state.json`。`clear_context(None)` 默认先创建 `before_context_clear` 快照再清空，可显式关闭。
 上下文是宿主的提示窗口，不是知识库；不要把长期事实只放在这里。
 
-本地源码还给 CLI 的全局参数增加了 `--context-max-tokens` / `--context-eviction-ratio`（环境变量 `AGFM_CONTEXT_MAX_TOKENS` /
+0.11.1 还给 CLI 的全局参数增加了 `--context-max-tokens` / `--context-eviction-ratio`（环境变量 `AGFM_CONTEXT_MAX_TOKENS` /
 `AGFM_CONTEXT_EVICTION_RATIO`）：只覆盖本次打开窗口的两个 `Config` 值，不持久化成 workspace 默认，缺省保持 128000 / 0.5。
 真实模型宿主必须自行把窗口限制到服务预算内并留出系统提示 / 输出余量；Core 的 token 是正文估算，不是 Qwen 的真实 tokenizer。
 无条件把这两个值改小不是扩容或长期存储方案；完整历史仍依赖 `stage_*`、归档或快照。
@@ -158,7 +158,7 @@ CLI 为 `lifecycle NOW --stale-after N [--apply]`，默认只预览。
 Knowledge 整条、BM25 passage、Active Episode、图关联知识；每路默认最多 `candidate_limit=32`。可按 `namespace`、`required_tags`、
 `include_archived` 过滤，可关闭后三路。`now` + `recency_half_life` 才启用新鲜度；`as_of` 是 0.11.0 字段，只作用于知识及其派生候选。
 
-**本地源码新增，尚未发布：** `EvidenceOptions::min_trust(0.0..=1.0)` 设置候选的最低 trust 权重（含端点）。默认 `0.0` 保持原行为；
+**0.11.1 新增：** `EvidenceOptions::min_trust(0.0..=1.0)` 设置候选的最低 trust 权重（含端点）。默认 `0.0` 保持原行为；
 例如 `min_trust(1.0)` 只保留已确认知识及其 passage / 图关联，排除未确认的 user / authored / model 说法与中性 trust 的 Episode。
 过滤发生在评分、`top_k` 与 token 预算选择之前，低信任候选不会占名额；若要回答“只依据已确认事实”，应由宿主显式选择该下限。
 目前只有 Rust 库与 CLI `evidence --min-trust N` 提供该选项，线协议 v10 尚未扩展。

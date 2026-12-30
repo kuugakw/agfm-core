@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //!
 //! 纯 Rust、纯文件（JSON / JSONL），无网络服务或数据库。入口是 [`MemoryHub`]，写方法需要 `&mut self`，
-//! 一个 workspace 同时只有一个持有独占锁的实例。当前发布版是 0.11.0（2026-12-29）。
+//! 一个 workspace 同时只有一个持有独占锁的实例。当前发布版是 0.11.1（2026-12-30）。
 //!
 //! # 从哪里找能力
 //!
@@ -19,6 +19,9 @@
 //!   恢复 / 回滚失败后 hub 可进入 poisoned，必须丢弃句柄重新打开。
 //! - **0.11.0 新增能力**：知识可选主张时间字段与 `as_of` 检索、[`MemoryHub::claim_timeline`]、显式 [`MemoryHub::run_maintenance`]、
 //!   固定 [`run_memory_quality_suite`]、定向 [`MemoryHub::erase_knowledge`] 与残留报告。
+//! - **0.11.1 新增能力**：[`EvidenceOptions::min_trust`] 候选信任下限、JSONL 追加默认逐条同步与
+//!   [`Config::sync_jsonl_writes`] 显式退出；CLI 新增 `--min-trust`、`--context-max-tokens` / `--context-eviction-ratio`
+//!   与 `--no-sync-jsonl-writes`。schema 7 与协议 v10 不变。
 //!
 //! 未用 `pub` 暴露的内部模块是实现细节。完整说明见文档根：`docs/USAGE.md`（逐层用法）、
 //! `docs/CLI.md`、`docs/PROTOCOL.md`、`docs/OPERATIONS.md` 与 `docs/DESIGN.md`；文档总索引 `docs/README.md`。

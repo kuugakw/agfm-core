@@ -11,7 +11,7 @@ extern "C" {
 /* Opaque engine handle; create with agfm_engine_open / agfm_scoped_engine_open. */
 typedef struct AgfmEngine AgfmEngine;
 
-/* Protocol version understood by this library (0.11.0: 10). */
+/* Protocol version understood by this library (0.11.1: 10). */
 uint32_t agfm_protocol_version(void);
 
 /*

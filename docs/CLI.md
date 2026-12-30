@@ -1,13 +1,13 @@
 # AGFM Core CLI 参考
 
-> 适用于 `agfm` 0.11.0（2026-12-29 发布）。行为以 `agfm <command> --help` 和[使用手册](USAGE.md)为准；本文按任务组织命令，不再按版本回顾。
-> 0.11.0 的完整任务示例、升级与限制见[发布说明](release-notes-agfm-core-v0.11.0.md)。
+> 适用于 `agfm` 0.11.1（2026-12-30 发布）。行为以 `agfm <command> --help` 和[使用手册](USAGE.md)为准；本文按任务组织命令，不再按版本回顾。
+> 0.11.1 的持久化变化、升级与限制见[发布说明](release-notes-agfm-core-v0.11.1.md)。
 
 ## 安装与全局约定
 
 ```bash
-# 从 crates.io 安装 0.11.0；也可从仓库根 cargo build --locked --bin agfm（target/debug/agfm）
-cargo install agfm-core --version 0.11.0 --locked
+# 从 crates.io 安装 0.11.1；也可从仓库根 cargo build --locked --bin agfm（target/debug/agfm）
+cargo install agfm-core --version 0.11.1 --locked
 ```
 
 ```text
@@ -23,7 +23,7 @@ agfm [GLOBAL OPTIONS] <COMMAND> [ARGS]
 
 - 全局选项可写在子命令前后。大多数 `--json` 输出的是领域对象本身（例如检索是数组），不是统一信封；协议信封只属于 `agfm-core-protocol`。
 - `--token` 只能用于知识、Episode 和图相关命令；宿主管理命令拒绝令牌。错误时退出码通常为 1；JSON 模式也会把错误写到 stdout 的 JSON。
-- `--context-max-tokens` / `--context-eviction-ratio` 是本地源码新增的窗口覆盖选项，分别对应 `Config::with_context_max_tokens` /
+- `--context-max-tokens` / `--context-eviction-ratio` 是 0.11.1 新增的窗口覆盖选项，分别对应 `Config::with_context_max_tokens` /
   `with_context_eviction_ratio`。它们只在本次 `agfm` 进程打开 workspace 时生效，不写回默认配置；同一 workspace 的连续命令必须传同一组覆盖值。
   默认仍为 128000 / 0.5。要把 CLI 当成真实模型的宿主时，须把窗口设到模型预算以内；这两个选项不改变快照精确恢复可暂时超限的语义。
 - JSONL 追加默认逐条持久化：`stage`、归档、访问审计、行为迁移在写入并 flush 后同步数据，才返回成功，所以断电风险
@@ -111,7 +111,7 @@ agfm evidence QUERY --token-budget N [--top-k 12] [--candidate-limit 32]
 `evidence` 只读地从知识 / passage / Active Episode / 图关联取候选，在近似 token 预算内贪心装入。`--json` 输出 `EvidencePack`；人类模式显示理由、
 分数分解、引用与图路径。它不调用模型、不保证最优；预算只估算正文，真实模型 tokenizer 需宿主留余量。`--as-of` 为 0.11.0 新增，不改变 Episode 通道。
 
-`--min-trust N` 是本地源码新增、尚未发布的选项：只保留 trust 权重不低于 `N` 的候选（含端点），并在评分、`top_k` 与预算选择前过滤。
+`--min-trust N` 是 0.11.1 新增的选项：只保留 trust 权重不低于 `N` 的候选（含端点），并在评分、`top_k` 与预算选择前过滤。
 缺省 `0.0` 不改变旧行为；`--min-trust 1.0` 只留已确认知识及其 passage / 图关联，排除未确认说法与中性 trust 的 Episode。
 适合“只依据已确认事实回答”的宿主；线协议 v10 尚未提供此字段。
 

@@ -1,9 +1,12 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。最新已发布版本是 **0.11.0**（2026-12-29，crates.io / GitHub Release `agfm-core-v0.11.0`）。
+> 按时间倒序记录全部变化。最新已发布版本是 **0.11.1**（2026-12-30，crates.io / GitHub Release `agfm-core-v0.11.1`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
-## 未发布（本地源码）— 真实模型闭环、JSONL 持久化与强杀恢复
+## agfm-core 0.11.1 — 2026-12-30 · 证据信任下限、JSONL 逐条持久化与故障语义
+
+> 已发布核心与随源码协议 crate 0.11.1；磁盘 schema 7、线协议 v10 与命令集不变，FFI 预览仍为独立版本 0.1.0。
+> 用法、升级与边界见 [0.11.1 发布说明](docs/release-notes-agfm-core-v0.11.1.md)。
 
 - 通过 Basalt-Ada 上的 Qwen4 2.000 bpw 做真实多轮证据答题时，默认 `recall_evidence` 会把低信任说法和高信任事实一起交给模型。
   模型通常能识别 trust 差异，但仍可能复述被否定的错误说法，甚至把未确认内容当成答案。
@@ -11,7 +14,7 @@
   过滤先于评分、top-k、去重和预算，`1.0` 只保留已确认知识及其 passage / 图关联（并排除中性 Episode）；不改变派生关系或写入治理。
 - CLI 新增可复现真实模型工具 `scripts/real-model-loop.mjs` 及自包含语料 `benchmarks/real-model-qa.json`；`--suite=dialogue` 还验证了
   写入事实 → 当前召回 → 显式取代 → 当前 / 历史时间点分别召回的三轮真实调用，每次不携带聊天历史。它不是 `cargo` 门禁或生产 SLA。
-  线协议仍为 v10，未增加该字段；此功能只在本机源码 / CLI 可用，尚未随 crates.io 新版本发布。
+  线协议仍为 v10，没有增加该字段；此能力只在 Rust API / CLI 暴露，协议 crate 仍随核心源码提供。
 - CLI 新增全局窗口覆盖 `--context-max-tokens` / `--context-eviction-ratio`（及 `AGFM_CONTEXT_MAX_TOKENS` /
   `AGFM_CONTEXT_EVICTION_RATIO`），仅对本次打开生效，默认值不变。新增 `scripts/real-model-continuation.mjs`：真实 qwen4 在 360 估算
   token 的窗口跑 24 次模型调用，覆盖自动淘汰、完整流水与归档留存、从流水取回旧发言、默认清空快照、精确恢复和重新打开后的续聊。
