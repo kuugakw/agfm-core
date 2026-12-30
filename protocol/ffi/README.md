@@ -62,6 +62,10 @@ python protocol/ffi/tests/c_abi_smoke.py
 坏令牌受限打开，检查 JSON、`out_len`、NUL 结尾及字符串释放。Windows `target/debug/agfm_core_ffi.dll`
 已实际通过；它仍不是 C 编译器测试，也没有覆盖 Linux / macOS 或新增 CI 任务。
 
+Rust C ABI 测试还覆盖了 NULL 请求、非 UTF-8 请求 / 路径 / token、缺失 token、`out_error` / `out_len`
+可传 NULL，以及坏请求后同一句柄继续执行 `status`。这些是文档内可定义的错误返回；悬空 / 重复释放、并发使用同一
+句柄等调用方责任仍不能用普通测试证明，详见 [`benchmarks/TEST_AUDIT.md`](../../benchmarks/TEST_AUDIT.md)。
+
 宿主引入 [`include/agfm_core_ffi.h`](include/agfm_core_ffi.h)，链接动态库或静态库后即可调用。最小流程：
 
 ```c

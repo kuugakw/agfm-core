@@ -85,6 +85,67 @@ fn cli_usage_is_host_only_and_rejects_tokens() {
 }
 
 #[test]
+fn cli_cleanup_archives_then_reports_idempotent_second_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().to_str().unwrap();
+    let staged = agfm(&[
+        "-w",
+        workspace,
+        "--json",
+        "stage",
+        "action",
+        "CLI cleanup archives this action",
+        "--source",
+        "cleanup-smoke",
+    ]);
+    assert!(
+        staged.status.success(),
+        "stage failed: {}",
+        stderr_text(&staged)
+    );
+
+    let first = agfm(&["-w", workspace, "--json", "cleanup"]);
+    assert!(
+        first.status.success(),
+        "cleanup failed: {}",
+        stderr_text(&first)
+    );
+    let first_report: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(first_report["archival"]["archived"], 1, "{first_report}");
+    assert_eq!(first_report["archival"]["skipped"], 0, "{first_report}");
+    assert_eq!(first_report["archival"]["failed"], 0, "{first_report}");
+    assert_eq!(
+        first_report["archival_categories"],
+        serde_json::json!(["action_logs"])
+    );
+    assert_eq!(first_report["expired_staging_removed"], 0);
+    assert_eq!(first_report["snapshots"], 0);
+    assert_eq!(first_report["context_info"]["entry_count"], 1);
+
+    // A second CLI invocation sees the archive marker, skips the same dedup id, and stays healthy.
+    let second = agfm(&["-w", workspace, "--json", "cleanup"]);
+    assert!(
+        second.status.success(),
+        "second cleanup failed: {}",
+        stderr_text(&second)
+    );
+    let second_report: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(second_report["archival"]["archived"], 0, "{second_report}");
+    assert_eq!(second_report["archival"]["skipped"], 1, "{second_report}");
+    assert_eq!(second_report["archival"]["failed"], 0, "{second_report}");
+
+    let doctor = agfm(&["-w", workspace, "--json", "doctor"]);
+    assert!(
+        doctor.status.success(),
+        "doctor failed: {}",
+        stderr_text(&doctor)
+    );
+    let health: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(health["healthy"], true, "{health}");
+    assert!(health["issues"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn cli_doctor_includes_workspace_usage_when_scan_succeeds() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().to_str().unwrap();

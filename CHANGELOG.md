@@ -44,6 +44,10 @@
   `AGFM_NO_SYNC_JSONL_WRITES=true` 显式退出逐条同步。小时文件格式、轮转和 `dedup_id` 不变，仍非跨文件事务或所有 Store 的 WAL。
   `sync_data` 防的是已确认记录的 OS / 设备缓存丢写，不防硬件 / 文件系统失信；Windows 新建小时文件的目录项没有额外目录 fsync，
   本次也没有真实断电仪可验证；这些边界写入 `DESIGN.md` / `OPERATIONS.md`，不把默认加强说成绝对硬件保证。
+- 测试缺口审计（[`benchmarks/TEST_AUDIT.md`](benchmarks/TEST_AUDIT.md)）：补 FFI NULL / 非法 UTF-8 / 可选输出边界、
+  真实 CLI `cleanup` 归档幂等、父进程持有 `MemoryHub` 时另一 OS 进程被拒且释放后可写的测试。全套 **306 项**通过；同时明确
+  仍未验证真实断电和存储栈、ENOSPC / 同步失败 / 中途权限变化、Linux / macOS、C 内存安全工具、所有旧版本升级矩阵、
+  百万级规模及默认逐条同步后的性能。未取得 LLVM 行 / 分支覆盖率工具，不报告百分比，也不以名称引用盘点替代执行覆盖。
 
 ## agfm-core 0.11.0 — 2026-12-29 · 主张时间、确定性维护、质量基准与定向擦除
 

@@ -1,6 +1,7 @@
 mod common;
 
 use std::fs;
+use std::process::Command;
 
 use agfm_core::{
     BehaviorStatus, Config, DecisionRequest, MemoryError, RememberRequest, RiskLevel,
@@ -25,6 +26,59 @@ fn workspace_is_exclusively_locked_and_released_on_drop() {
     drop(hub);
     let reopened = open_hub(&dir);
     assert_eq!(reopened.read_all_staging().unwrap().len(), 1);
+}
+
+#[test]
+fn another_os_process_cannot_write_while_hub_holds_the_lock() {
+    let dir = temp_workspace();
+    let workspace = dir.path().to_str().unwrap();
+    let mut hub = open_hub(&dir);
+    hub.stage_action("锁持有者写入", StageOptions::default())
+        .unwrap();
+
+    let blocked = Command::new(env!("CARGO_BIN_EXE_agfm"))
+        .args([
+            "-w",
+            workspace,
+            "--json",
+            "stage",
+            "state",
+            "第二进程不应写入",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        blocked.status.code(),
+        Some(1),
+        "stderr={}",
+        String::from_utf8_lossy(&blocked.stderr)
+    );
+    let error: serde_json::Value = serde_json::from_slice(&blocked.stdout).unwrap();
+    assert_eq!(error["ok"], false, "{error}");
+    assert!(error["error"].as_str().unwrap().contains("锁定"), "{error}");
+    assert_eq!(hub.read_all_staging().unwrap().len(), 1);
+    hub.stage_action("锁持有者仍可写入", StageOptions::default())
+        .unwrap();
+
+    drop(hub);
+    let after_release = Command::new(env!("CARGO_BIN_EXE_agfm"))
+        .args([
+            "-w",
+            workspace,
+            "--json",
+            "stage",
+            "state",
+            "释放后另一个进程可写",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        after_release.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&after_release.stderr)
+    );
+    let reopened = open_hub(&dir);
+    assert_eq!(reopened.read_all_staging().unwrap().len(), 3);
 }
 
 #[test]
