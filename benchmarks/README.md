@@ -208,6 +208,37 @@ node scripts/host-capabilities-smoke.mjs --out=benchmarks/results/host-capabilit
   recover 在健康 workspace 上退出 0、恢复事务 0 条；在隔离 workspace 的 staging 末尾故意追加坏 JSONL 后，doctor 退出 2，
   报 staging 第 2 行解析错误。这个测试证明检测，不会假装自动修复损坏行。
 
+## 安全的“断电近似”：强制终止正在批写的进程
+
+[`results/process-kill-recovery.json`](results/process-kill-recovery.json) 使用
+[`examples/crash_writer.rs`](<../examples/crash_writer.rs>) 持续调用 Core 的 `write_batch`，每批 32 条独立知识，每条正文 512 字节随机字符、
+不同 doc_id / category，并断言 32 条都是 `created`，避免近重复文本被冲突闸门要求确认而误当已写。每次新隔离 workspace 启动写进程后，
+Node 监听到 `START`，在 0–1500ms 的 24 个时点发送 SIGKILL / Windows TerminateProcess，等进程和管道退出，再检查磁盘：
+
+```bash
+cargo build --locked --bin agfm --example crash_writer
+node scripts/process-kill-recovery.mjs --out=benchmarks/results/process-kill-recovery.json
+```
+
+**24 次，9 项/次，共 216/216 项检查通过。** 观测到：
+
+- 23/24 次强杀时磁盘上留有 `.agfm-batch-tx/<tx>/` 事务目录；其中观察到 `manifest.json` 已写为 `preparing`，也观察到 manifest
+  尚未写入的时间窗。另外 1 次 kill 落在没有未收尾事务的时点，读回的是已提交完整批次。
+- **12 次恢复前 live knowledge 不是 32 的倍数**（例如恢复前 61 条，恢复后 32），
+  是真实进行到一半的批状态，不是只验证已经成功的写入。23 个事务目录都被 `recover` 处理并移除，单独运行 `doctor` 在所有存在
+  事务目录的试验中均退出 2 并报 transactions 层问题；不存在事务的那次健康退出 0。
+- 每次恢复后都重新 list：最终文档数必为 32 的整数倍（本次 0–128 条），ID 是连续的完整批次，无一缺失、半条、外来文档；
+  正文前缀、随机 payload 长度、分类、verified / provenance / source 元数据全部完整。`stats.knowledge_docs` 与列表数一致，
+  恢复后 doctor 健康且无 issue，最终 `.agfm-batch-tx` 被移除。
+- 19 个试验在恢复前看到 write_atomic 的 `.agfm-tmp-*` 临时文件；它们没有进入知识索引，**恢复后全部为 0**，没有靠这些残片拼出文档。
+  这只是本机强杀窗口的观测，不是声称任意时刻或任意文件系统都必然能清掉临时文件。
+
+**边界（不能把它叫真断电）：** 强杀只终止进程，Windows 已把写入缓存在 OS 中，掉电会丢失的页缓存 / 磁盘写缓存本次仍在。
+源码核对：`write_atomic` 顺序是临时文件 → 文件 `sync_all` → rename；`sync_parent_dir` 只在 Unix 使用并忽略失败，Windows 上是空实现。
+[`DESIGN.md`](<../docs/DESIGN.md>) 与 [`OPERATIONS.md`](<../docs/OPERATIONS.md>) 也明确说 staging / archival / 审计等 JSONL 追加只 flush，
+不逐条 fsync，真实掉电可能丢最后几条，且没有所有 Store 的通用 WAL。故本次证明了**进程崩溃后批事务可恢复、文件不会半截解析**，
+没有证明断电后已 flush 数据、rename 元数据、所有 JSONL、磁盘硬件或所有竞态都能不丢；也未做真实 OS 重启、断电或内核故障注入。
+
 ## 覆盖矩阵与未声称的保证
 
 | 范围 | 真实验证入口 | 本次状态 |
@@ -217,6 +248,7 @@ node scripts/host-capabilities-smoke.mjs --out=benchmarks/results/host-capabilit
 | 冲突确认、检查点分支、定向擦除、图关联、Episode 使用 / 撤回 | [features](results/qwen4-2.000bpw-features.json) | 真实 qwen4 |
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
+| 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
 | 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定、失败注入与并发锁等 | `cargo test --workspace --locked`（47 个测试目标，301 项） | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。

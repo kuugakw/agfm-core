@@ -31,6 +31,12 @@
   行为三态及转换日志、`AGFM_WORKSPACE_ADMISSION_BYTES` 写入门槛、doctor 健康与坏 JSONL 检测（退出码 2）、stats / usage 一致、
   健康 workspace 的 recover。配额策略、批量原子性、线协议 / FFI 和失败注入仍由 `cargo test --workspace --locked` 的 301 项测试覆盖，
   本次没有把它们全部重写成真实模型脚本。
+- 新增 `examples/crash_writer.rs` 与 `scripts/process-kill-recovery.mjs`，对运行中的持续批写入进程做 **24 次真实强制终止**
+  （Windows `TerminateProcess` / Node SIGKILL），再以全新 CLI 进程 doctor → recover → doctor 并逐条核对：23 次留下批事务目录，
+  其中 12 次恢复前 live knowledge 是不完整的 32 条批次之外的部分状态；恢复后 216/216 项检查通过，最终文档数全在 32 条批次边界，
+  ID / 正文 / 元数据完整，23 个事务目录与 19 个强杀留下的临时文件全部清理，stats 与列表一致。**这不是实际断电**：OS 页缓存仍在；
+  `write_atomic` 有文件 `sync_all` + rename，但 Windows 无父目录 fsync，JSONL 追加也不逐条 fsync。真实掉电仍可能丢失最后流水或
+  目录元数据，不能把本次进程崩溃结论当成物理掉电持久性证明。
 
 ## agfm-core 0.11.0 — 2026-12-29 · 主张时间、确定性维护、质量基准与定向擦除
 

@@ -1,0 +1,1733 @@
+{
+  "schema": "agfm-process-kill-recovery-v1",
+  "when": "2026-12-30T11:26:43.230Z",
+  "scope": "forced process termination (SIGKILL/TerminateProcess), not power cut; OS page cache and disk controller cache remain intact",
+  "workload": {
+    "executable": "target/debug/examples/crash_writer",
+    "batchSize": 32,
+    "payloadBytes": 512,
+    "delayScheduleMs": [
+      0,
+      1,
+      2,
+      5,
+      10,
+      20,
+      40,
+      70,
+      110,
+      150,
+      220,
+      300,
+      340,
+      380,
+      420,
+      460,
+      500,
+      600,
+      700,
+      800,
+      900,
+      1000,
+      1200,
+      1500
+    ]
+  },
+  "summary": {
+    "trials": 24,
+    "checksPerTrial": 9,
+    "passedCheckInstances": 216,
+    "totalCheckInstances": 216,
+    "killedWhileTransactionPresent": 23,
+    "manifestStatesObserved": [
+      "preparing",
+      "missing_or_unparseable"
+    ],
+    "trialsWithPartiallyWrittenLiveDocs": 12,
+    "recoveredTransactionCount": 23,
+    "trialsLeavingAtomicTempFiles": 0,
+    "tempFilesRemaining": 0,
+    "failed": []
+  },
+  "checks": [
+    "supervisorKilled",
+    "doctorPreRecoveryMatchesDiskState",
+    "finalCountWholeBatches",
+    "finalCountCompatibleWithReportedDones",
+    "noPartialOrForeignDocuments",
+    "statsCountMatchesList",
+    "doctorHealthyAfterRecover",
+    "transactionDirectoryRemoved",
+    "backupTreeRemoved"
+  ],
+  "trials": [
+    {
+      "trial": 0,
+      "delayAfterStartMs": 0,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 1,
+      "completedBatches": [],
+      "completedBatchDurationsMs": [],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "81e9c0da22b0e032"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          "knowledge/.agfm-tmp-15376-3"
+        ],
+        "knowledgeJsonFiles": 0,
+        "backupFiles": 1
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\81e9c0da22b0e032",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 0,
+      "finalWholeBatches": 0,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 156
+    },
+    {
+      "trial": 1,
+      "delayAfterStartMs": 1,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 1,
+      "completedBatches": [],
+      "completedBatchDurationsMs": [],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "d3ec9a18cecae861"
+        ],
+        "manifestStates": [
+          "missing_or_unparseable"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/d3ec9a18cecae861/.agfm-tmp-20620-2"
+        ],
+        "knowledgeJsonFiles": 0,
+        "backupFiles": 1
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\d3ec9a18cecae861",
+          "line": null,
+          "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 0,
+      "finalWholeBatches": 0,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 139
+    },
+    {
+      "trial": 2,
+      "delayAfterStartMs": 2,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 1,
+      "completedBatches": [],
+      "completedBatchDurationsMs": [],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "1f0568c3a4f15deb"
+        ],
+        "manifestStates": [
+          "missing_or_unparseable"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/1f0568c3a4f15deb/.agfm-tmp-2464-2"
+        ],
+        "knowledgeJsonFiles": 0,
+        "backupFiles": 1
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\1f0568c3a4f15deb",
+          "line": null,
+          "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 0,
+      "finalWholeBatches": 0,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 143
+    },
+    {
+      "trial": 3,
+      "delayAfterStartMs": 5,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 1,
+      "completedBatches": [],
+      "completedBatchDurationsMs": [],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "1247a2ff42c8d5fa"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          "knowledge/.agfm-tmp-3076-5"
+        ],
+        "knowledgeJsonFiles": 2,
+        "backupFiles": 1
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\1247a2ff42c8d5fa",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 0,
+      "finalWholeBatches": 0,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 152
+    },
+    {
+      "trial": 4,
+      "delayAfterStartMs": 10,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 1,
+      "completedBatches": [],
+      "completedBatchDurationsMs": [],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "2e2578a0fe9c82f3"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          "knowledge/.agfm-tmp-22244-4"
+        ],
+        "knowledgeJsonFiles": 1,
+        "backupFiles": 1
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\2e2578a0fe9c82f3",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 0,
+      "finalWholeBatches": 0,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 152
+    },
+    {
+      "trial": 5,
+      "delayAfterStartMs": 20,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 1,
+      "completedBatches": [],
+      "completedBatchDurationsMs": [],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "a9cf0d19afe05cf4"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          "knowledge/.agfm-tmp-12800-10"
+        ],
+        "knowledgeJsonFiles": 7,
+        "backupFiles": 1
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\a9cf0d19afe05cf4",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 0,
+      "finalWholeBatches": 0,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 170
+    },
+    {
+      "trial": 6,
+      "delayAfterStartMs": 40,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 1,
+      "completedBatches": [],
+      "completedBatchDurationsMs": [],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "5ef3680997910f2b"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [],
+        "knowledgeJsonFiles": 10,
+        "backupFiles": 1
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\5ef3680997910f2b",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 0,
+      "finalWholeBatches": 0,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 168
+    },
+    {
+      "trial": 7,
+      "delayAfterStartMs": 70,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 1,
+      "completedBatches": [],
+      "completedBatchDurationsMs": [],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "065c2440d29be17d"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          "knowledge/.agfm-tmp-8424-18"
+        ],
+        "knowledgeJsonFiles": 15,
+        "backupFiles": 1
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\065c2440d29be17d",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 0,
+      "finalWholeBatches": 0,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 214
+    },
+    {
+      "trial": 8,
+      "delayAfterStartMs": 110,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 1,
+      "completedBatches": [],
+      "completedBatchDurationsMs": [],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "a1b3d49895c9e3cc"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [],
+        "knowledgeJsonFiles": 26,
+        "backupFiles": 1
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\a1b3d49895c9e3cc",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 0,
+      "finalWholeBatches": 0,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 269
+    },
+    {
+      "trial": 9,
+      "delayAfterStartMs": 150,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 2,
+      "completedBatches": [
+        0
+      ],
+      "completedBatchDurationsMs": [
+        129.41
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "0960957f2195dfec"
+        ],
+        "manifestStates": [
+          "missing_or_unparseable"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/0960957f2195dfec/backup/knowledge/.agfm-tmp-22984-44"
+        ],
+        "knowledgeJsonFiles": 32,
+        "backupFiles": 9
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\0960957f2195dfec",
+          "line": null,
+          "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 32,
+      "finalWholeBatches": 1,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 338
+    },
+    {
+      "trial": 10,
+      "delayAfterStartMs": 220,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 2,
+      "completedBatches": [
+        0
+      ],
+      "completedBatchDurationsMs": [
+        152.65
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "27523801d3084d22"
+        ],
+        "manifestStates": [
+          "missing_or_unparseable"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/27523801d3084d22/backup/knowledge/.agfm-tmp-23916-61"
+        ],
+        "knowledgeJsonFiles": 32,
+        "backupFiles": 26
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\27523801d3084d22",
+          "line": null,
+          "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 32,
+      "finalWholeBatches": 1,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 428
+    },
+    {
+      "trial": 11,
+      "delayAfterStartMs": 300,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 2,
+      "completedBatches": [
+        0
+      ],
+      "completedBatchDurationsMs": [
+        136.68
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "cab9226274690102"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [],
+        "knowledgeJsonFiles": 44,
+        "backupFiles": 33
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\cab9226274690102",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 32,
+      "finalWholeBatches": 1,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 524
+    },
+    {
+      "trial": 12,
+      "delayAfterStartMs": 340,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 2,
+      "completedBatches": [
+        0
+      ],
+      "completedBatchDurationsMs": [
+        148.34
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "8b1592597fdd434b"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          "knowledge/.agfm-tmp-23564-87"
+        ],
+        "knowledgeJsonFiles": 50,
+        "backupFiles": 33
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\8b1592597fdd434b",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 32,
+      "finalWholeBatches": 1,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 558
+    },
+    {
+      "trial": 13,
+      "delayAfterStartMs": 380,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 2,
+      "completedBatches": [
+        0
+      ],
+      "completedBatchDurationsMs": [
+        150.19
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "46cb08d3f4f578cb"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          "knowledge/.agfm-tmp-17020-98"
+        ],
+        "knowledgeJsonFiles": 61,
+        "backupFiles": 33
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\46cb08d3f4f578cb",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 32,
+      "finalWholeBatches": 1,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 598
+    },
+    {
+      "trial": 14,
+      "delayAfterStartMs": 420,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 2,
+      "completedBatches": [
+        0,
+        1
+      ],
+      "completedBatchDurationsMs": [
+        141.81,
+        277.65
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [],
+        "manifestStates": [],
+        "temporaryFiles": [],
+        "knowledgeJsonFiles": 64,
+        "backupFiles": 0
+      },
+      "doctorBefore": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": []
+      },
+      "recoveredTransactions": [],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 64,
+      "finalWholeBatches": 2,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 654
+    },
+    {
+      "trial": 15,
+      "delayAfterStartMs": 460,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 3,
+      "completedBatches": [
+        0,
+        1
+      ],
+      "completedBatchDurationsMs": [
+        154.26,
+        263.47
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "c389d118627bbfc8"
+        ],
+        "manifestStates": [
+          "missing_or_unparseable"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/c389d118627bbfc8/backup/knowledge/.agfm-tmp-6740-117"
+        ],
+        "knowledgeJsonFiles": 64,
+        "backupFiles": 16
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\c389d118627bbfc8",
+          "line": null,
+          "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 64,
+      "finalWholeBatches": 2,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 681
+    },
+    {
+      "trial": 16,
+      "delayAfterStartMs": 500,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 3,
+      "completedBatches": [
+        0,
+        1
+      ],
+      "completedBatchDurationsMs": [
+        152.15,
+        275.02
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "774b4c34f4770c5f"
+        ],
+        "manifestStates": [
+          "missing_or_unparseable"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/774b4c34f4770c5f/backup/knowledge/.agfm-tmp-9396-130"
+        ],
+        "knowledgeJsonFiles": 64,
+        "backupFiles": 29
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\774b4c34f4770c5f",
+          "line": null,
+          "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 64,
+      "finalWholeBatches": 2,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 736
+    },
+    {
+      "trial": 17,
+      "delayAfterStartMs": 600,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 3,
+      "completedBatches": [
+        0,
+        1
+      ],
+      "completedBatchDurationsMs": [
+        138.58,
+        245.1
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "76c4bfd3cd15a361"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          "knowledge/.agfm-tmp-22432-172"
+        ],
+        "knowledgeJsonFiles": 69,
+        "backupFiles": 65
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\76c4bfd3cd15a361",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 64,
+      "finalWholeBatches": 2,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 847
+    },
+    {
+      "trial": 18,
+      "delayAfterStartMs": 700,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 3,
+      "completedBatches": [
+        0,
+        1
+      ],
+      "completedBatchDurationsMs": [
+        133.19,
+        250.35
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "b4c0e5c511378c15"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [],
+        "knowledgeJsonFiles": 91,
+        "backupFiles": 65
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\b4c0e5c511378c15",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 64,
+      "finalWholeBatches": 2,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 969
+    },
+    {
+      "trial": 19,
+      "delayAfterStartMs": 800,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 3,
+      "completedBatches": [
+        0,
+        1
+      ],
+      "completedBatchDurationsMs": [
+        136.69,
+        252.78
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "8480eb27fb6b5bc5"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          "knowledge/.agfm-tmp-17472-193"
+        ],
+        "knowledgeJsonFiles": 90,
+        "backupFiles": 65
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\8480eb27fb6b5bc5",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 64,
+      "finalWholeBatches": 2,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 1171
+    },
+    {
+      "trial": 20,
+      "delayAfterStartMs": 900,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 4,
+      "completedBatches": [
+        0,
+        1,
+        2
+      ],
+      "completedBatchDurationsMs": [
+        154.96,
+        296.65,
+        414.88
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "7ae8af93b89fb85a"
+        ],
+        "manifestStates": [
+          "missing_or_unparseable"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/7ae8af93b89fb85a/backup/knowledge/.agfm-tmp-4028-211"
+        ],
+        "knowledgeJsonFiles": 96,
+        "backupFiles": 12
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\7ae8af93b89fb85a",
+          "line": null,
+          "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 96,
+      "finalWholeBatches": 3,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 1404
+    },
+    {
+      "trial": 21,
+      "delayAfterStartMs": 1000,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 3,
+      "completedBatches": [
+        0,
+        1
+      ],
+      "completedBatchDurationsMs": [
+        221.02,
+        350.18
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "0f372a534a3c0759"
+        ],
+        "manifestStates": [
+          "preparing"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/0f372a534a3c0759/.agfm-tmp-20960-199"
+        ],
+        "knowledgeJsonFiles": 96,
+        "backupFiles": 66
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\0f372a534a3c0759",
+          "line": null,
+          "message": "发现尚未恢复 / 清理的事务（state=preparing）；请备份并用当前版本重新打开 workspace 完成恢复，doctor 不会修改它；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 64,
+      "finalWholeBatches": 2,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 1395
+    },
+    {
+      "trial": 22,
+      "delayAfterStartMs": 1200,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 4,
+      "completedBatches": [
+        0,
+        1,
+        2
+      ],
+      "completedBatchDurationsMs": [
+        158.91,
+        297.23,
+        419.5
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "80b37bf3de959be4"
+        ],
+        "manifestStates": [
+          "missing_or_unparseable"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/80b37bf3de959be4/backup/knowledge/.agfm-tmp-17660-278"
+        ],
+        "knowledgeJsonFiles": 96,
+        "backupFiles": 79
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\80b37bf3de959be4",
+          "line": null,
+          "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 96,
+      "finalWholeBatches": 3,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 1734
+    },
+    {
+      "trial": 23,
+      "delayAfterStartMs": 1500,
+      "elapsed": null,
+      "exitCode": null,
+      "exitSignal": "SIGKILL",
+      "supervisorKillReturned": true,
+      "startMessages": 5,
+      "completedBatches": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "completedBatchDurationsMs": [
+        162.04,
+        293.03,
+        408.68,
+        558.12
+      ],
+      "stderrLength": 0,
+      "preRecovery": {
+        "transactionDirectories": [
+          "e0a9d278df7e52e0"
+        ],
+        "manifestStates": [
+          "missing_or_unparseable"
+        ],
+        "temporaryFiles": [
+          ".agfm-batch-tx/e0a9d278df7e52e0/backup/knowledge/.agfm-tmp-8420-351"
+        ],
+        "knowledgeJsonFiles": 128,
+        "backupFiles": 22
+      },
+      "doctorBefore": {
+        "exitCode": 2,
+        "healthy": false,
+        "issues": [
+          {
+            "layer": "transactions",
+            "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）"
+          }
+        ]
+      },
+      "recoveredTransactions": [
+        {
+          "layer": "transactions",
+          "path": ".agfm-batch-tx\\e0a9d278df7e52e0",
+          "line": null,
+          "message": "发现事务目录但 manifest.json 缺失或无法解析；请保留备份并人工检查；已残留约 0 秒（告警阈值 3600 秒）",
+          "age_seconds": 0,
+          "stale": false
+        }
+      ],
+      "doctorAfter": {
+        "exitCode": 0,
+        "healthy": true,
+        "issues": 0
+      },
+      "finalKnowledgeDocs": 128,
+      "finalWholeBatches": 4,
+      "temporaryFilesAfterRecover": [],
+      "structuralErrors": [],
+      "unexpectedIds": [],
+      "checks": {
+        "supervisorKilled": true,
+        "doctorPreRecoveryMatchesDiskState": true,
+        "finalCountWholeBatches": true,
+        "finalCountCompatibleWithReportedDones": true,
+        "noPartialOrForeignDocuments": true,
+        "statsCountMatchesList": true,
+        "doctorHealthyAfterRecover": true,
+        "transactionDirectoryRemoved": true,
+        "backupTreeRemoved": true
+      },
+      "elapsedMs": 2020
+    }
+  ]
+}
