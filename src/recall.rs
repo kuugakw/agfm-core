@@ -842,7 +842,7 @@ fn evidence_group_key(item: &EvidenceItem) -> (&'static str, &str) {
     }
 }
 
-/// 多查询融合的实现：每个查询独立取得 top-k，再对文档 / Episode 去重、取最高总分并统一装入预算。
+/// 用默认估算进行多查询融合；与计数版本的区别只在候选正文的 token 数来源。
 pub(crate) fn recall_evidence_with_query_variants_scoped(
     hub: &MemoryHub,
     query: &str,
@@ -850,6 +850,30 @@ pub(crate) fn recall_evidence_with_query_variants_scoped(
     options: &EvidenceOptions,
     readable: Option<&BTreeSet<String>>,
 ) -> Result<EvidencePack> {
+    recall_evidence_with_query_variants_and_token_counter_scoped(
+        hub,
+        query,
+        variants,
+        options,
+        readable,
+        |text| Ok(util::estimate_tokens(text)),
+    )
+}
+
+/// 多查询融合的计数实现：每个查询独立取得 top-k，再对文档 / Episode 去重、取最高总分并统一装入预算。
+///
+/// 同一个最终正文在多个变体中重复出现时只向宿主计数器请求一次；错误原样传播，不返回半成品。
+pub(crate) fn recall_evidence_with_query_variants_and_token_counter_scoped<F>(
+    hub: &MemoryHub,
+    query: &str,
+    variants: &[String],
+    options: &EvidenceOptions,
+    readable: Option<&BTreeSet<String>>,
+    mut token_counter: F,
+) -> Result<EvidencePack>
+where
+    F: FnMut(&str) -> Result<usize>,
+{
     options.validate()?;
     let primary = query.trim();
     let mut queries = vec![primary];
@@ -863,7 +887,13 @@ pub(crate) fn recall_evidence_with_query_variants_scoped(
         }
     }
     if queries.len() == 1 {
-        return recall_evidence_scoped(hub, primary, options, readable);
+        return recall_evidence_with_token_counter_scoped(
+            hub,
+            primary,
+            options,
+            readable,
+            token_counter,
+        );
     }
 
     // Collect each variant's top-k without letting one variant's large item
@@ -871,10 +901,25 @@ pub(crate) fn recall_evidence_with_query_variants_scoped(
     // selection, against the caller's original options.
     let mut collect_options = options.clone();
     collect_options.token_budget = usize::MAX;
+    let mut cached_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     let mut best: BTreeMap<(String, String), (EvidenceItem, usize)> = BTreeMap::new();
     let mut occurrences = 0usize;
     for (variant_index, variant_query) in queries.iter().enumerate() {
-        let pack = recall_evidence_scoped(hub, variant_query, &collect_options, readable)?;
+        let pack = recall_evidence_with_token_counter_scoped(
+            hub,
+            variant_query,
+            &collect_options,
+            readable,
+            |text| {
+                if let Some(count) = cached_counts.get(text) {
+                    return Ok(*count);
+                }
+                let count = token_counter(text)?;
+                cached_counts.insert(text.to_string(), count);
+                Ok(count)
+            },
+        )?;
         occurrences += pack.items.len();
         for item in pack.items {
             let (kind, id) = evidence_group_key(&item);
@@ -985,6 +1030,34 @@ impl MemoryHub {
         options: &EvidenceOptions,
     ) -> Result<EvidencePack> {
         recall_evidence_with_query_variants_scoped(self, query, variants, options, None)
+    }
+
+    /// 用宿主真实 tokenizer 计数并融合原始查询与多个查询变体。
+    ///
+    /// 每个不同查询仍独立取原 `top_k`，跨查询按文档／Episode 去重并保留最高总分，最终只按原始
+    /// [`EvidenceOptions::token_budget`] 装入一次。所有候选正文的 `token_estimate`、入选后的
+    /// `used_tokens` 和预算判定都来自 `token_counter`；非空正文返回 0 仍按 1 处理。
+    /// 同一正文在多个查询中出现只计数一次。任一计数错误立即返回该错误，不会退回估算、调用模型或返回半包。
+    /// 仅正文计入预算；引用、标签、关系解释、系统提示和输出 token 仍须宿主另留余量。
+    /// 查询生成不是本方法职责，空变体与重复变体的处理同 [`Self::recall_evidence_with_query_variants`]。
+    pub fn recall_evidence_with_query_variants_and_token_counter<F>(
+        &self,
+        query: &str,
+        variants: &[String],
+        options: &EvidenceOptions,
+        token_counter: F,
+    ) -> Result<EvidencePack>
+    where
+        F: FnMut(&str) -> Result<usize>,
+    {
+        recall_evidence_with_query_variants_and_token_counter_scoped(
+            self,
+            query,
+            variants,
+            options,
+            None,
+            token_counter,
+        )
     }
 
     /// 把证据包渲染成供模型阅读的普通文本，并把图路径解析成名称、方向与关系类型。

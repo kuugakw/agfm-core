@@ -1143,6 +1143,35 @@ impl<'a> MemorySession<'a> {
         )
     }
 
+    /// 在本会话可读命名空间内，用宿主 tokenizer 计数并融合原始查询与多个查询变体。
+    ///
+    /// 每个不同查询都经过同一能力边界，正文计数与最终预算均来自 `token_counter`；错误原样传播。
+    /// 不会因为某个变体命中隐藏命名空间或获得额外预算，也不会退回估算。
+    pub fn recall_evidence_with_query_variants_and_token_counter<F>(
+        &mut self,
+        query: &str,
+        variants: &[String],
+        options: &crate::recall::EvidenceOptions,
+        token_counter: F,
+    ) -> Result<crate::recall::EvidencePack>
+    where
+        F: FnMut(&str) -> Result<usize>,
+    {
+        self.ensure_active()?;
+        if let Some(namespace) = &options.namespace {
+            self.check(AccessRight::Read, namespace, None)?;
+        }
+        let readable = self.capability.namespaces.clone();
+        crate::recall::recall_evidence_with_query_variants_and_token_counter_scoped(
+            self.hub,
+            query,
+            variants,
+            options,
+            Some(&readable),
+            token_counter,
+        )
+    }
+
     /// 把本会话取得的证据包渲染成模型可读文本，并为图关联解析可读名称与关系。
     ///
     /// 只读取证据包已经引用的概念 ID，不扩大命名空间权限，也不写盘。会话失效时拒绝。

@@ -343,6 +343,19 @@ fn scoped_recall_never_leaks_hidden_namespaces_and_denies_explicit_out_of_scope(
         .items
         .iter()
         .all(|item| item.citation.namespace == "alpha" && !item.text.contains("BETA_SECRET")));
+    let counted_varied = session
+        .recall_evidence_with_query_variants_and_token_counter(
+            "cipher",
+            &["BETA_SECRET".to_string()],
+            &EvidenceOptions::new(4_000),
+            |text| Ok(text.chars().count()),
+        )
+        .unwrap();
+    assert!(!counted_varied.items.is_empty());
+    assert!(counted_varied
+        .items
+        .iter()
+        .all(|item| item.citation.namespace == "alpha" && !item.text.contains("BETA_SECRET")));
     let rendered = session.render_evidence_for_model(&measured).unwrap();
     assert!(!rendered.contains("BETA_SECRET"));
     assert!(!rendered.contains("beta-"));
@@ -744,4 +757,135 @@ fn query_variant_fusion_dedupes_ranks_and_shares_one_budget() {
         .recall_evidence_with_query_variants("no-such-original-term", &["  ".to_string()], &options)
         .unwrap_err();
     assert!(matches!(error, MemoryError::InvalidInput(message) if message.contains("variant")));
+}
+
+#[test]
+fn fused_variants_use_exact_host_counts_once_and_abort_on_counter_error() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    for (id, text) in [
+        ("alpha-doc", "alpha short"),
+        ("beta-doc", "beta considerably-longer-payload"),
+        ("shared", "alpha beta shared"),
+    ] {
+        let outcome = hub
+            .remember(RememberRequest::new(text, "ops").doc_id(id).confirm(true))
+            .unwrap();
+        assert_eq!(outcome.status, agfm_core::RememberStatus::Created);
+    }
+    let options = EvidenceOptions::new(10_000)
+        .top_k(5)
+        .include_passages(false)
+        .include_episodes(false)
+        .include_graph(false);
+    let variants = vec!["beta".to_string()];
+    let mut seen = std::collections::BTreeMap::<String, usize>::new();
+    let fused = hub
+        .recall_evidence_with_query_variants_and_token_counter(
+            "alpha",
+            &variants,
+            &options,
+            |text| {
+                *seen.entry(text.to_string()).or_default() += 1;
+                Ok(text.chars().count())
+            },
+        )
+        .unwrap();
+    let mut ids: Vec<_> = fused
+        .items
+        .iter()
+        .map(|item| item.citation.document_id.as_deref().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["alpha-doc", "beta-doc", "shared"]);
+    assert_eq!(seen.len(), 3);
+    assert!(seen.values().all(|calls| *calls == 1));
+    assert_eq!(fused.candidates_considered, 4);
+    assert_eq!(fused.omitted_duplicates, 1);
+    for item in &fused.items {
+        assert_eq!(item.token_estimate, item.text.chars().count());
+    }
+    assert_eq!(
+        fused.used_tokens,
+        fused
+            .items
+            .iter()
+            .map(|item| item.text.chars().count())
+            .sum::<usize>()
+    );
+
+    // Host counts are larger than Core's estimate. With 11 tokens, exactly the
+    // 11-character alpha record fits; the default estimate fits several items.
+    let mut tight = options.clone();
+    tight.token_budget = 11;
+    let estimated = hub
+        .recall_evidence_with_query_variants("alpha", &variants, &tight)
+        .unwrap();
+    assert!(estimated.items.len() > 1);
+    let exact = hub
+        .recall_evidence_with_query_variants_and_token_counter("alpha", &variants, &tight, |text| {
+            Ok(text.chars().count())
+        })
+        .unwrap();
+    assert_eq!(exact.items.len(), 1);
+    assert_eq!(
+        exact.items[0].citation.document_id.as_deref(),
+        Some("alpha-doc")
+    );
+    assert_eq!(exact.used_tokens, 11);
+    assert_eq!(exact.remaining_tokens, 0);
+    assert_eq!(exact.omitted_by_budget, 2);
+    assert_eq!(exact.omitted_duplicates, 1);
+
+    // A variant equal to the primary is ignored; fusion still routes through
+    // the counting single-query path instead of reverting to estimator counts.
+    let same_as_primary = vec![" alpha ".to_string()];
+    let single = hub
+        .recall_evidence_with_query_variants_and_token_counter(
+            "alpha",
+            &same_as_primary,
+            &options,
+            |_| Ok(1),
+        )
+        .unwrap();
+    assert!(single.items.len() > 1);
+    assert!(single.items.iter().all(|item| item.token_estimate == 1));
+    assert_eq!(single.used_tokens, single.items.len());
+
+    let mut one_token = options.clone();
+    one_token.token_budget = 1;
+    let floored = hub
+        .recall_evidence_with_query_variants_and_token_counter(
+            "alpha",
+            &variants,
+            &one_token,
+            |_| Ok(0),
+        )
+        .unwrap();
+    assert_eq!(floored.items.len(), 1);
+    assert_eq!(floored.items[0].token_estimate, 1);
+    assert_eq!(floored.used_tokens, 1);
+    assert_eq!(floored.omitted_by_budget, 2);
+
+    // The primary query counted its candidates successfully; an error while
+    // counting the variant must abort the whole fusion, not return a partial set.
+    let error = hub
+        .recall_evidence_with_query_variants_and_token_counter(
+            "alpha",
+            &variants,
+            &options,
+            |text| {
+                if text.contains("considerably") {
+                    Err(MemoryError::InvalidInput(
+                        "tokenizer unavailable for variant".into(),
+                    ))
+                } else {
+                    Ok(text.chars().count())
+                }
+            },
+        )
+        .unwrap_err();
+    assert!(
+        matches!(error, MemoryError::InvalidInput(message) if message == "tokenizer unavailable for variant")
+    );
 }

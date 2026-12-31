@@ -129,6 +129,8 @@ agfm evidence QUERY --token-budget N [--top-k 12] [--candidate-limit 32]
 再按文档／Episode 去重、保留最高证据分，并只按原来的 `--token-budget` 与 `--top-k` 装入一次；重复变体被忽略，空变体报错。
 `query` 仍是主查询，`candidates_considered` 是各查询入选项的总出现次数，多出来的跨查询重复计入 `omitted_duplicates`。
 它不调用模型，也不把生成文本当答案；帮助生成变体是宿主责任。该选项是未发布 CLI 能力，线协议 v10 不变。
+CLI 不能提供 tokenizer 回调，融合仍用默认保守估算；需要真实计数与多查询的 Rust 宿主使用
+`recall_evidence_with_query_variants_and_token_counter`。
 
 `--min-trust N` 是 0.11.1 新增的选项：只保留 trust 权重不低于 `N` 的候选（含端点），并在评分、`top_k` 与预算选择前过滤。
 缺省 `0.0` 不改变旧行为；`--min-trust 1.0` 只留已确认知识及其 passage / 图关联，排除未确认说法与中性 trust 的 Episode。

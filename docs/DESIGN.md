@@ -100,7 +100,8 @@ staging / archival / 审计是追加 JSONL。检索、标签、向量和 passage
 - 原始 staging／archival 另有宿主独享的只读 BM25 回找，返回磁盘行引用，不进入知识、Episode 或图；能力令牌不能借它读工作记忆，
   搜索也不会把原文自动重注或提炼成知识。坏行只报告并跳过，读取不改写日志；CLI 与自由函数绕开 hub 打开／恢复，只有纯读。
 - 检索是只读行为；缓存只是加速，写入或删除使其失效，不改变结果契约。默认估算 token 偏保守而非具体模型的 tokenizer；
-  Rust 宿主可通过 `recall_evidence_with_token_counter` 传入逐条真实计数，CLI 与线协议仍使用默认估算。精确计数只覆盖证据正文，
+  Rust 宿主可通过单查询 `recall_evidence_with_token_counter` 或融合版本 `..._with_query_variants_and_token_counter` 传入逐条真实
+  计数，CLI 与线协议仍使用默认估算。融合的同一正文跨变体只计数一次，计数错误终止而不返回半包；精确计数只覆盖证据正文，
   模板、分隔符与输出余量仍由宿主负责。
 
 这些取舍让相同输入与状态可复算，也承认词面 / 哈希向量无法理解同义改写；需要语义时由宿主提供查询向量或重新排序，

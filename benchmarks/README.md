@@ -306,8 +306,10 @@ qwen4 面对原始含歧义的改写问题曾在前几次运行因“cold archiv
 多查询融合现在由 Core 完成而不是脚本只选扩展一路：`recall_evidence_with_query_variants` 保留原始查询，每个不同的变体分别按
 原 `top_k` 召回（统一用宽松预算收集），然后跨查询按文档 / Episode 去重、取最高 `score.total`，最后在原 token 预算里只装入一次。
 单元测试还覆盖了重复变体不增权、跨查询重复计入 `omitted_duplicates`、`top_k` 与硬预算同时生效，以及受限会话用越权变体也看不到
-其他 namespace。融合的 `candidates_considered` 是各查询**入选项**的总出现次数，不是每个底层通道的原始候选总数；它仍用默认估算，
-不接受真实 tokenizer 回调。脚本的手工扩展此前只有一路，现在实际调用的是新的融合入口。
+其他 namespace。融合的 `candidates_considered` 是各查询**入选项**的总出现次数，不是每个底层通道的原始候选总数。
+脚本与 CLI 实际调用默认估算的融合入口；Rust 宿主可改用 `recall_evidence_with_query_variants_and_token_counter`：单元测试让
+真实计数比估算更“贵”，同一 11-token 预算下默认估算装入多条，宿主计数只装入恰好 11 字符的 `alpha-doc`；共享正文跨查询只
+计数一次、非空零值按 1 处理，计到变体时失败会终止整次融合。这里验证的是回调接入和预算边界，没有把它说成新的 Basalt 实测。
 
 ### 图路径从内部 ID 变为模型可读证据
 
@@ -387,7 +389,7 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（319 项；含估算、宿主计数器、图展示、查询融合和原始历史搜索回归）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（320 项；含估算、单查询／融合宿主计数器、图展示和原始历史搜索回归）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。
@@ -395,4 +397,4 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 **缺口审计：** [TEST_AUDIT.md](TEST_AUDIT.md) 记录了新增的 FFI 误用边界、真实 CLI `cleanup`、跨 OS
 进程锁、schema 3/4/6 旧形状迁移、同步失败 / 只读文件回归和逐条同步实测，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实磁盘满 / 内核 I/O 故障、
 Linux / macOS 分支、C 内存安全工具、跨历史二进制的完整升级矩阵、大规模长期性能和非固定模型题集。没有 LLVM 行 / 分支
-覆盖率数字，不把“319 项通过”写成全面覆盖。
+覆盖率数字，不把“320 项通过”写成全面覆盖。
