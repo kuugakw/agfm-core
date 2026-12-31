@@ -44,6 +44,9 @@
 - Core 擦除的标识探测改为 64 KiB 流式读取与跨块 KMP 匹配，同时覆盖原始 UTF-8 与 JSON 转义 ID；不再对每个普通文件 `fs::read`
   整份内容并再建一份有损解码字符串。单次打开内存不随文件大小线性增长，命中可提前停止；未命中仍完整读取，I/O 总量与多阶段
   重复扫描没有消失。新增两项单元测试覆盖逐字节分块、64 KiB 缓冲边界、转义形式和无关大文件。线协议与报告字段不变。
+- `doctor` 的 staging／archival／访问审计 JSONL 校验改为流式逐行解析，单行（不含换行）超过 8 MiB 时不再保留该行，消费到
+  行尾后明确报告“未校验，不表示合法”，令体检不健康；超长纯空白仍忽略。正常行支持任意读取块边界，坏行行号与归档类型检查
+  保持不变。其它普通 JSON 与图／检查点诊断不等于已获同样的逐行内存边界；新增四项单元测试。
 - 新增独立的 Basalt 宿主协作脚本 `scripts/erase-with-basalt.mjs` 与真实探针 `scripts/basalt-host-erase-probe.mjs`。只有显式
   `--i-own-engine`、暂停流量且唯一 loaded 模型才执行 Core erase → clear → unload → 可选 reload，并核对控制面 loaded 状态。
   破坏性动作前在 workspace 外持久写入意图，按已确认阶段推进；`--guard` 对 pending／损坏状态失败关闭，`--resume` 幂等恢复并

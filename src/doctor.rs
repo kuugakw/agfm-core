@@ -8,7 +8,8 @@
 //! 引擎读取时会跳过坏行以保证可用性；这里的诊断则把这些“被跳过的东西”明确列出来。
 
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -424,20 +425,124 @@ fn check_jsonl_file<T: DeserializeOwned>(
     issues: &mut Vec<HealthIssue>,
 ) {
     *checked += 1;
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
+    let file = match File::open(path) {
+        Ok(file) => file,
         Err(err) => {
             push_issue(issues, root, layer, path, None, err.to_string());
             return;
         }
     };
-    // 按字节切行：非法 UTF-8 的行本身被报告为坏行，不会遮住同文件里的其它行。
-    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-        if line.iter().all(u8::is_ascii_whitespace) {
-            continue;
+    // 按字节流逐行：非法 UTF-8 的行本身被报告为坏行，不会遮住同文件里的其它行。
+    scan_jsonl_lines(
+        root,
+        path,
+        layer,
+        &mut BufReader::new(file),
+        MAX_DOCTOR_JSONL_LINE_BYTES,
+        issues,
+        |line| {
+            serde_json::from_slice::<T>(line)
+                .err()
+                .map(|err| vec![err.to_string()])
+                .unwrap_or_default()
+        },
+    );
+}
+
+const MAX_DOCTOR_JSONL_LINE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Read one logical JSONL line at a time. A line above the validation limit is
+/// drained without being retained, reported once, and never parsed as clean.
+fn scan_jsonl_lines<R: BufRead>(
+    root: &Path,
+    path: &Path,
+    layer: &str,
+    reader: &mut R,
+    max_line_bytes: usize,
+    issues: &mut Vec<HealthIssue>,
+    mut validate: impl FnMut(&[u8]) -> Vec<String>,
+) {
+    let mut line = Vec::new();
+    let mut line_number = 0usize;
+    let mut oversized = false;
+    let mut oversized_has_content = false;
+    let mut saw_line_bytes = false;
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                push_issue(issues, root, layer, path, None, err.to_string());
+                return;
+            }
+        };
+        if available.is_empty() {
+            break;
         }
-        if let Err(err) = serde_json::from_slice::<T>(line) {
-            push_issue(issues, root, layer, path, Some(index + 1), err.to_string());
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let content_length = newline.unwrap_or(available.len());
+        let chunk = &available[..content_length];
+        saw_line_bytes = true;
+        if !oversized {
+            if line.len().saturating_add(content_length) > max_line_bytes {
+                oversized = true;
+                oversized_has_content = line
+                    .iter()
+                    .chain(chunk.iter())
+                    .any(|byte| !byte.is_ascii_whitespace());
+                line.clear();
+            } else {
+                line.extend_from_slice(chunk);
+            }
+        } else if chunk.iter().any(|byte| !byte.is_ascii_whitespace()) {
+            oversized_has_content = true;
+        }
+        let consume = content_length + usize::from(newline.is_some());
+        reader.consume(consume);
+        if newline.is_some() {
+            line_number += 1;
+            if oversized {
+                if oversized_has_content {
+                    push_issue(
+                        issues,
+                        root,
+                        layer,
+                        path,
+                        Some(line_number),
+                        format!(
+                            "单行超过 doctor 的 {max_line_bytes} 字节验证上限；该行未校验，不表示合法"
+                        ),
+                    );
+                }
+            } else if !line.iter().all(u8::is_ascii_whitespace) {
+                for message in validate(&line) {
+                    push_issue(issues, root, layer, path, Some(line_number), message);
+                }
+            }
+            line.clear();
+            oversized = false;
+            oversized_has_content = false;
+            saw_line_bytes = false;
+        }
+    }
+    if saw_line_bytes {
+        line_number += 1;
+        if oversized {
+            if oversized_has_content {
+                push_issue(
+                    issues,
+                    root,
+                    layer,
+                    path,
+                    Some(line_number),
+                    format!(
+                        "单行超过 doctor 的 {max_line_bytes} 字节验证上限；该行未校验，不表示合法"
+                    ),
+                );
+            }
+        } else if !line.iter().all(u8::is_ascii_whitespace) {
+            for message in validate(&line) {
+                push_issue(issues, root, layer, path, Some(line_number), message);
+            }
         }
     }
 }
@@ -449,61 +554,43 @@ fn check_archive_file(
     issues: &mut Vec<HealthIssue>,
 ) {
     *checked += 1;
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
+    let file = match File::open(path) {
+        Ok(file) => file,
         Err(err) => {
             push_issue(issues, root, "archival", path, None, err.to_string());
             return;
         }
     };
-    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-        if line.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
-        let value = match serde_json::from_slice::<Value>(line) {
-            Ok(value) => value,
-            Err(err) => {
-                push_issue(
-                    issues,
-                    root,
-                    "archival",
-                    path,
-                    Some(index + 1),
-                    err.to_string(),
-                );
-                continue;
-            }
-        };
-        let record_type = value.get("type").and_then(Value::as_str);
-        match record_type {
-            Some("START_MARKER") | Some("ARCHIVE_ENTRY") => {
-                if record_type == Some("ARCHIVE_ENTRY") {
+    scan_jsonl_lines(
+        root,
+        path,
+        "archival",
+        &mut BufReader::new(file),
+        MAX_DOCTOR_JSONL_LINE_BYTES,
+        issues,
+        |line| {
+            let value = match serde_json::from_slice::<Value>(line) {
+                Ok(value) => value,
+                Err(err) => return vec![err.to_string()],
+            };
+            let record_type = value.get("type").and_then(Value::as_str);
+            match record_type {
+                Some("START_MARKER") => Vec::new(),
+                Some("ARCHIVE_ENTRY") => {
                     let has_id = value
                         .get("dedup_id")
                         .and_then(Value::as_str)
                         .is_some_and(|id| !id.is_empty());
-                    if !has_id {
-                        push_issue(
-                            issues,
-                            root,
-                            "archival",
-                            path,
-                            Some(index + 1),
-                            "ARCHIVE_ENTRY 缺少 dedup_id".to_string(),
-                        );
+                    if has_id {
+                        Vec::new()
+                    } else {
+                        vec!["ARCHIVE_ENTRY 缺少 dedup_id".to_string()]
                     }
                 }
+                _ => vec!["未知的归档记录类型".to_string()],
             }
-            _ => push_issue(
-                issues,
-                root,
-                "archival",
-                path,
-                Some(index + 1),
-                "未知的归档记录类型".to_string(),
-            ),
-        }
-    }
+        },
+    );
 }
 
 fn check_meta_file(root: &Path, path: &Path, checked: &mut usize, issues: &mut Vec<HealthIssue>) {
@@ -953,4 +1040,73 @@ pub(crate) fn check(workspace: &Path) -> Result<DoctorReport> {
         workspace,
         DEFAULT_TRANSACTION_RESIDUE_ALERT_AFTER_SECONDS,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn scan_with_small_reads(
+        content: &[u8],
+        max_line_bytes: usize,
+        read_buffer: usize,
+        mut validate: impl FnMut(&[u8]) -> Vec<String>,
+    ) -> Vec<HealthIssue> {
+        let mut reader = BufReader::with_capacity(read_buffer, Cursor::new(content));
+        let mut issues = Vec::new();
+        scan_jsonl_lines(
+            Path::new("."),
+            Path::new("test.jsonl"),
+            "test",
+            &mut reader,
+            max_line_bytes,
+            &mut issues,
+            &mut validate,
+        );
+        issues
+    }
+
+    #[test]
+    fn streaming_jsonl_validation_preserves_line_numbers_and_blank_line_skips_across_reads() {
+        let content = b"{\"v\":1}\n\n \t\r\nnot-json\n{\"v\":2}";
+        let issues = scan_with_small_reads(content, 64, 3, |line| {
+            serde_json::from_slice::<Value>(line)
+                .err()
+                .map(|err| vec![err.to_string()])
+                .unwrap_or_default()
+        });
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].line, Some(4));
+        assert!(issues[0].message.contains("expected"));
+    }
+
+    #[test]
+    fn exact_line_limit_is_accepted_and_over_limit_is_reported_not_parsed() {
+        let issues = scan_with_small_reads(b"12345678\n123456789", 8, 2, |_| Vec::new());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].line, Some(2));
+        assert!(issues[0].message.contains("8 字节验证上限"));
+        assert!(issues[0].message.contains("未校验"));
+    }
+
+    #[test]
+    fn oversized_whitespace_is_drained_without_allocating_a_line_or_false_issue() {
+        let content = b"         \t \n\t\r\n1\n";
+        let mut validated = 0usize;
+        let issues = scan_with_small_reads(content, 4, 2, |_| {
+            validated += 1;
+            Vec::new()
+        });
+        assert!(issues.is_empty());
+        assert_eq!(validated, 1, "only the final short nonblank line is parsed");
+    }
+
+    #[test]
+    fn oversized_validation_failure_is_reported_for_whitespace_prefixed_content() {
+        let issues = scan_with_small_reads(b"     secret\nok\n", 8, 2, |_| Vec::new());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].line, Some(1));
+        assert!(issues[0].message.contains("验证上限"));
+    }
 }

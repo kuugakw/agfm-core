@@ -239,7 +239,8 @@ agfm clear-all --yes
 - `behavior` 状态变化写迁移日志；重复同状态幂等。`get` 未知 ID 或转换未变化看输出约定。
 - `namespace create/list`：`default` 恒存在，命名空间只增不删。`capability grant` 明文 `cap_...` **只显示一次**；`list` 不回显 secret，`audit` 记录签发 / 撤销 / 拒绝。
   名称规则及权利语义见[使用手册](USAGE.md#11-保护域)。CLI 中这些是宿主命令，不接受 `--token`。
-- `doctor` 只读检查损坏、哈希、ID 绑定、事务残留等；不健康或 workspace 忙退出码 2。`recover` 只对已初始化 workspace，会打开、完成中断事务恢复、重建索引并重新体检，
+- `doctor` 只读检查损坏、哈希、ID 绑定、事务残留等；JSONL 流式逐行校验，单行（不含换行）超过 8 MiB 会报“未校验”并使
+  `healthy=false`，不等于断言该行损坏。不健康或 workspace 忙退出码 2。`recover` 只对已初始化 workspace，会打开、完成中断事务恢复、重建索引并重新体检，
   可能修改数据；不接受令牌。不要把 `doctor` 的 busy 当损坏，也不要手工删 `.agfm-*-tx`。
 - `usage` 统计整个目录常规文件逻辑字节（含检查点 / 事务 / 日志，不是物理块）；与只统计知识 + Episode 的配额不是一回事。
 - `cleanup` = 归档 + 清过期流水 + 统计，归档失败时跳过删除。`clear-all --yes` 清全部业务层并保留结构 / schema / 锁 / 访问控制；不是物理销毁目录。

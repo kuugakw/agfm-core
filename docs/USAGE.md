@@ -49,7 +49,8 @@ fn example() -> Result<(), agfm_core::MemoryError> {
 
 `stage_action` / `stage_decision` 等 `stage_*` 方法把一条过程记录追加到按 `staging_roll_hours` 滚动的 JSONL，同时加入上下文。
 `StageOptions` 可覆盖风险、验证与任意 `metadata`。每条记录有 `dedup_id`，用来在归档重放时去重；按小时文件可搬迁且仍保持同一 ID。
-读取时坏行跳过并由 `doctor` 报告；追加 I/O 失败会丢弃当前句柄以便重开恢复，不把半写记录当成功。
+读取时坏行跳过并由 `doctor` 报告；doctor 流式校验 JSONL，单行超过 8 MiB 会明确报告未校验。追加 I/O 失败会丢弃当前句柄以便
+重开恢复，不把半写记录当成功。
 
 ### archival：分类与清理
 

@@ -129,7 +129,7 @@ agfm -w project_memory doctor
 - **写入安全与恢复**：显式配额与高水位准入、原子批量写删、快照、全量检查点、恢复事务、poisoned 状态与 doctor。
   Basalt 宿主可用独立脚本把 Core 定向擦除与引擎 clear／unload／重载串起来：workspace 外的持久意图先于删除落盘，`--guard`
   在确认完成前阻止流量，`--resume` 可从失败阶段继续；Core 残留扫描流式匹配原文／JSON 转义 ID，不再整文件读入内存；
-  Core 的 `verified_clean` 本身不声称模型 KV 已忘。
+  doctor 的 JSONL 校验也按行流式读取，并明确报告超过 8 MiB 的未校验行；Core 的 `verified_clean` 本身不声称模型 KV 已忘。
 - **保护域**：命名空间、带范围和到期时间的令牌、受限会话与访问审计。
 
 各层的字段、行为和边界以[使用手册](docs/USAGE.md)为准。
