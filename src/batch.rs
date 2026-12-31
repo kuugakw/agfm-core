@@ -26,6 +26,8 @@ const LEGACY_BATCH_TARGETS: [&str; 2] = ["knowledge", "episodes"];
 
 /// 一条批量操作；批内按输入顺序执行，执行成功的结果按同一顺序返回。
 #[derive(Debug, Clone)]
+// 公开变体可以被构造与模式匹配；为消除 MSRV Clippy 提示而装箱会破坏 API。
+#[allow(clippy::large_enum_variant)]
 pub enum BatchWrite {
     /// 走核心冲突闸门与配额的知识写入。
     Remember(RememberRequest),
@@ -72,6 +74,8 @@ impl From<EpisodeRequest> for BatchWrite {
 /// 批内一条成功结果。
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+// 公开结果变体保留原字段形状；装箱是破坏性 API 变更，不能只为降低枚举体积而做。
+#[allow(clippy::large_enum_variant)]
 pub enum BatchOutcome {
     /// 知识写入结果（含 `needs_confirmation` / `unchanged` 等业务状态）。
     Remembered {
