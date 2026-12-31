@@ -1,9 +1,12 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。最新已发布版本是 **0.11.1**（2026-12-30，crates.io / GitHub Release `agfm-core-v0.11.1`）。
+> 按时间倒序记录全部变化。最新已发布版本是 **0.11.2**（2026-12-31，crates.io / GitHub Release `agfm-core-v0.11.2`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
-## 未发布 — 本地 token 预算、宿主查询扩展与可读图证据
+## agfm-core 0.11.2 — 2026-12-31 · token 预算校准、宿主协作与有界扫描
+
+> 已发布核心与随源码协议 crate 0.11.2；磁盘 schema 7、线协议 v10 与命令集不变，FFI 预览仍为独立版本 0.1.0。
+> 用法、升级与边界见 [0.11.2 发布说明](docs/release-notes-agfm-core-v0.11.2.md)。
 
 - 通过运行中的 Basalt-Ada Qwen4 与其真实 `/tokenize` 发现：旧 `estimate_tokens` 在 41 条真实模型 QA 语料上低估 26 条，
   合计估 631、实际 708；一条 69 字符的配置行估 17、实际 34，`--token-budget 22` 仍把它整条装入。旧公式把数字、JSON 标点、

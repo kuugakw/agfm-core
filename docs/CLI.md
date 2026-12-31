@@ -1,13 +1,13 @@
 # AGFM Core CLI 参考
 
-> 适用于 `agfm` 0.11.1（2026-12-30 发布）。行为以 `agfm <command> --help` 和[使用手册](USAGE.md)为准；本文按任务组织命令，不再按版本回顾。
-> 0.11.1 的持久化变化、升级与限制见[发布说明](release-notes-agfm-core-v0.11.1.md)。
+> 适用于 `agfm` 0.11.2（2026-12-31 发布）。行为以 `agfm <command> --help` 和[使用手册](USAGE.md)为准；本文按任务组织命令，不再按版本回顾。
+> 0.11.2 的检索预算、宿主协作、有界扫描与限制见[发布说明](release-notes-agfm-core-v0.11.2.md)。
 
 ## 安装与全局约定
 
 ```bash
-# 从 crates.io 安装 0.11.1；也可从仓库根 cargo build --locked --bin agfm（target/debug/agfm）
-cargo install agfm-core --version 0.11.1 --locked
+# 从 crates.io 安装 0.11.2；也可从仓库根 cargo build --locked --bin agfm（target/debug/agfm）
+cargo install agfm-core --version 0.11.2 --locked
 ```
 
 ```text

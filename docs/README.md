@@ -6,18 +6,18 @@
 
 | 通道 | 版本与格式 | 先用哪份文档 |
 |---|---|---|
-| **最新发布** | **0.11.1** · 磁盘 schema 7 · 协议 v10（28 个命令）· 可从 crates.io 安装 | **[0.11.1 发布说明](release-notes-agfm-core-v0.11.1.md)** · [CHANGELOG](../CHANGELOG.md) |
-| 上一版 | **0.11.0** · 磁盘 schema 7 · 协议 v10（28 个命令） | [0.11.0 发布说明](release-notes-agfm-core-v0.11.0.md) |
+| **最新发布** | **0.11.2** · 磁盘 schema 7 · 协议 v10（28 个命令）· 可从 crates.io 安装 | **[0.11.2 发布说明](release-notes-agfm-core-v0.11.2.md)** · [CHANGELOG](../CHANGELOG.md) |
+| 上一版 | **0.11.1** · 磁盘 schema 7 · 协议 v10（28 个命令） | [0.11.1 发布说明](release-notes-agfm-core-v0.11.1.md) |
 
-**0.11.1 已于 2026-12-30 发布**。schema 7、协议 v10 和 28 个命令不变；本版默认把 JSONL 追加同步到稳定存储，
-修复同步失败回滚，并加入证据信任下限与单次 CLI 窗口覆盖。
+**0.11.2 已于 2026-12-31 发布**。schema 7、协议 v10 和 28 个命令不变；本版校准保守 token 估算并加入宿主
+真实计数、查询融合、可读图证据、有界原始历史回找，以及 Basalt 宿主擦除协作。
 
 ## 从这里开始
 
 | 你想做什么 | 先读这份 |
 |---|---|
 | 第一次了解、安装稳定版、跑最小示例 | [根 README](../README.md) |
-| 升级到 0.11.1：持久化、失败语义、升级边界与兼容 | **[0.11.1 发布说明](release-notes-agfm-core-v0.11.1.md)** |
+| 升级到 0.11.2：检索预算、宿主协作、有界扫描与兼容 | **[0.11.2 发布说明](release-notes-agfm-core-v0.11.2.md)** |
 | 查 `agfm` 命令、参数、JSON 输出与退出码 | [CLI 参考](CLI.md) |
 | 从 Rust 嵌入：逐层行为、字段与 API | [使用手册](USAGE.md) |
 | 查准确的公开类型、方法签名、默认值与返回结构 | [Rust API 文档（docs.rs）](https://docs.rs/agfm-core) |
@@ -27,14 +27,20 @@
 | 跑示例或新增示例 | [示例说明](../examples/README.md) |
 | 查看全部版本变化 | [CHANGELOG](../CHANGELOG.md) · [发布历史](#发布历史) |
 
-## 0.11.1 发布说明怎么读
+## 0.11.2 发布说明怎么读
 
-1. [安装与升级边界](release-notes-agfm-core-v0.11.1.md#安装与升级边界)：schema / 协议不变、Config 字段与升级注意。
-2. [每小时流水默认逐条持久化](release-notes-agfm-core-v0.11.1.md#1-每小时流水默认逐条持久化)：flush 与 `sync_data`、
-   默认开启、显式退出及写后同步失败的不确定结果。
-3. [证据回忆的信任下限](release-notes-agfm-core-v0.11.1.md#2-证据回忆的可选信任下限) / [单次 CLI 窗口覆盖](release-notes-agfm-core-v0.11.1.md#3-单次-cli-的有界上下文覆盖)。
-4. [验证结果与未证明边界](release-notes-agfm-core-v0.11.1.md#验证结果与未证明边界)：311 项自动门禁、强杀 / 同步代价实测，
-   以及仍未验证的物理断电、真实 I/O 故障和跨平台。
+1. [安装与升级边界](release-notes-agfm-core-v0.11.2.md#安装与升级边界)：schema / 协议不变、默认估算变化和 API 兼容。
+2. [token 预算校准与宿主计数](release-notes-agfm-core-v0.11.2.md#1-token-预算校准与宿主计数)：保守估算、单查询／融合回调及调用次数边界。
+3. [查询融合、可读图证据与原始历史回找](release-notes-agfm-core-v0.11.2.md#2-查询融合可读图证据与原始历史回找)：宿主生成查询、模型可读渲染、
+   只读 BM25、行号引用与扫描预算。
+4. [宿主擦除协作与有界扫描](release-notes-agfm-core-v0.11.2.md#3-宿主擦除协作与有界扫描)：Basalt 专项 guard／resume、流式标识探测与 doctor 单行上限。
+5. [验证结果与未证明边界](release-notes-agfm-core-v0.11.2.md#验证结果与未证明边界)：自动门禁、真实模型观测与没有验证的硬件／通用引擎边界。
+
+## 0.11.1 历史发布说明怎么读
+
+1. [安装与升级边界](release-notes-agfm-core-v0.11.1.md#安装与升级边界)：schema 与协议不变、`Config` 字段及升级注意。
+2. [每小时流水默认逐条持久化](release-notes-agfm-core-v0.11.1.md#1-每小时流水默认逐条持久化)、
+   [证据信任下限](release-notes-agfm-core-v0.11.1.md#2-证据回忆的可选信任下限)与[单次 CLI 窗口覆盖](release-notes-agfm-core-v0.11.1.md#3-单次-cli-的有界上下文覆盖)。
 
 ## 0.11.0 历史发布说明怎么读
 
@@ -54,25 +60,27 @@
 
 | 文档 | 内容 | 版本范围 |
 |---|---|---|
-| [根 README](../README.md) | 项目定位、版本状态、快速开始、文档导航 | 最新发布 0.11.1 |
+| [根 README](../README.md) | 项目定位、版本状态、快速开始、文档导航 | 最新发布 0.11.2 |
+| [0.11.2 发布说明](release-notes-agfm-core-v0.11.2.md) | token 预算、查询融合、可读图证据、原始历史、宿主擦除与有界扫描 | 0.11.2 |
 | [0.11.1 发布说明](release-notes-agfm-core-v0.11.1.md) | 持久化、证据信任下限、CLI 窗口、失败语义和真实验证范围 | 0.11.1 |
 | [0.11.0 发布说明](release-notes-agfm-core-v0.11.0.md) | 主张时间、确定性维护、质量基准、定向擦除与旧兼容说明 | 0.11.0 |
-| [使用手册](USAGE.md) | 按“选层 → 写入 → 检索 → 生命周期 / 事件 / 图 → 恢复与治理”组织各层概念、常用 API 与边界 | 0.11.1 当前契约，含 0.11.0 / 0.11.1 增量 |
-| [CLI 参考](CLI.md) | 安装、全局约定、命令、参数、JSON 与退出码 | 0.11.1 当前契约 |
-| [协议参考](PROTOCOL.md) | `agfm-core-protocol`：信封、当前 v10（28 个命令）、错误与版本约定、作用域句柄 | 0.11.1 发布版 v10；与上一版相同 |
-| [运行与数据](OPERATIONS.md) | 配置、目录布局、保证、体检、schema 升级、质量门禁与限制 | 0.11.1 当前契约（schema 7） |
-| [设计说明](DESIGN.md) | 架构、各层职责、信任与一致性、扩展约定 | 0.11.1 当前设计 |
+| [使用手册](USAGE.md) | 按“选层 → 写入 → 检索 → 生命周期 / 事件 / 图 → 恢复与治理”组织各层概念、常用 API 与边界 | 0.11.2 当前契约，含 0.11.0–0.11.2 增量 |
+| [CLI 参考](CLI.md) | 安装、全局约定、命令、参数、JSON 与退出码 | 0.11.2 当前契约 |
+| [协议参考](PROTOCOL.md) | `agfm-core-protocol`：信封、当前 v10（28 个命令）、错误与版本约定、作用域句柄 | 0.11.2 发布版 v10；与上一版相同 |
+| [运行与数据](OPERATIONS.md) | 配置、目录布局、保证、体检、schema 升级、质量门禁与限制 | 0.11.2 当前契约（schema 7） |
+| [设计说明](DESIGN.md) | 架构、各层职责、信任与一致性、扩展约定 | 0.11.2 当前设计 |
 | [贡献指南](../CONTRIBUTING.md) | 开发环境、失败路径与权限测试、协议 / schema 升级规则、文档写作约定 | 当前贡献流程 |
 | [示例说明](../examples/README.md) | demo、固定质量基准、检索性能烟测分别回答什么问题 | 当前源码 |
-| [CHANGELOG](../CHANGELOG.md) | 按版本倒序的变更记录 | 已发布到 0.11.1 |
+| [CHANGELOG](../CHANGELOG.md) | 按版本倒序的变更记录 | 已发布到 0.11.2 |
 
 ## 发布历史
 
-**最新发布：[0.11.1 — JSONL 逐条持久化、证据信任下限与失败语义](release-notes-agfm-core-v0.11.1.md)**
-[crates.io](https://crates.io/crates/agfm-core/0.11.1) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.11.1) · 磁盘 schema 7 · 协议 v10。
+**最新发布：[0.11.2 — token 预算校准、宿主协作与有界扫描](release-notes-agfm-core-v0.11.2.md)**
+[crates.io](https://crates.io/crates/agfm-core/0.11.2) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.11.2) · 磁盘 schema 7 · 协议 v10。
 
 按时间倒序的已发布版本：
 
+- [0.11.1 — JSONL 逐条持久化、证据信任下限与失败语义](release-notes-agfm-core-v0.11.1.md)
 - [0.11.0 — 主张时间、确定性维护与定向擦除](release-notes-agfm-core-v0.11.0.md)
 - [0.10.0 — 派生记忆的证据审计与显式隔离](release-notes-agfm-core-v0.10.0.md)
 - [0.9.0 — 预算受限的跨层证据回忆](release-notes-agfm-core-v0.9.0.md)
@@ -88,7 +96,7 @@
 - [0.2.0 — 保护域](release-notes-agfm-core-v0.2.0.md)（开发里程碑，未单独发布，能力随 0.2.1）
 - [0.1.0 — 通用内核初版](release-notes-agfm-core-v0.1.0.md)
 
-发布包包括 0.1.0、0.2.1、0.3.0–0.11.1；**0.2.0 未单独发布**。更早的 [0.1.2](release-notes-v0.1.2.md) / [0.1.1](release-notes-v0.1.1.md) / [0.1.0](release-notes-v0.1.0.md) 是 `ai-game-for-memory` 的共同历史，不是 `agfm-core` crate 的版本。
+发布包包括 0.1.0、0.2.1、0.3.0–0.11.2；**0.2.0 未单独发布**。更早的 [0.1.2](release-notes-v0.1.2.md) / [0.1.1](release-notes-v0.1.1.md) / [0.1.0](release-notes-v0.1.0.md) 是 `ai-game-for-memory` 的共同历史，不是 `agfm-core` crate 的版本。
 
 ## 维护约定
 

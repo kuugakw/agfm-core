@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //!
 //! 纯 Rust、纯文件（JSON / JSONL），无网络服务或数据库。入口是 [`MemoryHub`]，写方法需要 `&mut self`，
-//! 一个 workspace 同时只有一个持有独占锁的实例。当前发布版是 0.11.1（2026-12-30）。
+//! 一个 workspace 同时只有一个持有独占锁的实例。当前发布版是 0.11.2（2026-12-31）。
 //!
 //! # 从哪里找能力
 //!
@@ -22,6 +22,9 @@
 //! - **0.11.1 新增能力**：[`EvidenceOptions::min_trust`] 候选信任下限、JSONL 追加默认逐条同步与
 //!   [`Config::sync_jsonl_writes`] 显式退出；CLI 新增 `--min-trust`、`--context-max-tokens` / `--context-eviction-ratio`
 //!   与 `--no-sync-jsonl-writes`。schema 7 与协议 v10 不变。
+//! - **0.11.2 新增能力**：更保守的默认 token 估算、单查询／多变体的宿主真实计数、宿主查询融合、
+//!   [`MemoryHub::render_evidence_for_model`] 可读图证据、只读且有预算的原始历史回找，以及 Basalt 擦除宿主协作。
+//!   CLI 新增 `--query-variant`、`evidence --prompt`、`history-search` 与扫描预算；schema 7 与协议 v10 不变。
 //!
 //! 未用 `pub` 暴露的内部模块是实现细节。完整说明见文档根：`docs/USAGE.md`（逐层用法）、
 //! `docs/CLI.md`、`docs/PROTOCOL.md`、`docs/OPERATIONS.md` 与 `docs/DESIGN.md`；文档总索引 `docs/README.md`。
