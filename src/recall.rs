@@ -4,7 +4,7 @@
 //! 选择是确定性的：按加权总分降序、证据种类优先级、稳定 ID 与字节偏移破同分，
 //! 然后逐项贪心装入 token 预算；某个大项装不下时继续尝试更小的后续候选。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -834,6 +834,110 @@ where
     })
 }
 
+fn evidence_group_key(item: &EvidenceItem) -> (&'static str, &str) {
+    if item.kind == EvidenceKind::Episode {
+        ("episode", item.citation.episode_id.as_deref().unwrap_or(""))
+    } else {
+        ("doc", item.citation.document_id.as_deref().unwrap_or(""))
+    }
+}
+
+/// 多查询融合的实现：每个查询独立取得 top-k，再对文档 / Episode 去重、取最高总分并统一装入预算。
+pub(crate) fn recall_evidence_with_query_variants_scoped(
+    hub: &MemoryHub,
+    query: &str,
+    variants: &[String],
+    options: &EvidenceOptions,
+    readable: Option<&BTreeSet<String>>,
+) -> Result<EvidencePack> {
+    options.validate()?;
+    let primary = query.trim();
+    let mut queries = vec![primary];
+    for variant in variants {
+        let variant = variant.trim();
+        if variant.is_empty() {
+            return Err(MemoryError::InvalidInput("query variant 不能为空".into()));
+        }
+        if !queries.contains(&variant) {
+            queries.push(variant);
+        }
+    }
+    if queries.len() == 1 {
+        return recall_evidence_scoped(hub, primary, options, readable);
+    }
+
+    // Collect each variant's top-k without letting one variant's large item
+    // consume the shared budget first. Fusion below performs the only budget
+    // selection, against the caller's original options.
+    let mut collect_options = options.clone();
+    collect_options.token_budget = usize::MAX;
+    let mut best: BTreeMap<(String, String), (EvidenceItem, usize)> = BTreeMap::new();
+    let mut occurrences = 0usize;
+    for (variant_index, variant_query) in queries.iter().enumerate() {
+        let pack = recall_evidence_scoped(hub, variant_query, &collect_options, readable)?;
+        occurrences += pack.items.len();
+        for item in pack.items {
+            let (kind, id) = evidence_group_key(&item);
+            let key = (kind.to_string(), id.to_string());
+            let replace = best.get(&key).is_none_or(|(current, current_variant)| {
+                let score_order = item.score.total.total_cmp(&current.score.total);
+                score_order.is_gt()
+                    || (score_order.is_eq()
+                        && (variant_index < *current_variant
+                            || (variant_index == *current_variant
+                                && kind_priority(item.kind) < kind_priority(current.kind))))
+            });
+            if replace {
+                best.insert(key, (item, variant_index));
+            }
+        }
+    }
+    let unique_candidates = best.len();
+    let mut ranked: Vec<(EvidenceItem, usize)> = best.into_values().collect();
+    ranked.sort_by(|(left, left_variant), (right, right_variant)| {
+        right
+            .score
+            .total
+            .total_cmp(&left.score.total)
+            .then_with(|| left_variant.cmp(right_variant))
+            .then_with(|| kind_priority(left.kind).cmp(&kind_priority(right.kind)))
+            .then_with(|| left.citation.document_id.cmp(&right.citation.document_id))
+            .then_with(|| left.citation.episode_id.cmp(&right.citation.episode_id))
+            .then_with(|| left.citation.byte_start.cmp(&right.citation.byte_start))
+            .then_with(|| left.citation.byte_end.cmp(&right.citation.byte_end))
+            .then_with(|| left.text.cmp(&right.text))
+    });
+
+    let mut used_tokens = 0usize;
+    let mut omitted_by_budget = 0usize;
+    let mut omitted_by_limit = 0usize;
+    let mut items = Vec::new();
+    for (item, _) in ranked {
+        if items.len() >= options.top_k {
+            omitted_by_limit += 1;
+            continue;
+        }
+        if item.token_estimate > options.token_budget.saturating_sub(used_tokens) {
+            omitted_by_budget += 1;
+            continue;
+        }
+        used_tokens += item.token_estimate;
+        items.push(item);
+    }
+    Ok(EvidencePack {
+        query: primary.to_string(),
+        token_budget: options.token_budget,
+        used_tokens,
+        remaining_tokens: options.token_budget - used_tokens,
+        weights: options.weights,
+        candidates_considered: occurrences,
+        omitted_by_budget,
+        omitted_by_limit,
+        omitted_duplicates: occurrences.saturating_sub(unique_candidates),
+        items,
+    })
+}
+
 impl MemoryHub {
     /// 在 token 预算内，从知识、passage、Episode 与概念图跨层组织证据包。
     ///
@@ -862,6 +966,25 @@ impl MemoryHub {
         F: FnMut(&str) -> Result<usize>,
     {
         recall_evidence_with_token_counter_scoped(self, query, options, None, token_counter)
+    }
+
+    /// 把原始查询与宿主的改写／同义词变体分别召回，再按统一预算融合为一个证据包。
+    ///
+    /// 每个查询仍使用原来的 [top_k](EvidenceOptions::top_k) 和各来源评分规则；先以宽松预算收集各自的入选项，
+    /// 跨查询按文档 / Episode 去重并保留最高 `score.total`（同分优先原始查询、来源优先级与稳定引用顺序），
+    /// 最后只按原始 [`EvidenceOptions::token_budget`] 与 `top_k` 贪心装入一次。因此某条扩展查询不会额外获得预算。
+    /// 空变体或重复变体不会增加权重；空字符串变体返回错误。返回包的 `query` 是原始查询，
+    /// `candidates_considered` 是各查询入选项的总出现次数，`omitted_duplicates` 是跨查询重复次数，
+    /// 其余省略计数来自最终融合装入；四者与入选条数之和仍等于 `candidates_considered`。
+    ///
+    /// 生成变体是宿主的责任：Core 不调用模型、不判断语义，只对给出的查询做确定性检索和融合。
+    pub fn recall_evidence_with_query_variants(
+        &self,
+        query: &str,
+        variants: &[String],
+        options: &EvidenceOptions,
+    ) -> Result<EvidencePack> {
+        recall_evidence_with_query_variants_scoped(self, query, variants, options, None)
     }
 
     /// 把证据包渲染成供模型阅读的普通文本，并把图路径解析成名称、方向与关系类型。

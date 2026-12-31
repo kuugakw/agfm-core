@@ -283,7 +283,12 @@ async function main() {
   };
   asks.push(expansionRow);
   const expansionQuery = expansionRow.answer.trim();
-  const expansionPack = expansionQuery ? recall(expansionQuery) : null;
+  const expansionPack = expansionQuery
+    ? cli(paraphraseWorkspace, [
+        'evidence', paraphraseQuery, '--token-budget', '600', '--top-k', '5', '--min-trust', '1',
+        '--no-graph', '--query-variant', expansionQuery, '--json',
+      ]).json
+    : null;
   await ask(
     'paraphrase-after-host-expansion',
     paraphraseQuery,
@@ -307,6 +312,7 @@ async function main() {
       systemPrompt: expansionSystem,
       generatedQuery: expansionQuery,
       generatorSawStoredFact: false,
+      fusedQueries: expansionPack ? [paraphraseQuery, expansionQuery] : [paraphraseQuery],
       returnedItems: expansionPack?.items.map(entry => entry.citation.document_id) ?? [],
       candidatesConsidered: expansionPack?.candidates_considered ?? 0,
       retrievedTarget: expansionPack?.items.some(entry => entry.citation.document_id === 'paraphrase-fact') ?? false,

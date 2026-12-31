@@ -293,13 +293,21 @@ node scripts/basalt-local-gaps.mjs --chat-base=http://127.0.0.1:8080 --chat-mode
 因此这里测到的是 **Core 的词面／哈希检索缺口**，不是模型不会读证据。修复后 `lexicalParaphraseGap` 仍为 `true`；
 需要语义召回时由宿主提供 embedding / rerank 或改写查询，Core 默认不暗藏另一个模型。
 
-**已经补上宿主侧的可选修复路径：** 探针现在让同一 qwen4 只看用户问题，先把它展开成运维手册可能使用的一组检索词，再用这组词
-调用原来的 `evidence`。生成器没有看到存储事实或 Core 的证据，输出只当作检索输入，不当作答案。最后一次报告生成的查询是
-`Access code secondary vault combination unlock password secure storage room entry cipher current`，
-它让原先 0 候选的改写问题召回了 `paraphrase-fact`（候选 2、入选 1）；`hostExpansionRecoversParaphrase=true`。
+**已经补上宿主侧的可选修复路径：** 探针现在让同一 qwen4 只看用户问题，先把它展开成运维手册可能使用的一组检索词，再通过
+CLI `--query-variant` 与原始问题交给 Core 的多查询融合。生成器没有看到存储事实或 Core 的证据，输出只当作检索输入，不当作答案。
+最后一次报告生成的变体包含 `Current / Secondary / Strongroom / Access / Combination / Security / Code / Unlock / Entry /
+Authorization / Vault / Passphrase`（原始换行形式见报告），原先 0 候选的原始查询与它融合后召回了 `paraphrase-fact`；
+`candidates_considered=1` 是因为原查询入选项为空、变体入选项为目标一条，`hostExpansionRecoversParaphrase=true`。
 qwen4 面对原始含歧义的改写问题曾在前几次运行因“cold archive”与“secondary strongroom”不能确定为同一地点而答“不知道”，
-最后一次运行则直接答对（`answerUsedExpandedEvidence=true`）。这里声称修复的是检索入口，不保证小模型每次判断同义实体；
+也有运行直接答对（报告中的 `answerUsedExpandedEvidence` 保留当次结果，最后一次为 `false`）。这里声称修复的是检索入口，
+不保证小模型每次判断同义实体；
 没有隐藏事实的扩展也会随模型运行波动，这次是单次观测；生产用应缓存改写、限制/过滤生成词并为额外模型调用计时。
+
+多查询融合现在由 Core 完成而不是脚本只选扩展一路：`recall_evidence_with_query_variants` 保留原始查询，每个不同的变体分别按
+原 `top_k` 召回（统一用宽松预算收集），然后跨查询按文档 / Episode 去重、取最高 `score.total`，最后在原 token 预算里只装入一次。
+单元测试还覆盖了重复变体不增权、跨查询重复计入 `omitted_duplicates`、`top_k` 与硬预算同时生效，以及受限会话用越权变体也看不到
+其他 namespace。融合的 `candidates_considered` 是各查询**入选项**的总出现次数，不是每个底层通道的原始候选总数；它仍用默认估算，
+不接受真实 tokenizer 回调。脚本的手工扩展此前只有一路，现在实际调用的是新的融合入口。
 
 ### 图路径从内部 ID 变为模型可读证据
 
@@ -347,14 +355,14 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 | 范围 | 真实验证入口 | 本次状态 |
 |---|---|---|
 | 证据信任排序 / `min_trust`、当前与历史主张、显式取代 | [min-trust 0](results/qwen4-2.000bpw-min-trust-0.json)、[min-trust 1](results/qwen4-2.000bpw-min-trust-1.0.json)、[dialogue](results/qwen4-2.000bpw-dialogue.json) | 真实 qwen4 |
-| token 估算、预算超支与同义词零召回反例 | [before](results/basalt-qwen4-gaps-before.json)、[after](results/basalt-qwen4-gaps-after.json) | 真实 Basalt-Ada Qwen4；估算与宿主扩展路径已验；默认单查询仍词面 |
+| token 估算、预算超支与同义词零召回反例 | [before](results/basalt-qwen4-gaps-before.json)、[after](results/basalt-qwen4-gaps-after.json) | 真实 Basalt-Ada Qwen4；估算与宿主扩展＋融合路径已验；默认单查询仍词面 |
 | 图关联证据的名称、方向、权重、备注回读 | [after 的 graphReadabilityProbe](results/basalt-qwen4-gaps-after.json) | 真实 qwen4；旧机器 ID 提示拒答，新 `--prompt` 答对 |
 | 有界窗口、自动淘汰、staging / archival、清空快照、恢复与续聊 | [continuation](results/qwen4-2.000bpw-continuation.json) | 真实 qwen4 |
 | 冲突确认、检查点分支、定向擦除、图关联、Episode 使用 / 撤回 | [features](results/qwen4-2.000bpw-features.json) | 真实 qwen4 |
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（48 个测试目标，315 项；含估算、宿主计数器和图展示回归）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（48 个测试目标，317 项；含估算、宿主计数器、图展示和查询融合回归）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。
@@ -362,4 +370,4 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 **缺口审计：** [TEST_AUDIT.md](TEST_AUDIT.md) 记录了新增的 FFI 误用边界、真实 CLI `cleanup`、跨 OS
 进程锁、schema 3/4/6 旧形状迁移、同步失败 / 只读文件回归和逐条同步实测，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实磁盘满 / 内核 I/O 故障、
 Linux / macOS 分支、C 内存安全工具、跨历史二进制的完整升级矩阵、大规模长期性能和非固定模型题集。没有 LLVM 行 / 分支
-覆盖率数字，不把“315 项通过”写成全面覆盖。
+覆盖率数字，不把“317 项通过”写成全面覆盖。

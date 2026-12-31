@@ -121,6 +121,7 @@ agfm -w project_memory doctor
 - **可解释的回忆**：`recall_evidence` 按可替换的 token 计数在预算内从知识、passage、Episode 和图关联选证据（默认保守估算，
   Rust 宿主可传真实 tokenizer），返回引用、理由、分数分解与图路径；`render_evidence_for_model` / CLI `evidence --prompt`
   另把图路径渲染为模型可读的名称、方向、类型、权重和备注，不改变 JSON 中的稳定 ID。
+  宿主模型生成的同义查询可经 `recall_evidence_with_query_variants` / CLI `--query-variant` 与原始查询融合，跨查询去重并共用一次预算。
 - **过程与事实分开**：Episode 保存事件、参与者、因果、撤回 / 更正；知识由 Episode 显式巩固，不自动改写。
 - **写入安全与恢复**：显式配额与高水位准入、原子批量写删、快照、全量检查点、恢复事务、poisoned 状态与 doctor。
 - **保护域**：命名空间、带范围和到期时间的令牌、受限会话与访问审计。

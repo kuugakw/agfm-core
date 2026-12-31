@@ -257,6 +257,9 @@ enum Command {
         /// 输出供模型阅读的证据文本，并把图路径解析成概念名称、关系类型、方向与权重；不能用 --json
         #[arg(long)]
         prompt: bool,
+        /// 追加一条宿主生成的查询变体（可重复）；与主查询分别召回后跨查询去重并共用一次预算，不调用模型
+        #[arg(long = "query-variant", value_name = "QUERY")]
+        query_variants: Vec<String>,
     },
     /// 审计由 Episode 证据支撑的知识，并可显式软归档隔离失效派生知识（宿主命令）
     Derived {
@@ -1813,6 +1816,7 @@ fn run(cli: Cli) -> CliResult {
             as_of,
             min_trust,
             prompt,
+            query_variants,
         } => {
             let mut options = EvidenceOptions::new(token_budget)
                 .top_k(top_k)
@@ -1846,9 +1850,21 @@ fn run(cli: Cli) -> CliResult {
             }
             let pack = if let Some(token) = &token {
                 let mut session = hub.session(token)?;
-                session.recall_evidence(&query, &options)?
+                if query_variants.is_empty() {
+                    session.recall_evidence(&query, &options)?
+                } else {
+                    session.recall_evidence_with_query_variants(
+                        &query,
+                        &query_variants,
+                        &options,
+                    )?
+                }
             } else {
-                hub.recall_evidence(&query, &options)?
+                if query_variants.is_empty() {
+                    hub.recall_evidence(&query, &options)?
+                } else {
+                    hub.recall_evidence_with_query_variants(&query, &query_variants, &options)?
+                }
             };
             if prompt {
                 if as_json {

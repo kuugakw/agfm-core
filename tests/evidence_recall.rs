@@ -331,6 +331,18 @@ fn scoped_recall_never_leaks_hidden_namespaces_and_denies_explicit_out_of_scope(
         .items
         .iter()
         .all(|item| !item.text.contains("BETA_SECRET")));
+    let varied = session
+        .recall_evidence_with_query_variants(
+            "cipher",
+            &["BETA_SECRET".to_string()],
+            &EvidenceOptions::new(4_000),
+        )
+        .unwrap();
+    assert!(!varied.items.is_empty());
+    assert!(varied
+        .items
+        .iter()
+        .all(|item| item.citation.namespace == "alpha" && !item.text.contains("BETA_SECRET")));
     let rendered = session.render_evidence_for_model(&measured).unwrap();
     assert!(!rendered.contains("BETA_SECRET"));
     assert!(!rendered.contains("beta-"));
@@ -636,4 +648,100 @@ fn model_renderer_shows_real_graph_names_direction_and_escapes_labels() {
     assert_eq!(graph.matched_concepts, vec!["source-node"]);
     assert!(!rendered.contains("source-node"));
     assert!(!rendered.contains("destination-node"));
+}
+
+#[test]
+fn query_variant_fusion_dedupes_ranks_and_shares_one_budget() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    for (id, text) in [
+        ("primary", "primary-only shared-token"),
+        ("variant", "variant-only shared-token"),
+        ("shared", "primary variant shared-token"),
+    ] {
+        let outcome = hub
+            .remember(RememberRequest::new(text, "ops").doc_id(id).confirm(true))
+            .unwrap();
+        assert_eq!(outcome.status, agfm_core::RememberStatus::Created);
+    }
+    let options = EvidenceOptions::new(10_000)
+        .top_k(5)
+        .include_passages(false)
+        .include_episodes(false)
+        .include_graph(false);
+    assert!(hub
+        .recall_evidence("no-such-original-term", &options)
+        .unwrap()
+        .items
+        .is_empty());
+
+    let variants = vec!["primary".to_string(), "variant".to_string()];
+    let fused = hub
+        .recall_evidence_with_query_variants(" no-such-original-term ", &variants, &options)
+        .unwrap();
+    assert_eq!(fused.query, "no-such-original-term");
+    assert_eq!(fused.token_budget, 10_000);
+    let mut ids: Vec<_> = fused
+        .items
+        .iter()
+        .map(|item| item.citation.document_id.as_deref().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["primary", "shared", "variant"]);
+    // primary and shared come from both variant packs; variant comes from one.
+    assert_eq!(fused.candidates_considered, 4);
+    assert_eq!(fused.omitted_duplicates, 1);
+    assert_eq!(fused.omitted_by_budget, 0);
+    assert_eq!(fused.omitted_by_limit, 0);
+    assert_eq!(
+        fused.items.len()
+            + fused.omitted_by_budget
+            + fused.omitted_by_limit
+            + fused.omitted_duplicates,
+        fused.candidates_considered
+    );
+    assert_eq!(
+        fused.used_tokens,
+        fused
+            .items
+            .iter()
+            .map(|item| item.token_estimate)
+            .sum::<usize>()
+    );
+
+    // Repeating a variant must not double its weight or multiply duplicates.
+    let repeated = vec!["primary".to_string(), " primary ".to_string()];
+    let deduped_variants = hub
+        .recall_evidence_with_query_variants("no-such-original-term", &repeated, &options)
+        .unwrap();
+    assert_eq!(deduped_variants.candidates_considered, 2);
+    assert_eq!(deduped_variants.omitted_duplicates, 0);
+    assert_eq!(deduped_variants.items.len(), 2);
+
+    let top_one = options.clone().top_k(1);
+    let limited = hub
+        .recall_evidence_with_query_variants("no-such-original-term", &variants, &top_one)
+        .unwrap();
+    assert_eq!(limited.items.len(), 1);
+    // Each variant pack itself honors top_k=1, so fusion receives at most two
+    // occurrences; final selection keeps one and omits the other by its limit.
+    assert_eq!(limited.candidates_considered, 2);
+    assert_eq!(limited.omitted_by_limit, 1);
+    assert_eq!(limited.omitted_duplicates, 0);
+
+    let mut tiny = options.clone();
+    tiny.token_budget = 1;
+    let budgeted = hub
+        .recall_evidence_with_query_variants("no-such-original-term", &variants, &tiny)
+        .unwrap();
+    assert!(budgeted.items.is_empty());
+    assert_eq!(budgeted.used_tokens, 0);
+    assert_eq!(budgeted.remaining_tokens, 1);
+    assert_eq!(budgeted.omitted_by_budget, 3);
+    assert_eq!(budgeted.omitted_duplicates, 1);
+
+    let error = hub
+        .recall_evidence_with_query_variants("no-such-original-term", &["  ".to_string()], &options)
+        .unwrap_err();
+    assert!(matches!(error, MemoryError::InvalidInput(message) if message.contains("variant")));
 }

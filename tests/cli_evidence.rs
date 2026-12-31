@@ -96,6 +96,58 @@ fn cli_evidence_prompt_renders_readable_graph_and_keeps_json_machine_ids() {
 }
 
 #[test]
+fn cli_evidence_query_variants_union_and_keep_the_original_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().to_string_lossy().into_owned();
+    {
+        let mut hub = MemoryHub::open(dir.path()).unwrap();
+        hub.remember(RememberRequest::new("originalterm alpha fact", "ops").doc_id("original-doc"))
+            .unwrap();
+        hub.remember(RememberRequest::new("expandedterm beta fact", "ops").doc_id("expanded-doc"))
+            .unwrap();
+    }
+    let out = agfm(&[
+        "-w",
+        &workspace,
+        "--json",
+        "evidence",
+        "originalterm",
+        "--token-budget",
+        "4000",
+        "--top-k",
+        "5",
+        "--no-passages",
+        "--no-episodes",
+        "--no-graph",
+        "--query-variant",
+        "expandedterm",
+        "--query-variant",
+        "alpha",
+    ]);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let pack: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(pack["query"], "originalterm");
+    let mut ids: Vec<_> = pack["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["citation"]["document_id"].as_str().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["expanded-doc", "original-doc"]);
+    // original-doc appeared in the primary and "alpha" variant packs,
+    // expanded-doc once. Fusion reports the 3 pack occurrences, not 2 raw hits.
+    assert_eq!(pack["candidates_considered"], 3);
+    assert_eq!(pack["omitted_duplicates"], 1);
+    assert_eq!(pack["omitted_by_budget"], 0);
+    assert_eq!(pack["omitted_by_limit"], 0);
+}
+
+#[test]
 fn cli_evidence_emits_json_and_human_readable_pack_with_scores_reasons_and_budget() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().to_string_lossy().into_owned();

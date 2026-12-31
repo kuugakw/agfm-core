@@ -105,7 +105,7 @@ agfm evidence QUERY --token-budget N [--top-k 12] [--candidate-limit 32]
   [--namespace NS] [--mode hybrid|bm25|vector] [--include-archived] [--tag TAG]...
   [--no-passages] [--no-episodes] [--no-graph] [--graph-max-hops 2]
   [--passage-chars 400] [--passage-overlap 80] [--now N] [--recency-half-life N] [--as-of N]
-  [--min-trust 0.0..1.0] [--prompt]
+  [--min-trust 0.0..1.0] [--prompt] [--query-variant QUERY]...
 ```
 
 `evidence` 只读地从知识 / passage / Active Episode / 图关联取候选，在近似 token 预算内贪心装入。`--json` 输出 `EvidencePack`；人类模式显示理由、
@@ -115,6 +115,11 @@ agfm evidence QUERY --token-budget N [--top-k 12] [--candidate-limit 32]
 备注转义后写入 `graph explanation`；例如 `"ATLAS-7" -["depends_on" weight=0.900, note="ATLAS-7 依赖备用方案"]-> "HERMES-9"`。
 它不改变 `--json` 的 `EvidencePack` 或线协议 v10 中的稳定 ID，不能与 `--json` 同时使用。展示用标题、图解释与系统提示另占 token，
 没有被计入 `--token-budget`；名称与备注虽已转义，仍是数据而非指令。`--prompt` 是未发布 CLI 选项（此前需宿主自行解码图 ID）。
+
+`--query-variant QUERY` 可重复，用于提交宿主模型生成的同义查询／检索词。Core 保留原始查询，对每个不同查询独立取原 `top_k` 的候选，
+再按文档／Episode 去重、保留最高证据分，并只按原来的 `--token-budget` 与 `--top-k` 装入一次；重复变体被忽略，空变体报错。
+`query` 仍是主查询，`candidates_considered` 是各查询入选项的总出现次数，多出来的跨查询重复计入 `omitted_duplicates`。
+它不调用模型，也不把生成文本当答案；帮助生成变体是宿主责任。该选项是未发布 CLI 能力，线协议 v10 不变。
 
 `--min-trust N` 是 0.11.1 新增的选项：只保留 trust 权重不低于 `N` 的候选（含端点），并在评分、`top_k` 与预算选择前过滤。
 缺省 `0.0` 不改变旧行为；`--min-trust 1.0` 只留已确认知识及其 passage / 图关联，排除未确认说法与中性 trust 的 Episode。

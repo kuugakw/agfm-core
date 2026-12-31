@@ -1,6 +1,6 @@
 {
   "schema": "agfm-basalt-local-gaps-v1",
-  "createdAt": "2026-12-31T11:25:14.134Z",
+  "createdAt": "2026-12-31T11:29:44.094Z",
   "agfm": {
     "version": "agfm 0.11.1",
     "executableName": "agfm.exe"
@@ -438,14 +438,18 @@
     "paraphraseCandidates": 0,
     "hostExpansion": {
       "systemPrompt": "Create a search vocabulary for finding the answer in an operations handbook. List 12 space-separated keywords or short phrases. Use formal synonyms and related terms, not just words repeated from the question. Do not answer the question.",
-      "generatedQuery": "Access code secondary vault combination unlock password secure storage room entry cipher current",
+      "generatedQuery": "Current\nSecondary\nStrongroom\nAccess\nCombination\nSecurity\nCode\nUnlock\nEntry\nAuthorization\nVault\nPassphrase",
       "generatorSawStoredFact": false,
+      "fusedQueries": [
+        "Which passcode unlocks your secondary strongroom now?",
+        "Current\nSecondary\nStrongroom\nAccess\nCombination\nSecurity\nCode\nUnlock\nEntry\nAuthorization\nVault\nPassphrase"
+      ],
       "returnedItems": [
         "paraphrase-fact"
       ],
-      "candidatesConsidered": 2,
+      "candidatesConsidered": 1,
       "retrievedTarget": true,
-      "answerUsedExpandedEvidence": true
+      "answerUsedExpandedEvidence": false
     },
     "checks": {
       "noEvidenceDoesNotKnow": true,
@@ -453,7 +457,7 @@
       "keywordRetrievalKnows": true,
       "paraphraseFailsRetrievalAndAnswer": true,
       "hostExpansionRecoversRetrieval": true,
-      "hostExpansionAnswersAmbiguousParaphrase": true
+      "hostExpansionAnswersAmbiguousParaphrase": false
     }
   },
   "graphReadabilityProbe": {
@@ -468,7 +472,7 @@
     ],
     "legacyMachineIdAnswer": "不知道",
     "renderedPrompt": "[evidence 1 | kind=graph_knowledge | trust=1.00 | document=\"hermes-route\"]\nHERMES-9 的撤离路线是沿蓝色通风井前行。\ngraph explanation: \"ATLAS-7\" -[\"depends_on\" weight=0.900, note=\"ATLAS-7 依赖备用方案\"]-> \"HERMES-9\"",
-    "renderedAnswer": "根据记忆证据，ATLAS-7 依赖备用方案 **HERMES-9**。因此，ATLAS-7 如果突然遇到麻烦，应该启用 **HERMES-9** 这套备用代号方案。",
+    "renderedAnswer": "根据记忆证据，ATLAS-7 依赖备用方案 **HERMES-9**。因此，如果 ATLAS-7 突然遇到麻烦，应该启用的备用代号方案是 **HERMES-9**。",
     "checks": {
       "relationReachesDocument": true,
       "promptShowsNamesDirectionKindWeightAndNote": true,
@@ -494,7 +498,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 715
+      "ms": 618
     },
     {
       "name": "oracle",
@@ -512,7 +516,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 506
+      "ms": 505
     },
     {
       "name": "control-keyword",
@@ -530,7 +534,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 170
+      "ms": 172
     },
     {
       "name": "paraphrase-retrieved",
@@ -548,17 +552,17 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 90
+      "ms": 96
     },
     {
       "name": "host-query-expansion",
       "evidenceProvided": false,
-      "answer": "Access code secondary vault combination unlock password secure storage room entry cipher current",
+      "answer": "Current\nSecondary\nStrongroom\nAccess\nCombination\nSecurity\nCode\nUnlock\nEntry\nAuthorization\nVault\nPassphrase",
       "finish": "stop",
       "usage": {
         "prompt_tokens": 83,
-        "completion_tokens": 14,
-        "total_tokens": 97,
+        "completion_tokens": 27,
+        "total_tokens": 110,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
@@ -566,17 +570,17 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 658
+      "ms": 726
     },
     {
       "name": "paraphrase-after-host-expansion",
       "evidenceProvided": true,
-      "answer": "The emergency access credential for the cold archive is **CEDAR-4817**.",
+      "answer": "不知道",
       "finish": "stop",
       "usage": {
         "prompt_tokens": 131,
-        "completion_tokens": 19,
-        "total_tokens": 150,
+        "completion_tokens": 2,
+        "total_tokens": 133,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
@@ -584,7 +588,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 509
+      "ms": 454
     },
     {
       "name": "graph-machine-ids",
@@ -602,17 +606,17 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 478
+      "ms": 480
     },
     {
       "name": "graph-core-rendered-prompt",
       "evidenceProvided": true,
-      "answer": "根据记忆证据，ATLAS-7 依赖备用方案 **HERMES-9**。因此，ATLAS-7 如果突然遇到麻烦，应该启用 **HERMES-9** 这套备用代号方案。",
+      "answer": "根据记忆证据，ATLAS-7 依赖备用方案 **HERMES-9**。因此，如果 ATLAS-7 突然遇到麻烦，应该启用的备用代号方案是 **HERMES-9**。",
       "finish": "stop",
       "usage": {
         "prompt_tokens": 188,
-        "completion_tokens": 45,
-        "total_tokens": 233,
+        "completion_tokens": 44,
+        "total_tokens": 232,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
@@ -620,7 +624,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 856
+      "ms": 832
     }
   ],
   "summary": {

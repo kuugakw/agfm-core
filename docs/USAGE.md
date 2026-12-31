@@ -188,6 +188,15 @@ ID 的箭头。名称、类型和备注按 JSON 字符串转义，避免嵌入�
 渲染不替代宿主的安全提示：证据文字和关系备注依然只能当数据。`used_tokens` 只计正文，模型可读渲染新增的标题、图解释以及外层
 系统提示和输出都需另留预算；线协议 v10 的 JSON 没有增加这些展示字段。
 
+需要同义扩展时，Rust 宿主可把自生成的额外查询传给
+`MemoryHub::recall_evidence_with_query_variants(query, &variants, &options)`，受限会话同名；CLI 用重复的
+`--query-variant QUERY`。每个不同查询独立按原 `top_k` 收集（同一过滤、模式、命名空间与信任下限），Core 将文档 / Episode
+跨查询去重，保留最高 `score.total`，同分优先原始查询与稳定来源顺序，然后只按原始预算装入一次。空变体报错、重复变体和与主查询
+相同的变体被忽略，原始查询始终保留。融合包的 `candidates_considered` 是各查询入选项的总出现次数，`omitted_duplicates` 是
+跨查询重复次数，其余省略计数来自最后一次预算／条数选择；保证使用量不超预算。它是确定性融合，不生成查询也不调用模型。
+注意每个变体本身仍受原 `top_k` 限制，因此融合不会枚举所有可能候选；融合接口目前仍使用默认估算，未接受
+`token_counter` 回调，同时需要精确计数与多查询的 Rust 宿主须在上层组合这两种能力。该入口只在 Rust / CLI，不改变线协议 v10。
+
 `EvidencePack` 回显预算、用量、权重与 `omitted_by_budget / omitted_by_limit / omitted_duplicates`；它们与入选条数相加等于候选数。
 CLI `agfm evidence QUERY --token-budget N ...`，协议 `recall_evidence`（v8 起；v10 增加 `as_of`）。
 
