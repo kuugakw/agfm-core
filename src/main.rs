@@ -1979,12 +1979,10 @@ fn run(cli: Cli) -> CliResult {
                         &options,
                     )?
                 }
+            } else if query_variants.is_empty() {
+                hub.recall_evidence(&query, &options)?
             } else {
-                if query_variants.is_empty() {
-                    hub.recall_evidence(&query, &options)?
-                } else {
-                    hub.recall_evidence_with_query_variants(&query, &query_variants, &options)?
-                }
+                hub.recall_evidence_with_query_variants(&query, &query_variants, &options)?
             };
             if prompt {
                 if as_json {
