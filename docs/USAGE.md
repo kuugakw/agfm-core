@@ -340,4 +340,13 @@ min_score=.05，可按关系类型过滤），每个结果带分数、`hops` 与
 - **定向硬擦除**：`MemoryHub::erase_knowledge(doc_id)` / `ErasureReport`。删活知识、证据引用与 `supersedes` 反向引用；命中副本时
   保护性清除快照 / 检查点 / 日志 / Episode / 图等，最后给 `residual_files` 与 `verified_clean`，不假装清掉 workspace 外数据。见[擦除边界](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
+Core 仍不能控制任意模型引擎。对 Basalt 0.12 的已验证宿主协作在 `scripts/erase-with-basalt.mjs`：调用方先暂停全部引擎流量并用
+`--i-own-engine` 确认独占、引擎只有一个 loaded 模型；脚本确认该前提后执行 Core `erase`、Basalt `POST /v1/cache/clear`、
+`POST /v1/unload`，并核对控制面报告 `loaded=false`；传 `--reload` 时再 `POST /v1/load` 并核对重新 loaded。**单独 clear 不够**：
+Basalt 文档和实测都表明它只清 parked conversation cache，活动 slot 的 KV 与实时 checkpoints 保留；本机 clear 后继续对话仍
+`reused=134` 且复述了合成口令，确认 unload 后重载的引擎对同一问题 `reused=0` 并答“不知道”。卸载后不自动恢复服务；不加
+`--reload` 就保持 unloaded。Core 与引擎不是一个事务，失败须继续持闸和重试，不能把 `ErasureReport.verified_clean` 当引擎遗忘证明。
+该适配器只针对被测 Basalt endpoint、模型与服务；`models[].created` 重载后不变，不是新引擎 ID，控制面确认也不等于对显存或硬件
+做过取证清零。其它引擎、副本、备份、系统日志与 trace 仍由各自宿主治理。实测见[宿主引擎擦除](../benchmarks/README.md#宿主引擎缓存与-core-擦除协作2026-12-31)。
+
 完整指南、兼容与升级步骤见[AGFM Core 0.11.0 发布说明](release-notes-agfm-core-v0.11.0.md)。

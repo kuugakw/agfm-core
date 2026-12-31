@@ -34,6 +34,10 @@
 - 多查询融合补上真实 tokenizer 计数：新增 `recall_evidence_with_query_variants_and_token_counter` 及 `MemorySession` 同名方法。
   每个不同查询仍独立取原 `top_k`，所有候选的 `token_estimate`、去重后的 `used_tokens` 与预算判定都由宿主回调给出；同一正文
   跨查询只计数一次，非空零值按 1 处理，回调错误终止整次回忆而不退回估算。CLI 与线协议 v10 不新增计数器回调，仍用默认估算。
+- 新增独立的 Basalt 宿主协作脚本 `scripts/erase-with-basalt.mjs` 与真实探针 `scripts/basalt-host-erase-probe.mjs`。只有显式
+  `--i-own-engine`、暂停流量且唯一 loaded 模型才执行 Core erase → clear → unload → 可选 reload，并核对控制面 loaded 状态。
+  实测单独 clear 仍复用活动前缀并答出合成秘密；确认 unload 后重载则 reused=0、答“不知道”，Core 文件无残留。`verified_clean`
+  不因此扩展为引擎保证，双方不是一个事务；不是新协议或通用引擎能力。
 - 估算变保守后复跑原有真实模型续聊验收：14 项全部通过，淘汰提前到第 9 轮（活动窗口从 340/360 降为 190/360），
   仍能从完整流水重注、清空并精确恢复；14 次模型调用、109 次独立 Core CLI 调用。更早淘汰说明默认预算会更少利用真实窗口，
   也再次说明宿主应按目标模型 tokenizer 计数。

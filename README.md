@@ -126,6 +126,7 @@ agfm -w project_memory doctor
 - **过程与事实分开**：Episode 保存事件、参与者、因果、撤回 / 更正；知识由 Episode 显式巩固，不自动改写。原始 staging /
   archival 可用宿主专属的 `search_raw_history` / CLI `history-search` 只读词面回找，带文件行号引用并报告坏行；不自动重注或变成知识。
 - **写入安全与恢复**：显式配额与高水位准入、原子批量写删、快照、全量检查点、恢复事务、poisoned 状态与 doctor。
+  Basalt 宿主可用独立脚本把 Core 定向擦除与引擎 clear／unload／重载确认串起来；Core 的 `verified_clean` 本身不声称模型 KV 已忘。
 - **保护域**：命名空间、带范围和到期时间的令牌、受限会话与访问审计。
 
 各层的字段、行为和边界以[使用手册](docs/USAGE.md)为准。

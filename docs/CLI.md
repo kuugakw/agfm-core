@@ -189,6 +189,11 @@ agfm erase DOC_ID                                                      # 0.11.0 
   Episode / 图 / workflow 时整份或整类清除，可能影响无关记忆。报告列出每项数量与 `residual_files`。`verified_clean=false` 仍有报告但退出码 **3**；
   未知残留需宿主清除后再运行。不控制 workspace 外的备份 / 导出 / 系统日志。详见[擦除边界](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
+若原知识曾被送入 Basalt 模型，Core `erase` 不会清模型 KV。可选宿主脚本 `scripts/erase-with-basalt.mjs --workspace DIR --doc-id ID
+--i-own-engine [--reload]` 在调用方已暂停全部流量后串行执行 Core erase、Basalt clear、unload，并核对 loaded=false；`--reload`
+重新加载并核对 loaded=true。只清 parked cache 的 `/v1/cache/clear` 不会清除活动 slot／实时 checkpoint，所以脚本不是只调用它。
+这是 Basalt 专用宿主适配器，不是新的 Core CLI 命令、协议能力或对任意引擎的保证；详细权限、退出码与边界见[使用手册](USAGE.md#15-0110-新增时间维护质量与擦除)。
+
 ## 检查点与分支
 
 ```bash

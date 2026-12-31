@@ -146,6 +146,12 @@ agfm -w project_memory recover      # 只对已初始化 workspace；修改数�
 维护的步骤之间没有全局事务，失败后重试；先用临时目录验证策略。擦除可能删除无关但共享容器层的日志 / Episode / 图 / 检查点，
 产品应先告知用户。`verified_clean=false` 表示仍有未知残留；CLI 返回退出码 3，不能当作完成。
 
+Core 的擦除范围止于它管理的持久副本。若宿主模型（例如 Basalt）曾把秘密载入 KV／提示缓存，宿主必须先持闸；可选协作脚本
+`scripts/erase-with-basalt.mjs` 会先确认只有一个 loaded 模型和调用方 `--i-own-engine` 所有权的自述，再在 Core erase 后调用引擎
+cache clear、unload 并确认 loaded=false；`--reload` 还会确认 loaded=true。单独 clear 不清活动 slot 与实时 checkpoints，实测
+仍会复用旧前缀，所以不要把 HTTP 200 的 clear 当作引擎已擦除。卸载／重载是控制面操作，不是跨资源事务；中途失败要保持请求暂停、
+按报告重试，且不能覆盖其它进程、引擎副本、备份或系统日志。
+
 ## 7. 测试与发布门禁
 
 本仓库以 Windows `x86_64-pc-windows-msvc` 为主要开发 / 验证平台，MSRV 是 **Rust 1.85.1**；CI 与本地仍可能使用不同 stable 工具链。
@@ -180,6 +186,7 @@ cargo run --release --example retrieval_bench --locked -- [docs=2000] [queries=1
 - 缺少服务端协调：单机、单写者、串行调用。不要跨进程共享目录，不要把 `doctor` 的 `busy` 当损坏。
 - 检索是词面 + 哈希词袋向量或宿主提供的外部向量；没有 ANN，大语料性能需自测，外部嵌入模型的语义质量由宿主负责。
 - 全量检查点成本与当前业务数据同量级；`write_batch` 会复制三个业务目录。十万级文档与高并发吞吐不是当前基准。
-- 擦除不控制 workspace 之外的备份 / 导出 / 系统日志，也不保护已交给宿主或模型的副本。详见[发布说明的擦除限制](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
+- 擦除不控制 workspace 之外的备份 / 导出 / 系统日志，Core 自身也不清除任意模型引擎内存；Basalt 可用独立的宿主协作脚本，
+  其前提、失败语义与验证边界见第 6 节，不能推广为所有引擎保证。详见[发布说明的擦除限制](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
 发现不可解释的损坏时保留整个目录与日志，再运行 `doctor --json`；不要先让旧版本写回或手工改 schema。
