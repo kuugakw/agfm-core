@@ -715,6 +715,23 @@ impl MemoryHub {
         self.staging.scan()
     }
 
+    /// 只读检索 staging 与 archival 的原始流水正文，不把它们自动提炼为知识。
+    ///
+    /// 对成功解析的记录使用原始流水语料上的 BM25 词面分，按分数降序、时间戳降序及引用位置稳定打破同分；
+    /// 空去重 ID 的记录不会被错误合并，同 ID 副本只留一条并优先引用归档副本。`limit` 必须大于 0，
+    /// 只限制返回条数，`match_count` 仍是截断前的命中数。坏行逐条列入 `corrupt` 而不使整个搜索失败；
+    /// 文件读取错误原样返回。该方法不写盘、不修补日志、不调用模型。
+    ///
+    /// 这是宿主私有的工作记忆入口：只在 [`MemoryHub`] 提供，[`MemorySession`](crate::MemorySession)
+    /// 与 CLI 能力令牌都无法借它读取 staging / archival。
+    pub fn search_raw_history(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<crate::history::RawHistorySearchReport> {
+        crate::history::search_raw_history(&self.workspace, query, limit)
+    }
+
     // ------------------------------------------------------------------
     // 第二层：分类归档
     // ------------------------------------------------------------------

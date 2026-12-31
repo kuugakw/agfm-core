@@ -89,6 +89,14 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// 只读检索 staging 与 archival 的原始流水（宿主命令，不提炼知识）
+    HistorySearch {
+        /// 要在原始流水正文中查找的词面查询
+        query: String,
+        /// 最多返回的命中条数
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
     /// 把临时流水归档到分类文件（幂等，可重复调用）
     Archive {
         /// 只写入指定分类（默认按粗分类自动路由）
@@ -1186,6 +1194,67 @@ fn report_evidence_pack(pack: &EvidencePack, as_json: bool) -> CliResult {
     Ok(0)
 }
 
+fn report_raw_history(
+    workspace: &std::path::Path,
+    query: &str,
+    limit: usize,
+    as_json: bool,
+) -> CliResult {
+    // Deliberately do not open MemoryHub: the read-only command must not acquire
+    // the writer lock or run crash recovery that can repair a staging tail.
+    let report = agfm_core::search_raw_history(workspace, query, limit)?;
+    if as_json {
+        return emit_json(&report);
+    }
+    println!(
+        "原始历史查询 {:?}：命中 {} 条，显示 {} 条；有效扫描 {}，去重后 {}，跳过重复 {}，损坏行 {}。",
+        report.query,
+        report.match_count,
+        report.items.len(),
+        report.scanned_records,
+        report.searched_records,
+        report.duplicates_skipped,
+        report.corrupt.len()
+    );
+    for (index, hit) in report.items.iter().enumerate() {
+        println!(
+            "{}. [{}] score={:.4} {} (source={}, risk={}, verify={})",
+            index + 1,
+            match hit.layer {
+                agfm_core::HistoryLayer::Staging => "staging",
+                agfm_core::HistoryLayer::Archival => "archival",
+            },
+            hit.score,
+            hit.timestamp,
+            hit.source,
+            hit.risk_level,
+            hit.verify_status
+        );
+        println!(
+            "   引用 {}:{} dedup_id={} origin={}#{}",
+            hit.citation.file,
+            hit.citation.line,
+            hit.citation.dedup_id,
+            hit.citation.original_source_file,
+            hit.citation.original_entry_index
+        );
+        println!("   {}", hit.content.replace('\n', " ⏎ "));
+    }
+    for corrupt in &report.corrupt {
+        println!(
+            "  损坏行 {}:{} [{}] {}",
+            corrupt.file,
+            corrupt.line,
+            match corrupt.layer {
+                agfm_core::HistoryLayer::Staging => "staging",
+                agfm_core::HistoryLayer::Archival => "archival",
+            },
+            corrupt.error
+        );
+    }
+    Ok(0)
+}
+
 fn run(cli: Cli) -> CliResult {
     let Cli {
         workspace,
@@ -1257,6 +1326,9 @@ fn run(cli: Cli) -> CliResult {
         return Err(Box::new(MemoryError::PermissionDenied(
             "knowledge build-passage-index 是宿主命令（写派生索引文件），不接受能力令牌".into(),
         )));
+    }
+    if let Command::HistorySearch { query, limit } = &command {
+        return report_raw_history(&workspace, query, *limit, as_json);
     }
     if matches!(&command, Command::Recover) && !workspace.join("meta.json").is_file() {
         return Err(Box::new(MemoryError::NotFound(format!(
@@ -1370,6 +1442,7 @@ fn run(cli: Cli) -> CliResult {
             }
             Ok(0)
         }
+        Command::HistorySearch { .. } => unreachable!("history-search 在打开 MemoryHub 前已分派"),
         Command::Archive { category } => {
             let stats = hub.process_archival(category)?;
             let code = if stats.failed > 0 { EXIT_ATTENTION } else { 0 };

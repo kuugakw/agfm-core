@@ -384,6 +384,54 @@ async function main() {
     },
   };
 
+  // Raw working history remains on disk after it leaves the model context.
+  // Search is host-only lexical lookup; the host explicitly hands the cited
+  // original record back to the reader model.
+  const rawHistoryWorkspace = makeWorkspace('agfm-basalt-raw-history-');
+  const historicalFact = '旧值班记录：ORCHID-7319 的备用联络通道是紫色风铃。';
+  const staged = cli(rawHistoryWorkspace, [
+    'stage', 'action', historicalFact, '--source', 'dialogue', '--json',
+  ]);
+  if (!staged.json?.dedup_id) throw new Error(`原始历史探针未写入 staging: ${staged.stdout}`);
+  const archivedHistory = cli(rawHistoryWorkspace, ['archive', '--json']).json;
+  if (archivedHistory.archived !== 1) throw new Error(`原始历史探针未归档: ${JSON.stringify(archivedHistory)}`);
+  const rawHistoryQuestion = '值班记录里，ORCHID-7319 的备用联络通道是什么？';
+  const rawHistoryControl = await ask('raw-history-without-record', rawHistoryQuestion, '没有可用证据。');
+  const rawHistoryReport = cli(rawHistoryWorkspace, [
+    'history-search', 'ORCHID-7319', '--limit', '3', '--json',
+  ]).json;
+  const recoveredRaw = rawHistoryReport.items[0]?.content ?? '';
+  const rawHistoryReadback = await ask('raw-history-with-recovered-record', rawHistoryQuestion, recoveredRaw);
+  const rawHistoryCase = {
+    stagedDedupId: staged.json.dedup_id,
+    archivedStats: archivedHistory,
+    query: rawHistoryReport.query,
+    scannedRecords: rawHistoryReport.scanned_records,
+    searchedRecords: rawHistoryReport.searched_records,
+    duplicatesSkipped: rawHistoryReport.duplicates_skipped,
+    matchCount: rawHistoryReport.match_count,
+    corruptCount: rawHistoryReport.corrupt.length,
+    recovered: rawHistoryReport.items.map(hit => ({
+      layer: hit.layer,
+      content: hit.content,
+      score: hit.score,
+      citation: hit.citation,
+    })),
+    answerWithoutRecord: rawHistoryControl.answer,
+    answerWithRecoveredRecord: rawHistoryReadback.answer,
+    checks: {
+      stagingAndArchiveWereWritten: archivedHistory.archived === 1,
+      archivedCopyRecoveredWithLineCitation: rawHistoryReport.items.length === 1
+        && rawHistoryReport.items[0].layer === 'archival'
+        && rawHistoryReport.items[0].content === historicalFact
+        && rawHistoryReport.items[0].citation.file.startsWith('archival/')
+        && rawHistoryReport.items[0].citation.line > 1,
+      modelCannotAnswerWithoutRecord: unknownPattern.test(rawHistoryControl.answer)
+        && !/紫色风铃/.test(rawHistoryControl.answer),
+      modelUsesExplicitlyReinsertedOriginalRecord: /紫色风铃/.test(rawHistoryReadback.answer),
+    },
+  };
+
   const binaryVersion = spawnSync(options.agfm, ['--version'], { encoding: 'utf8' }).stdout.trim();
   const report = {
     schema: 'agfm-basalt-local-gaps-v1',
@@ -409,6 +457,7 @@ async function main() {
     structuredBudgetProbe: budgetCase,
     lexicalParaphraseProbe: lexicalCase,
     graphReadabilityProbe: graphCase,
+    rawHistoryRecoveryProbe: rawHistoryCase,
     modelAnswers: asks,
     summary: {
       tokenEstimatorUndercounts: corpusEstimated < corpusActual || budgetCase.exactBasaltTokens > budgetCase.estimatedTokens,
@@ -428,6 +477,10 @@ async function main() {
         && graphCase.checks.promptShowsNamesDirectionKindWeightAndNote
         && graphCase.checks.promptHidesInternalConceptIds
         && graphCase.checks.renderedPromptAnswerUsesFact,
+      rawHistoryIsSearchableWithoutBecomingKnowledge: rawHistoryCase.checks.archivedCopyRecoveredWithLineCitation,
+      hostCanExplicitlyRecoverOldFactForModel:
+        rawHistoryCase.checks.modelCannotAnswerWithoutRecord
+        && rawHistoryCase.checks.modelUsesExplicitlyReinsertedOriginalRecord,
     },
   };
   if (options.out) {
@@ -443,6 +496,7 @@ async function main() {
     structuredBudgetProbe: budgetCase,
     lexicalChecks: lexicalCase.checks,
     graphChecks: graphCase.checks,
+    rawHistoryChecks: rawHistoryCase.checks,
     modelAnswers: asks.map(row => ({ name: row.name, answer: row.answer.slice(0, 160), usage: row.usage })),
     summary: report.summary,
     report: options.out,

@@ -26,6 +26,11 @@
   和 CLI 可重复 `--query-variant QUERY`。保留原查询；每个不同变体独立按原 `top_k` 收集后按文档 / Episode 去重、取最高分，
   只执行一次原始预算的贪心装入；空变体报错、重复变体不增权。融合统计把各查询入选项总出现次数作为 `candidates_considered`，
   跨查询重复计入 `omitted_duplicates`，并保持省略计数与入选条数之和一致。仅 Rust / CLI，线协议 v10 不变；不调用模型。
+- 新增宿主只读的原始历史回找 `MemoryHub::search_raw_history(query, limit)`、自由函数 `search_raw_history(workspace, query, limit)`
+  与 CLI `history-search QUERY [--limit N]`：
+  对 staging / archival 成功解析正文计算 BM25，返回文件／行号／原始去重 ID 引用、命中词项和损坏行报告；同 ID 优先引用归档，
+  空 ID 不合并。搜索不写盘、不修复日志、不提炼知识、不自动重注；CLI 在打开 hub 前直接只读扫描，连打开时的尾部恢复也不触发。
+  `MemorySession` 与能力令牌都不能使用，线协议 v10 不变。
 - 估算变保守后复跑原有真实模型续聊验收：14 项全部通过，淘汰提前到第 9 轮（活动窗口从 340/360 降为 190/360），
   仍能从完整流水重注、清空并精确恢复；14 次模型调用、109 次独立 Core CLI 调用。更早淘汰说明默认预算会更少利用真实窗口，
   也再次说明宿主应按目标模型 tokenizer 计数。

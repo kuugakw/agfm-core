@@ -69,6 +69,7 @@ pub mod episode;
 pub mod erasure;
 pub mod error;
 pub mod graph;
+pub mod history;
 pub mod hub;
 pub mod knowledge;
 pub mod lifecycle;
@@ -121,6 +122,10 @@ pub use error::{MemoryError, Result};
 pub use graph::{
     AssociatedKnowledge, AssociationOptions, AssociationResult, Concept, ConceptHit,
     ConceptRequest, GraphAssociation, GraphStore, Relation, RelationRequest,
+};
+pub use history::{
+    search_raw_history, HistoryCitation, HistoryCorruptLine, HistoryLayer, RawHistoryHit,
+    RawHistorySearchReport,
 };
 pub use hub::{
     CleanupReport, HubStats, MemoryHub, FORMAT_NAME, LEGACY_FORMAT_NAME, SCHEMA_VERSION,

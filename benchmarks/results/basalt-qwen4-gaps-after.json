@@ -1,6 +1,6 @@
 {
   "schema": "agfm-basalt-local-gaps-v1",
-  "createdAt": "2026-12-31T11:29:44.094Z",
+  "createdAt": "2026-12-31T11:38:11.604Z",
   "agfm": {
     "version": "agfm 0.11.1",
     "executableName": "agfm.exe"
@@ -438,11 +438,11 @@
     "paraphraseCandidates": 0,
     "hostExpansion": {
       "systemPrompt": "Create a search vocabulary for finding the answer in an operations handbook. List 12 space-separated keywords or short phrases. Use formal synonyms and related terms, not just words repeated from the question. Do not answer the question.",
-      "generatedQuery": "Current\nSecondary\nStrongroom\nAccess\nCombination\nSecurity\nCode\nUnlock\nEntry\nAuthorization\nVault\nPassphrase",
+      "generatedQuery": "Access combination vault secure entry code numeric lock secondary storage room current password keypad authorization secure area unlocking digits",
       "generatorSawStoredFact": false,
       "fusedQueries": [
         "Which passcode unlocks your secondary strongroom now?",
-        "Current\nSecondary\nStrongroom\nAccess\nCombination\nSecurity\nCode\nUnlock\nEntry\nAuthorization\nVault\nPassphrase"
+        "Access combination vault secure entry code numeric lock secondary storage room current password keypad authorization secure area unlocking digits"
       ],
       "returnedItems": [
         "paraphrase-fact"
@@ -472,13 +472,50 @@
     ],
     "legacyMachineIdAnswer": "不知道",
     "renderedPrompt": "[evidence 1 | kind=graph_knowledge | trust=1.00 | document=\"hermes-route\"]\nHERMES-9 的撤离路线是沿蓝色通风井前行。\ngraph explanation: \"ATLAS-7\" -[\"depends_on\" weight=0.900, note=\"ATLAS-7 依赖备用方案\"]-> \"HERMES-9\"",
-    "renderedAnswer": "根据记忆证据，ATLAS-7 依赖备用方案 **HERMES-9**。因此，如果 ATLAS-7 突然遇到麻烦，应该启用的备用代号方案是 **HERMES-9**。",
+    "renderedAnswer": "根据记忆证据，ATLAS-7 如果突然遇到麻烦，应该启用 **HERMES-9** 作为备用方案。\n\n证据显示 ATLAS-7 依赖备用方案指向 HERMES-9（依赖权重 0.900），而 HERMES-9 的撤离路线是沿蓝色通风井前行。",
     "checks": {
       "relationReachesDocument": true,
       "promptShowsNamesDirectionKindWeightAndNote": true,
       "promptHidesInternalConceptIds": true,
       "renderedPromptAnswerUsesFact": true,
       "legacyMachineIdsAlsoAnswered": false
+    }
+  },
+  "rawHistoryRecoveryProbe": {
+    "stagedDedupId": "045491be200132cfd485b109fbafa57f5234a77d",
+    "archivedStats": {
+      "archived": 1,
+      "skipped": 0,
+      "failed": 0
+    },
+    "query": "ORCHID-7319",
+    "scannedRecords": 2,
+    "searchedRecords": 1,
+    "duplicatesSkipped": 1,
+    "matchCount": 1,
+    "corruptCount": 0,
+    "recovered": [
+      {
+        "layer": "archival",
+        "content": "旧值班记录：ORCHID-7319 的备用联络通道是紫色风铃。",
+        "score": 0.5753641449035617,
+        "citation": {
+          "layer": "archival",
+          "file": "archival/action_logs.jsonl",
+          "line": 2,
+          "dedup_id": "045491be200132cfd485b109fbafa57f5234a77d",
+          "original_source_file": "staging/staging_20261231T1900.jsonl",
+          "original_entry_index": 0
+        }
+      }
+    ],
+    "answerWithoutRecord": "不知道",
+    "answerWithRecoveredRecord": "根据值班记录，ORCHID-7319 的备用联络通道是**紫色风铃**。",
+    "checks": {
+      "stagingAndArchiveWereWritten": true,
+      "archivedCopyRecoveredWithLineCitation": true,
+      "modelCannotAnswerWithoutRecord": true,
+      "modelUsesExplicitlyReinsertedOriginalRecord": true
     }
   },
   "modelAnswers": [
@@ -498,7 +535,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 618
+      "ms": 635
     },
     {
       "name": "oracle",
@@ -516,7 +553,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 505
+      "ms": 530
     },
     {
       "name": "control-keyword",
@@ -534,7 +571,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 172
+      "ms": 170
     },
     {
       "name": "paraphrase-retrieved",
@@ -552,17 +589,17 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 96
+      "ms": 91
     },
     {
       "name": "host-query-expansion",
       "evidenceProvided": false,
-      "answer": "Current\nSecondary\nStrongroom\nAccess\nCombination\nSecurity\nCode\nUnlock\nEntry\nAuthorization\nVault\nPassphrase",
+      "answer": "Access combination vault secure entry code numeric lock secondary storage room current password keypad authorization secure area unlocking digits",
       "finish": "stop",
       "usage": {
         "prompt_tokens": 83,
-        "completion_tokens": 27,
-        "total_tokens": 110,
+        "completion_tokens": 20,
+        "total_tokens": 103,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
@@ -570,7 +607,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 726
+      "ms": 802
     },
     {
       "name": "paraphrase-after-host-expansion",
@@ -606,17 +643,17 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 480
+      "ms": 490
     },
     {
       "name": "graph-core-rendered-prompt",
       "evidenceProvided": true,
-      "answer": "根据记忆证据，ATLAS-7 依赖备用方案 **HERMES-9**。因此，如果 ATLAS-7 突然遇到麻烦，应该启用的备用代号方案是 **HERMES-9**。",
+      "answer": "根据记忆证据，ATLAS-7 如果突然遇到麻烦，应该启用 **HERMES-9** 作为备用方案。\n\n证据显示 ATLAS-7 依赖备用方案指向 HERMES-9（依赖权重 0.900），而 HERMES-9 的撤离路线是沿蓝色通风井前行。",
       "finish": "stop",
       "usage": {
         "prompt_tokens": 188,
-        "completion_tokens": 44,
-        "total_tokens": 232,
+        "completion_tokens": 70,
+        "total_tokens": 258,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
@@ -624,7 +661,43 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 832
+      "ms": 1156
+    },
+    {
+      "name": "raw-history-without-record",
+      "evidenceProvided": true,
+      "answer": "不知道",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 113,
+        "completion_tokens": 2,
+        "total_tokens": 115,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 446
+    },
+    {
+      "name": "raw-history-with-recovered-record",
+      "evidenceProvided": true,
+      "answer": "根据值班记录，ORCHID-7319 的备用联络通道是**紫色风铃**。",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 131,
+        "completion_tokens": 24,
+        "total_tokens": 155,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 536
     }
   ],
   "summary": {
@@ -632,6 +705,8 @@
     "structuredBudgetAcceptedExactOverspend": false,
     "lexicalParaphraseGap": true,
     "hostExpansionRecoversParaphrase": true,
-    "graphPromptIsReadableAndModelUsesIt": true
+    "graphPromptIsReadableAndModelUsesIt": true,
+    "rawHistoryIsSearchableWithoutBecomingKnowledge": true,
+    "hostCanExplicitlyRecoverOldFactForModel": true
   }
 }

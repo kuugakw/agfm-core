@@ -56,6 +56,20 @@ fn example() -> Result<(), agfm_core::MemoryError> {
 `hub.process_archival(None)` 按粗分类归档待处理流水，`archive_to_category` 可显式指定分类；重复处理不会重复追加同分类记录。
 归档是逐行追加与幂等重放的组合，不是跨文件事务；存在解析失败时 `full_cleanup()` 不会删除相关过期文件。归档文件是历史，不应随意编辑。
 
+### 找回被淘汰或归档的原始历史
+
+`MemoryHub::search_raw_history(query, limit)`（底层自由函数 `agfm_core::search_raw_history(workspace, query, limit)`；CLI
+`history-search QUERY --limit N`）只读检索 staging 与 archival 的原始正文，
+用于旧轮次已离开上下文但原文仍在日志里的回找。它在本次有效流水语料上计算 BM25 词面分，返回 `match_count`、截断到 `limit`
+的 `items` 以及所有 `corrupt` 坏行；搜索不会收敛成知识，也不会自动把记录塞回模型，宿主须按自己的预算显式选择哪些原文重注。
+`scanned_records` 包含重复副本，`searched_records` 是去重后的数量；非空 `dedup_id` 跨层／重复行只留一条并优先引用 archival 副本，
+空 ID 不合并。每条引用的 `file` 相对 workspace、`line` 从 1 开始，另有原始来源文件与序号的 `original_source_file` /
+`original_entry_index`，可直接回查 JSONL。空查询或零 `limit` 报错；坏行逐条报告但其它命中仍返回，文件读取错误则整次失败。
+它不修补日志、不写盘、不调用模型、不改知识。自由函数与 CLI 搜索在 `MemoryHub::open` 之前直接读盘，因此不拿写锁、也不触发
+打开 hub 时可能的尾部恢复；旧日志末尾若是半行，只报告为损坏而不写入换行。并发写入时末尾可能是瞬时半行，需要在独占边界内
+查看时由已打开的 hub 调用方法。该 API 只在全权 `MemoryHub`、自由函数与宿主 CLI 提供，能力令牌即使有 Read 也被拒绝；
+线协议 v10 没有增加该命令。检索是词面 BM25，不能代替 embedding／rerank 的同义召回。
+
 0.11.1 新增 `Config::sync_jsonl_writes`，默认 `true`：每次 staging / archival / 审计 / 行为迁移 JSONL 追加都会在
 flush 后执行 `sync_data`，再返回成功；小时文件格式与轮转规则不变。可用 `.with_sync_jsonl_writes(false)` 或 CLI
 `--no-sync-jsonl-writes` 显式关闭。关闭后仍逐条 flush 到 OS，不等于每条已到物理介质；真实断电风险与目录项 / 硬件
