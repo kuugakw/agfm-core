@@ -357,6 +357,12 @@ graph explanation: "ATLAS-7" -["depends_on" weight=0.900, note="ATLAS-7 依赖�
 搜索是原始流水语料上的 BM25，不懂同义词；损坏行报告、只读磁盘字节不变、空 ID 不误合并、同分稳定排序和能力令牌拒绝都在
 `tests/raw_history_search.rs` 覆盖。文件已归档但 staging 仍在时优先引用归档副本；归档留下的 `START_MARKER` 不算损坏或命中。
 
+加预算后重跑真实报告：这次回找 `scanComplete=true`，实际读取 `939 / 33554432` 字节，检查 `3 / 50000` 条非空历史行，仍命中 1 条
+归档引用并让 qwen4 在显式重注后答对。`tests/raw_history_search.rs` 还覆盖字节预算切在第二条 JSON 行中间时只保留已完整读取的
+第一条、截开的半行不算损坏；记录预算不把未检查的第三条算进命中；预算恰好到 EOF 时仍为完整；零预算拒绝；很多坏行本身也
+受非空行预算约束，`corrupt` 不会反向无限增长。CLI 在 `scan_complete=false` 时仍输出报告前缀但退出码为 2。这里的保证是
+**单次扫描的读取与保留量有界并诚实标记截断**，不是新增了持久索引或语义检索。
+
 <a id="宿主引擎缓存与-core-擦除协作2026-12-31"></a>
 ### 宿主引擎缓存与 Core 擦除协作（2026-12-31）
 
@@ -414,14 +420,14 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 | 证据信任排序 / `min_trust`、当前与历史主张、显式取代 | [min-trust 0](results/qwen4-2.000bpw-min-trust-0.json)、[min-trust 1](results/qwen4-2.000bpw-min-trust-1.0.json)、[dialogue](results/qwen4-2.000bpw-dialogue.json) | 真实 qwen4 |
 | token 估算、预算超支与同义词零召回反例 | [before](results/basalt-qwen4-gaps-before.json)、[after](results/basalt-qwen4-gaps-after.json) | 真实 Basalt-Ada Qwen4；估算与宿主扩展＋融合路径已验；默认单查询仍词面 |
 | 图关联证据的名称、方向、权重、备注回读 | [after 的 graphReadabilityProbe](results/basalt-qwen4-gaps-after.json) | 真实 qwen4；旧机器 ID 提示拒答，新 `--prompt` 答对 |
-| 原始 staging／archival 的只读搜索、引用与显式重注 | [after 的 rawHistoryRecoveryProbe](results/basalt-qwen4-gaps-after.json) | 真实 qwen4 与磁盘；不给记录不知道，给回找原文后答对 |
+| 原始 staging／archival 的有界只读搜索、引用与显式重注 | [after 的 rawHistoryRecoveryProbe](results/basalt-qwen4-gaps-after.json)、`tests/raw_history_search.rs` | 真实 qwen4 与磁盘验证完整扫描和回找；自动门禁覆盖预算截断、坏行有界与 CLI 退出 2 |
 | Core erase 与 Basalt 引擎 clear／unload／reload、durable intent／guard／resume | [basalt-host-erase-after](results/basalt-host-erase-after.json)、`node --test tests/js/host-erase-intent.test.mjs` | 真实 qwen4 与磁盘验证成功路径和 guard；八项 HTTP mock 故障注入验失败恢复，不声称断电保证 |
 | 有界窗口、自动淘汰、staging / archival、清空快照、恢复与续聊 | [continuation](results/qwen4-2.000bpw-continuation.json) | 真实 qwen4 |
 | 冲突确认、检查点分支、定向擦除、图关联、Episode 使用 / 撤回 | [features](results/qwen4-2.000bpw-features.json) | 真实 qwen4 |
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（320 项；含估算、单查询／融合宿主计数器、图展示和原始历史搜索回归）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（322 项；含估算、单查询／融合宿主计数器、图展示和原始历史有界搜索回归；宿主 intent 的八项 Node 测试另计）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。
@@ -429,4 +435,4 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 **缺口审计：** [TEST_AUDIT.md](TEST_AUDIT.md) 记录了新增的 FFI 误用边界、真实 CLI `cleanup`、跨 OS
 进程锁、schema 3/4/6 旧形状迁移、同步失败 / 只读文件回归和逐条同步实测，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实磁盘满 / 内核 I/O 故障、
 Linux / macOS 分支、C 内存安全工具、跨历史二进制的完整升级矩阵、大规模长期性能和非固定模型题集。没有 LLVM 行 / 分支
-覆盖率数字，不把“320 项通过”写成全面覆盖。
+覆盖率数字，不把“322 项通过”写成全面覆盖。

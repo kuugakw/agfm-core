@@ -60,11 +60,19 @@ fn example() -> Result<(), agfm_core::MemoryError> {
 
 `MemoryHub::search_raw_history(query, limit)`（底层自由函数 `agfm_core::search_raw_history(workspace, query, limit)`；CLI
 `history-search QUERY --limit N`）只读检索 staging 与 archival 的原始正文，
-用于旧轮次已离开上下文但原文仍在日志里的回找。它在本次有效流水语料上计算 BM25 词面分，返回 `match_count`、截断到 `limit`
-的 `items` 以及所有 `corrupt` 坏行；搜索不会收敛成知识，也不会自动把记录塞回模型，宿主须按自己的预算显式选择哪些原文重注。
+用于旧轮次已离开上下文但原文仍在日志里的回找。它在本次已扫描流水语料上计算 BM25 词面分，返回 `match_count`、截断到 `limit`
+的 `items` 以及已检查前缀里的 `corrupt` 坏行；搜索不会收敛成知识，也不会自动把记录塞回模型，宿主须按自己的预算显式选择哪些原文重注。
 `scanned_records` 包含重复副本，`searched_records` 是去重后的数量；非空 `dedup_id` 跨层／重复行只留一条并优先引用 archival 副本，
 空 ID 不合并。每条引用的 `file` 相对 workspace、`line` 从 1 开始，另有原始来源文件与序号的 `original_source_file` /
-`original_entry_index`，可直接回查 JSONL。空查询或零 `limit` 报错；坏行逐条报告但其它命中仍返回，文件读取错误则整次失败。
+`original_entry_index`，可直接回查 JSONL。空查询或零 `limit` 报错；已检查的坏行逐条报告但其它命中仍返回，文件读取错误则整次失败。
+
+扫描有默认硬预算：`max_scan_bytes=32 MiB` 与 `max_records=50000` 条**非空历史行**（有效、重复、损坏与归档 marker 都计数，因此
+`corrupt` 列表也受边界约束）。`limit` 只限制输出，不限制扫描。Rust 可用
+`search_raw_history_with_options(workspace, query, &RawHistorySearchOptions::new(limit).with_max_scan_bytes(n).with_max_records(n))`
+或同名 `MemoryHub` 方法覆盖；CLI 是 `--max-scan-bytes N` / `--max-records N`，零值报错。报告含 `bytes_read`、`examined_lines`、
+`scan_complete` 与可选的 `incomplete_reason`（`byte_budget` / `record_budget`）。任一预算耗尽时只搜索已读前缀，命中与计数都是
+局部值；CLI 仍返回带前缀命中的报告但退出码为 **2**，不能把不完整的零命中当成归档中不存在。为预算截开的半行不解析、不算损坏行；
+因预算没检查到的坏行也不会出现在报告里。默认扫描不再随归档大小无限读取／保留全部正文，但仍是逐次 BM25，不是持久索引。
 它不修补日志、不写盘、不调用模型、不改知识。自由函数与 CLI 搜索在 `MemoryHub::open` 之前直接读盘，因此不拿写锁、也不触发
 打开 hub 时可能的尾部恢复；旧日志末尾若是半行，只报告为损坏而不写入换行。并发写入时末尾可能是瞬时半行，需要在独占边界内
 查看时由已打开的 hub 调用方法。该 API 只在全权 `MemoryHub`、自由函数与宿主 CLI 提供，能力令牌即使有 Read 也被拒绝；

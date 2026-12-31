@@ -124,7 +124,8 @@ agfm -w project_memory doctor
   宿主模型生成的同义查询可经 `recall_evidence_with_query_variants` / CLI `--query-variant` 与原始查询融合，跨查询去重并共用一次预算；
   Rust 宿主还可用 `..._and_token_counter` 把真实逐条计数用于融合收集与最终预算。
 - **过程与事实分开**：Episode 保存事件、参与者、因果、撤回 / 更正；知识由 Episode 显式巩固，不自动改写。原始 staging /
-  archival 可用宿主专属的 `search_raw_history` / CLI `history-search` 只读词面回找，带文件行号引用并报告坏行；不自动重注或变成知识。
+  archival 可用宿主专属的 `search_raw_history` / CLI `history-search` 只读词面回找，带文件行号引用并报告坏行；默认按字节与
+  非空行数限制扫描，预算耗尽明确标为不完整；不自动重注或变成知识。
 - **写入安全与恢复**：显式配额与高水位准入、原子批量写删、快照、全量检查点、恢复事务、poisoned 状态与 doctor。
   Basalt 宿主可用独立脚本把 Core 定向擦除与引擎 clear／unload／重载串起来：workspace 外的持久意图先于删除落盘，`--guard`
   在确认完成前阻止流量，`--resume` 可从失败阶段继续；Core 的 `verified_clean` 本身不声称模型 KV 已忘。

@@ -31,6 +31,10 @@
   对 staging / archival 成功解析正文计算 BM25，返回文件／行号／原始去重 ID 引用、命中词项和损坏行报告；同 ID 优先引用归档，
   空 ID 不合并。搜索不写盘、不修复日志、不提炼知识、不自动重注；CLI 在打开 hub 前直接只读扫描，连打开时的尾部恢复也不触发。
   `MemorySession` 与能力令牌都不能使用，线协议 v10 不变。
+- 原始历史扫描加默认硬预算：最多读取 32 MiB、检查 50,000 条非空历史行（有效、重复、损坏与 marker 都计入，损坏列表也随之
+  有界）。新增 `RawHistorySearchOptions`、`search_raw_history_with_options` 及 `MemoryHub` 同名入口；CLI 增加
+  `--max-scan-bytes` / `--max-records`。报告新增 `bytes_read / examined_lines / scan_complete / incomplete_reason`；预算截断时
+  CLI 退出 2，命中仅是已扫描前缀，截开的半行不误报损坏。`limit` 仍只限制输出；不是持久索引，线协议不变。
 - 多查询融合补上真实 tokenizer 计数：新增 `recall_evidence_with_query_variants_and_token_counter` 及 `MemorySession` 同名方法。
   每个不同查询仍独立取原 `top_k`，所有候选的 `token_estimate`、去重后的 `used_tokens` 与预算判定都由宿主回调给出；同一正文
   跨查询只计数一次，非空零值按 1 处理，回调错误终止整次回忆而不退回估算。CLI 与线协议 v10 不新增计数器回调，仍用默认估算。

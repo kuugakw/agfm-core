@@ -406,6 +406,12 @@ async function main() {
     stagedDedupId: staged.json.dedup_id,
     archivedStats: archivedHistory,
     query: rawHistoryReport.query,
+    maxScanBytes: rawHistoryReport.max_scan_bytes,
+    maxRecords: rawHistoryReport.max_records,
+    bytesRead: rawHistoryReport.bytes_read,
+    examinedLines: rawHistoryReport.examined_lines,
+    scanComplete: rawHistoryReport.scan_complete,
+    incompleteReason: rawHistoryReport.incomplete_reason ?? null,
     scannedRecords: rawHistoryReport.scanned_records,
     searchedRecords: rawHistoryReport.searched_records,
     duplicatesSkipped: rawHistoryReport.duplicates_skipped,
@@ -422,6 +428,7 @@ async function main() {
     checks: {
       stagingAndArchiveWereWritten: archivedHistory.archived === 1,
       archivedCopyRecoveredWithLineCitation: rawHistoryReport.items.length === 1
+        && rawHistoryReport.scan_complete === true
         && rawHistoryReport.items[0].layer === 'archival'
         && rawHistoryReport.items[0].content === historicalFact
         && rawHistoryReport.items[0].citation.file.startsWith('archival/')

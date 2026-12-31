@@ -45,7 +45,7 @@ agfm [GLOBAL OPTIONS] <COMMAND> [ARGS]
 |---|---|
 | `stage <action\|screenshot\|decision\|error\|reasoning\|state\|unknown> <content> [--source S] [--risk R] [--verify V] [--metadata JSON]` | 追加过程流水并进入上下文 |
 | `log [--limit N]` | 查看最近流水 |
-| `history-search QUERY [--limit 10]` | 只读 BM25 检索 staging 与 archival 的原始正文，返回磁盘文件／行号引用和损坏行；宿主命令，拒绝能力令牌 |
+| `history-search QUERY [--limit 10] [--max-scan-bytes N] [--max-records N]` | 有默认硬预算的只读 BM25 检索，返回磁盘文件／行号引用与损坏行；预算耗尽退出 2；宿主命令，拒绝能力令牌 |
 | `archive [--category C]` | 幂等归档流水；不指定按粗分类路由 |
 | `snapshot create NAME [--state JSON] [--include-context] [--metadata JSON]` | 保存调用方 state 与可选上下文，不备份知识 / Episode |
 | `snapshot list` / `snapshot restore TARGET` / `snapshot delete ID` | 查看、按精确 ID / 名称 / ID 前缀恢复、按精确 ID 删除；恢复会同时恢复快照中的上下文 |
@@ -55,9 +55,13 @@ agfm [GLOBAL OPTIONS] <COMMAND> [ARGS]
 
 `snapshot` 是精确的小状态存档；下一节 `checkpoint` 才是全部业务记忆版本。流水按宿主传入的 source / risk / verify 记录，不把模型过程自动变成事实。
 
-`history-search` 不查询知识或 Episode，只读 `staging/*.jsonl` 与 `archival/*.jsonl` 的成功解析行；输出 `query / limit / scanned_records /
-searched_records / duplicates_skipped / match_count / items / corrupt`。每条命中有当前 `layer`、原文和 `citation.file/line/dedup_id`，
-归档优先作为同 ID 引用，不写回上下文、不生成知识、不修复坏行。坏行放进 `corrupt` 而不使其它命中失败；`limit` 只限制返回条数。
+`history-search` 不查询知识或 Episode，只读 `staging/*.jsonl` 与 `archival/*.jsonl`；输出 `query / limit / max_scan_bytes / max_records /
+bytes_read / examined_lines / scan_complete / incomplete_reason / scanned_records / searched_records / duplicates_skipped /
+match_count / items / corrupt`。每条命中有当前 `layer`、原文和 `citation.file/line/dedup_id`，归档优先作为同 ID 引用，不写回
+上下文、不生成知识、不修复坏行。坏行放进 `corrupt` 而不使其它命中失败；`limit` 只限制返回条数。
+默认最多读 32 MiB、检查 50000 条非空历史行（含重复、坏行和 marker）；`--max-scan-bytes` / `--max-records` 可调低或调高，零值报错。
+预算耗尽的 JSON 报告仍有命中前缀，`scan_complete=false`、`incomplete_reason=byte_budget|record_budget`，CLI 退出码 **2**；
+此时 `match_count` 与空命中都不是全归档结论。因预算截开的半行不报损坏；没检查到的坏行也不在列表里。
 这是宿主私有的原始工作记忆，`MemorySession` 和 `--token` 都不能调用；它不是线协议命令。
 `history-search` 在打开 `MemoryHub` 前直接调用只读扫描，所以不拿写锁、不执行打开时的尾部修复：即使日志最后是未写完的半行，
 也只把它放进 `corrupt`，不会为读取而补换行或改写日志。写入方正并发追加时，末尾可能读到瞬时半行；需要在独占边界内查看时，

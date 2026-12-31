@@ -4,7 +4,8 @@
 //! 不调用模型，也不修补或删除损坏行。结果携带磁盘位置、行号与原始去重 ID；跨层重复优先归档副本。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,55 @@ use crate::text;
 
 const BM25_K1: f64 = 1.5;
 const BM25_B: f64 = 0.75;
+/// 默认最多实际读取的历史日志字节数（不是结果条数）。
+pub const DEFAULT_HISTORY_SCAN_BYTES: usize = 32 * 1024 * 1024;
+/// 默认最多检查的非空历史行数（含损坏、重复与 marker）。
+pub const DEFAULT_HISTORY_MAX_RECORDS: usize = 50_000;
+
+/// 原始历史扫描的硬预算。`limit` 只限制结果，下面两个预算限制实际读取与解析量。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RawHistorySearchOptions {
+    /// 最多返回的命中条数，必须大于 0。
+    pub limit: usize,
+    /// 单次查询最多读取的原始 JSONL 字节数，必须大于 0。
+    pub max_scan_bytes: usize,
+    /// 单次查询最多检查的非空历史行数（含有效、重复、损坏行与归档 marker），必须大于 0。
+    /// 这也限制 `corrupt` 列表长度，避免大量坏行绕过内存边界。
+    pub max_records: usize,
+}
+
+impl RawHistorySearchOptions {
+    /// 使用默认 32 MiB 扫描字节预算与 50,000 条历史行检查预算。
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            max_scan_bytes: DEFAULT_HISTORY_SCAN_BYTES,
+            max_records: DEFAULT_HISTORY_MAX_RECORDS,
+        }
+    }
+
+    /// 覆盖扫描字节预算。
+    pub fn with_max_scan_bytes(mut self, bytes: usize) -> Self {
+        self.max_scan_bytes = bytes;
+        self
+    }
+
+    /// 覆盖非空历史行检查预算。
+    pub fn with_max_records(mut self, records: usize) -> Self {
+        self.max_records = records;
+        self
+    }
+}
+
+/// 扫描为何提前停止；只要存在该值，命中与计数就只描述已读前缀。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryScanIncomplete {
+    /// 达到原始字节预算；正在读取的文件可能还有未读内容。
+    ByteBudget,
+    /// 下一条非空历史行会超过记录预算；它和之后的历史没有参与搜索／损坏校验。
+    RecordBudget,
+}
 
 /// 原始记录所在的持久层。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -99,6 +149,19 @@ pub struct RawHistorySearchReport {
     pub query: String,
     /// 调用方要求的最大返回条数。
     pub limit: usize,
+    /// 本次扫描的字节预算。
+    pub max_scan_bytes: usize,
+    /// 本次扫描的非空历史行检查预算（不是只统计成功解析的记录）。
+    pub max_records: usize,
+    /// 实际读取的原始 JSONL 字节数（含被预算截开而未解析的半行）。
+    pub bytes_read: usize,
+    /// 实际检查的非空历史行数（含有效、重复、损坏行与归档 marker）。
+    pub examined_lines: usize,
+    /// 是否读到所有日志的末尾；false 时下方命中只是已扫描前缀的结果。
+    pub scan_complete: bool,
+    /// 提前停止的原因；完整扫描时为空。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incomplete_reason: Option<HistoryScanIncomplete>,
     /// staging 与 archival 中成功解析的行数（含跨层／重复行）。
     pub scanned_records: usize,
     /// 按非空 `dedup_id` 去重后参与评分的记录数。
@@ -201,140 +264,202 @@ fn insert_candidate(
     }
 }
 
+fn read_bounded(path: &Path, remaining: &mut usize) -> Result<(Vec<u8>, bool)> {
+    let length = fs::metadata(path)?.len();
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(*remaining as u64)
+        .read_to_end(&mut bytes)?;
+    *remaining -= bytes.len();
+    let truncated = length > bytes.len() as u64;
+    Ok((bytes, truncated))
+}
+
+fn bounded_complete_lines(bytes: &[u8], truncated: bool) -> &[u8] {
+    if truncated && bytes.last().is_some_and(|byte| *byte != b'\n') {
+        match bytes.iter().rposition(|byte| *byte == b'\n') {
+            Some(last_newline) => &bytes[..last_newline + 1],
+            None => &[],
+        }
+    } else {
+        bytes
+    }
+}
+
+#[derive(Default)]
+struct HistoryLoadStats {
+    scanned_records: usize,
+    duplicates_skipped: usize,
+    corrupt: Vec<HistoryCorruptLine>,
+    bytes_read: usize,
+    examined_lines: usize,
+}
+
 fn load_candidates(
     workspace: &Path,
-    scanned_records: &mut usize,
-    duplicates_skipped: &mut usize,
-    corrupt: &mut Vec<HistoryCorruptLine>,
-) -> Result<Vec<CandidateRecord>> {
+    max_scan_bytes: usize,
+    max_records: usize,
+) -> Result<(
+    Vec<CandidateRecord>,
+    HistoryLoadStats,
+    Option<HistoryScanIncomplete>,
+)> {
     let mut unique = BTreeMap::new();
-    for path in jsonl_files(&workspace.join("staging"))? {
-        let bytes = fs::read(&path)?;
-        let file = relative_file(workspace, &path);
-        for (line_index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-            if line.iter().all(u8::is_ascii_whitespace) {
-                continue;
-            }
-            match serde_json::from_slice::<StagingRecord>(line) {
-                Ok(record) => {
-                    *scanned_records += 1;
-                    insert_candidate(
-                        &mut unique,
-                        duplicates_skipped,
-                        CandidateRecord {
+    let mut stats = HistoryLoadStats::default();
+    let mut remaining = max_scan_bytes;
+    let mut stop_reason = None;
+    'layers: for layer in [HistoryLayer::Staging, HistoryLayer::Archival] {
+        let directory = match layer {
+            HistoryLayer::Staging => "staging",
+            HistoryLayer::Archival => "archival",
+        };
+        for path in jsonl_files(&workspace.join(directory))? {
+            let (bytes, truncated) = read_bounded(&path, &mut remaining)?;
+            stats.bytes_read += bytes.len();
+            let complete = bounded_complete_lines(&bytes, truncated);
+            let file = relative_file(workspace, &path);
+            if layer == HistoryLayer::Staging {
+                for (line_index, line) in complete.split(|byte| *byte == b'\n').enumerate() {
+                    if line.iter().all(u8::is_ascii_whitespace) {
+                        continue;
+                    }
+                    if stats.examined_lines >= max_records {
+                        stop_reason = Some(HistoryScanIncomplete::RecordBudget);
+                        break;
+                    }
+                    stats.examined_lines += 1;
+                    match serde_json::from_slice::<StagingRecord>(line) {
+                        Ok(record) => {
+                            stats.scanned_records += 1;
+                            insert_candidate(
+                                &mut unique,
+                                &mut stats.duplicates_skipped,
+                                CandidateRecord {
+                                    layer: HistoryLayer::Staging,
+                                    category: None,
+                                    timestamp: record.timestamp,
+                                    coarse_type: record.coarse_type,
+                                    content: record.content,
+                                    source: record.source,
+                                    verify_status: record.verify_status,
+                                    risk_level: record.risk_level,
+                                    archived_at: None,
+                                    metadata: record.metadata,
+                                    citation: HistoryCitation {
+                                        layer: HistoryLayer::Staging,
+                                        file: file.clone(),
+                                        line: line_index + 1,
+                                        dedup_id: record.dedup_id,
+                                        original_source_file: record.source_file,
+                                        original_entry_index: record.entry_index,
+                                    },
+                                },
+                            );
+                        }
+                        Err(error) => stats.corrupt.push(HistoryCorruptLine {
                             layer: HistoryLayer::Staging,
-                            category: None,
-                            timestamp: record.timestamp,
-                            coarse_type: record.coarse_type,
-                            content: record.content,
-                            source: record.source,
-                            verify_status: record.verify_status,
-                            risk_level: record.risk_level,
-                            archived_at: None,
-                            metadata: record.metadata,
-                            citation: HistoryCitation {
-                                layer: HistoryLayer::Staging,
+                            file: file.clone(),
+                            line: line_index + 1,
+                            error: error.to_string(),
+                        }),
+                    }
+                }
+            } else {
+                let category = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                for (line_index, line) in complete.split(|byte| *byte == b'\n').enumerate() {
+                    if line.iter().all(u8::is_ascii_whitespace) {
+                        continue;
+                    }
+                    if stats.examined_lines >= max_records {
+                        stop_reason = Some(HistoryScanIncomplete::RecordBudget);
+                        break;
+                    }
+                    stats.examined_lines += 1;
+                    let value = match serde_json::from_slice::<Value>(line) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            stats.corrupt.push(HistoryCorruptLine {
+                                layer: HistoryLayer::Archival,
                                 file: file.clone(),
                                 line: line_index + 1,
-                                dedup_id: record.dedup_id,
-                                original_source_file: record.source_file,
-                                original_entry_index: record.entry_index,
-                            },
-                        },
-                    );
-                }
-                Err(error) => corrupt.push(HistoryCorruptLine {
-                    layer: HistoryLayer::Staging,
-                    file: file.clone(),
-                    line: line_index + 1,
-                    error: error.to_string(),
-                }),
-            }
-        }
-    }
-
-    for path in jsonl_files(&workspace.join("archival"))? {
-        let bytes = fs::read(&path)?;
-        let file = relative_file(workspace, &path);
-        let category = path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        for (line_index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-            if line.iter().all(u8::is_ascii_whitespace) {
-                continue;
-            }
-            let value = match serde_json::from_slice::<Value>(line) {
-                Ok(value) => value,
-                Err(error) => {
-                    corrupt.push(HistoryCorruptLine {
-                        layer: HistoryLayer::Archival,
-                        file: file.clone(),
-                        line: line_index + 1,
-                        error: error.to_string(),
-                    });
-                    continue;
-                }
-            };
-            match value.get("type").and_then(Value::as_str) {
-                Some("START_MARKER") => continue,
-                Some("ARCHIVE_ENTRY") => match serde_json::from_value::<ArchivedEntryWire>(value) {
-                    Ok(record) if record.record_type == "ARCHIVE_ENTRY" => {
-                        *scanned_records += 1;
-                        insert_candidate(
-                            &mut unique,
-                            duplicates_skipped,
-                            CandidateRecord {
-                                layer: HistoryLayer::Archival,
-                                category: Some(category.clone()),
-                                timestamp: record.timestamp,
-                                coarse_type: record.coarse_type,
-                                content: record.content,
-                                source: record.source,
-                                verify_status: record.verify_status,
-                                risk_level: record.risk_level,
-                                archived_at: Some(record.archived_at),
-                                metadata: record.metadata,
-                                citation: HistoryCitation {
+                                error: error.to_string(),
+                            });
+                            continue;
+                        }
+                    };
+                    match value.get("type").and_then(Value::as_str) {
+                        Some("START_MARKER") => continue,
+                        Some("ARCHIVE_ENTRY") => {
+                            match serde_json::from_value::<ArchivedEntryWire>(value) {
+                                Ok(record) if record.record_type == "ARCHIVE_ENTRY" => {
+                                    stats.scanned_records += 1;
+                                    insert_candidate(
+                                        &mut unique,
+                                        &mut stats.duplicates_skipped,
+                                        CandidateRecord {
+                                            layer: HistoryLayer::Archival,
+                                            category: Some(category.clone()),
+                                            timestamp: record.timestamp,
+                                            coarse_type: record.coarse_type,
+                                            content: record.content,
+                                            source: record.source,
+                                            verify_status: record.verify_status,
+                                            risk_level: record.risk_level,
+                                            archived_at: Some(record.archived_at),
+                                            metadata: record.metadata,
+                                            citation: HistoryCitation {
+                                                layer: HistoryLayer::Archival,
+                                                file: file.clone(),
+                                                line: line_index + 1,
+                                                dedup_id: record.dedup_id,
+                                                original_source_file: record.source_file,
+                                                original_entry_index: record.entry_index,
+                                            },
+                                        },
+                                    );
+                                }
+                                Ok(_) => stats.corrupt.push(HistoryCorruptLine {
                                     layer: HistoryLayer::Archival,
                                     file: file.clone(),
                                     line: line_index + 1,
-                                    dedup_id: record.dedup_id,
-                                    original_source_file: record.source_file,
-                                    original_entry_index: record.entry_index,
-                                },
-                            },
-                        );
+                                    error: "归档行 type 不是 ARCHIVE_ENTRY".into(),
+                                }),
+                                Err(error) => stats.corrupt.push(HistoryCorruptLine {
+                                    layer: HistoryLayer::Archival,
+                                    file: file.clone(),
+                                    line: line_index + 1,
+                                    error: error.to_string(),
+                                }),
+                            }
+                        }
+                        Some(other) => stats.corrupt.push(HistoryCorruptLine {
+                            layer: HistoryLayer::Archival,
+                            file: file.clone(),
+                            line: line_index + 1,
+                            error: format!("未知归档记录 type: {other}"),
+                        }),
+                        None => stats.corrupt.push(HistoryCorruptLine {
+                            layer: HistoryLayer::Archival,
+                            file: file.clone(),
+                            line: line_index + 1,
+                            error: "归档行缺少字符串 type".into(),
+                        }),
                     }
-                    Ok(_) => corrupt.push(HistoryCorruptLine {
-                        layer: HistoryLayer::Archival,
-                        file: file.clone(),
-                        line: line_index + 1,
-                        error: "归档行 type 不是 ARCHIVE_ENTRY".into(),
-                    }),
-                    Err(error) => corrupt.push(HistoryCorruptLine {
-                        layer: HistoryLayer::Archival,
-                        file: file.clone(),
-                        line: line_index + 1,
-                        error: error.to_string(),
-                    }),
-                },
-                Some(other) => corrupt.push(HistoryCorruptLine {
-                    layer: HistoryLayer::Archival,
-                    file: file.clone(),
-                    line: line_index + 1,
-                    error: format!("未知归档记录 type: {other}"),
-                }),
-                None => corrupt.push(HistoryCorruptLine {
-                    layer: HistoryLayer::Archival,
-                    file: file.clone(),
-                    line: line_index + 1,
-                    error: "归档行缺少字符串 type".into(),
-                }),
+                }
+            }
+            if stop_reason.is_some() {
+                break 'layers;
+            }
+            if truncated {
+                stop_reason = Some(HistoryScanIncomplete::ByteBudget);
+                break 'layers;
             }
         }
     }
-    Ok(unique.into_values().collect())
+    Ok((unique.into_values().collect(), stats, stop_reason))
 }
 
 /// 直接只读检索 workspace 的 staging／archival 流水，不打开 `MemoryHub`、不拿写锁、不做崩溃恢复。
@@ -346,24 +471,39 @@ pub fn search_raw_history(
     query: &str,
     limit: usize,
 ) -> Result<RawHistorySearchReport> {
+    search_raw_history_with_options(workspace, query, &RawHistorySearchOptions::new(limit))
+}
+
+/// 与 [`search_raw_history`] 相同，但显式给出读取字节与有效记录次数预算。
+///
+/// 任一预算耗尽时 `scan_complete=false` 并给出 `incomplete_reason`；命中、计数和 BM25 统计仅基于已读前缀。
+/// 为预算而截开的半行不当作损坏行。扫描内存由两个预算约束（`limit` 仍只限制输出），不随归档无限增长。
+pub fn search_raw_history_with_options(
+    workspace: &Path,
+    query: &str,
+    options: &RawHistorySearchOptions,
+) -> Result<RawHistorySearchReport> {
     let query = query.trim();
     if query.is_empty() {
         return Err(MemoryError::InvalidInput("历史查询不能为空".into()));
     }
-    if limit == 0 {
+    if options.limit == 0 {
         return Err(MemoryError::InvalidInput(
             "历史搜索 limit 必须大于 0".into(),
         ));
     }
-    let mut scanned_records = 0;
-    let mut duplicates_skipped = 0;
-    let mut corrupt = Vec::new();
-    let records = load_candidates(
-        workspace,
-        &mut scanned_records,
-        &mut duplicates_skipped,
-        &mut corrupt,
-    )?;
+    if options.max_scan_bytes == 0 {
+        return Err(MemoryError::InvalidInput(
+            "历史搜索 max_scan_bytes 必须大于 0".into(),
+        ));
+    }
+    if options.max_records == 0 {
+        return Err(MemoryError::InvalidInput(
+            "历史搜索 max_records 必须大于 0".into(),
+        ));
+    }
+    let (records, stats, incomplete_reason) =
+        load_candidates(workspace, options.max_scan_bytes, options.max_records)?;
     let searched_records = records.len();
     let query_terms: BTreeSet<String> = text::tokenize(query).into_iter().collect();
     let mut documents = Vec::with_capacity(records.len());
@@ -423,7 +563,7 @@ pub fn search_raw_history(
     let match_count = matches.len();
     let items = matches
         .into_iter()
-        .take(limit)
+        .take(options.limit)
         .map(|(record, score, matched_terms)| RawHistoryHit {
             layer: record.layer,
             category: record.category,
@@ -442,12 +582,18 @@ pub fn search_raw_history(
         .collect();
     Ok(RawHistorySearchReport {
         query: query.to_string(),
-        limit,
-        scanned_records,
+        limit: options.limit,
+        max_scan_bytes: options.max_scan_bytes,
+        max_records: options.max_records,
+        bytes_read: stats.bytes_read,
+        examined_lines: stats.examined_lines,
+        scan_complete: incomplete_reason.is_none(),
+        incomplete_reason,
+        scanned_records: stats.scanned_records,
         searched_records,
-        duplicates_skipped,
+        duplicates_skipped: stats.duplicates_skipped,
         match_count,
         items,
-        corrupt,
+        corrupt: stats.corrupt,
     })
 }

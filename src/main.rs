@@ -96,6 +96,12 @@ enum Command {
         /// 最多返回的命中条数
         #[arg(long, default_value_t = 10)]
         limit: usize,
+        /// 单次查询最多读取的原始 JSONL 字节数（默认 32 MiB）
+        #[arg(long)]
+        max_scan_bytes: Option<usize>,
+        /// 单次查询最多检查的非空历史行数，含重复、损坏行与 marker（默认 50000）
+        #[arg(long)]
+        max_records: Option<usize>,
     },
     /// 把临时流水归档到分类文件（幂等，可重复调用）
     Archive {
@@ -1198,13 +1204,28 @@ fn report_raw_history(
     workspace: &std::path::Path,
     query: &str,
     limit: usize,
+    max_scan_bytes: Option<usize>,
+    max_records: Option<usize>,
     as_json: bool,
 ) -> CliResult {
     // Deliberately do not open MemoryHub: the read-only command must not acquire
     // the writer lock or run crash recovery that can repair a staging tail.
-    let report = agfm_core::search_raw_history(workspace, query, limit)?;
+    let mut options = agfm_core::RawHistorySearchOptions::new(limit);
+    if let Some(bytes) = max_scan_bytes {
+        options = options.with_max_scan_bytes(bytes);
+    }
+    if let Some(records) = max_records {
+        options = options.with_max_records(records);
+    }
+    let report = agfm_core::search_raw_history_with_options(workspace, query, &options)?;
+    let exit_code = if report.scan_complete {
+        0
+    } else {
+        EXIT_ATTENTION
+    };
     if as_json {
-        return emit_json(&report);
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(exit_code);
     }
     println!(
         "原始历史查询 {:?}：命中 {} 条，显示 {} 条；有效扫描 {}，去重后 {}，跳过重复 {}，损坏行 {}。",
@@ -1216,6 +1237,19 @@ fn report_raw_history(
         report.duplicates_skipped,
         report.corrupt.len()
     );
+    if let Some(reason) = report.incomplete_reason {
+        println!(
+            "注意：扫描不完整（{}），已读 {}/{} 字节、已检查 {}/{} 条历史行；以下命中与计数只代表已扫描前缀。",
+            match reason {
+                agfm_core::HistoryScanIncomplete::ByteBudget => "字节预算耗尽",
+                agfm_core::HistoryScanIncomplete::RecordBudget => "记录预算耗尽",
+            },
+            report.bytes_read,
+            report.max_scan_bytes,
+            report.examined_lines,
+            report.max_records
+        );
+    }
     for (index, hit) in report.items.iter().enumerate() {
         println!(
             "{}. [{}] score={:.4} {} (source={}, risk={}, verify={})",
@@ -1252,7 +1286,7 @@ fn report_raw_history(
             corrupt.error
         );
     }
-    Ok(0)
+    Ok(exit_code)
 }
 
 fn run(cli: Cli) -> CliResult {
@@ -1327,8 +1361,21 @@ fn run(cli: Cli) -> CliResult {
             "knowledge build-passage-index 是宿主命令（写派生索引文件），不接受能力令牌".into(),
         )));
     }
-    if let Command::HistorySearch { query, limit } = &command {
-        return report_raw_history(&workspace, query, *limit, as_json);
+    if let Command::HistorySearch {
+        query,
+        limit,
+        max_scan_bytes,
+        max_records,
+    } = &command
+    {
+        return report_raw_history(
+            &workspace,
+            query,
+            *limit,
+            *max_scan_bytes,
+            *max_records,
+            as_json,
+        );
     }
     if matches!(&command, Command::Recover) && !workspace.join("meta.json").is_file() {
         return Err(Box::new(MemoryError::NotFound(format!(

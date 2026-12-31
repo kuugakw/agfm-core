@@ -732,6 +732,18 @@ impl MemoryHub {
         crate::history::search_raw_history(&self.workspace, query, limit)
     }
 
+    /// 用显式读取字节／非空历史行预算检索原始流水；预算耗尽时报告 `scan_complete=false`。
+    ///
+    /// 与默认入口一样只在全权 [`MemoryHub`] 提供，`MemorySession` 与能力令牌不能调用。
+    /// `match_count` 在扫描不完整时只统计已读前缀，不能当作全归档命中总数。
+    pub fn search_raw_history_with_options(
+        &self,
+        query: &str,
+        options: &crate::history::RawHistorySearchOptions,
+    ) -> Result<crate::history::RawHistorySearchReport> {
+        crate::history::search_raw_history_with_options(&self.workspace, query, options)
+    }
+
     // ------------------------------------------------------------------
     // 第二层：分类归档
     // ------------------------------------------------------------------

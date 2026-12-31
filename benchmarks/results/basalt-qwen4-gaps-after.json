@@ -1,6 +1,6 @@
 {
   "schema": "agfm-basalt-local-gaps-v1",
-  "createdAt": "2026-12-31T11:38:11.604Z",
+  "createdAt": "2026-12-31T12:10:34.691Z",
   "agfm": {
     "version": "agfm 0.11.1",
     "executableName": "agfm.exe"
@@ -438,18 +438,18 @@
     "paraphraseCandidates": 0,
     "hostExpansion": {
       "systemPrompt": "Create a search vocabulary for finding the answer in an operations handbook. List 12 space-separated keywords or short phrases. Use formal synonyms and related terms, not just words repeated from the question. Do not answer the question.",
-      "generatedQuery": "Access combination vault secure entry code numeric lock secondary storage room current password keypad authorization secure area unlocking digits",
+      "generatedQuery": "Access code combination vault secure entry authentication numeric keypad security lock mechanism password retrieval secure storage facility authorization credential unlock sequence secure room entry protocol",
       "generatorSawStoredFact": false,
       "fusedQueries": [
         "Which passcode unlocks your secondary strongroom now?",
-        "Access combination vault secure entry code numeric lock secondary storage room current password keypad authorization secure area unlocking digits"
+        "Access code combination vault secure entry authentication numeric keypad security lock mechanism password retrieval secure storage facility authorization credential unlock sequence secure room entry protocol"
       ],
       "returnedItems": [
         "paraphrase-fact"
       ],
       "candidatesConsidered": 1,
       "retrievedTarget": true,
-      "answerUsedExpandedEvidence": false
+      "answerUsedExpandedEvidence": true
     },
     "checks": {
       "noEvidenceDoesNotKnow": true,
@@ -457,7 +457,7 @@
       "keywordRetrievalKnows": true,
       "paraphraseFailsRetrievalAndAnswer": true,
       "hostExpansionRecoversRetrieval": true,
-      "hostExpansionAnswersAmbiguousParaphrase": false
+      "hostExpansionAnswersAmbiguousParaphrase": true
     }
   },
   "graphReadabilityProbe": {
@@ -472,7 +472,7 @@
     ],
     "legacyMachineIdAnswer": "不知道",
     "renderedPrompt": "[evidence 1 | kind=graph_knowledge | trust=1.00 | document=\"hermes-route\"]\nHERMES-9 的撤离路线是沿蓝色通风井前行。\ngraph explanation: \"ATLAS-7\" -[\"depends_on\" weight=0.900, note=\"ATLAS-7 依赖备用方案\"]-> \"HERMES-9\"",
-    "renderedAnswer": "根据记忆证据，ATLAS-7 如果突然遇到麻烦，应该启用 **HERMES-9** 作为备用方案。\n\n证据显示 ATLAS-7 依赖备用方案指向 HERMES-9（依赖权重 0.900），而 HERMES-9 的撤离路线是沿蓝色通风井前行。",
+    "renderedAnswer": "根据记忆证据，ATLAS-7 依赖备用方案 **HERMES-9**。因此，如果 ATLAS-7 突然遇到麻烦，应该启用的备用代号方案是 **HERMES-9**。",
     "checks": {
       "relationReachesDocument": true,
       "promptShowsNamesDirectionKindWeightAndNote": true,
@@ -482,13 +482,19 @@
     }
   },
   "rawHistoryRecoveryProbe": {
-    "stagedDedupId": "045491be200132cfd485b109fbafa57f5234a77d",
+    "stagedDedupId": "f61c101645aa956a4ecd4b2b42045b77d93834a3",
     "archivedStats": {
       "archived": 1,
       "skipped": 0,
       "failed": 0
     },
     "query": "ORCHID-7319",
+    "maxScanBytes": 33554432,
+    "maxRecords": 50000,
+    "bytesRead": 939,
+    "examinedLines": 3,
+    "scanComplete": true,
+    "incompleteReason": null,
     "scannedRecords": 2,
     "searchedRecords": 1,
     "duplicatesSkipped": 1,
@@ -503,8 +509,8 @@
           "layer": "archival",
           "file": "archival/action_logs.jsonl",
           "line": 2,
-          "dedup_id": "045491be200132cfd485b109fbafa57f5234a77d",
-          "original_source_file": "staging/staging_20261231T1900.jsonl",
+          "dedup_id": "f61c101645aa956a4ecd4b2b42045b77d93834a3",
+          "original_source_file": "staging/staging_20261231T2000.jsonl",
           "original_entry_index": 0
         }
       }
@@ -535,7 +541,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 635
+      "ms": 640
     },
     {
       "name": "oracle",
@@ -553,7 +559,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 530
+      "ms": 480
     },
     {
       "name": "control-keyword",
@@ -571,7 +577,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 170
+      "ms": 152
     },
     {
       "name": "paraphrase-retrieved",
@@ -589,17 +595,17 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 91
+      "ms": 90
     },
     {
       "name": "host-query-expansion",
       "evidenceProvided": false,
-      "answer": "Access combination vault secure entry code numeric lock secondary storage room current password keypad authorization secure area unlocking digits",
+      "answer": "Access code combination vault secure entry authentication numeric keypad security lock mechanism password retrieval secure storage facility authorization credential unlock sequence secure room entry protocol",
       "finish": "stop",
       "usage": {
         "prompt_tokens": 83,
-        "completion_tokens": 20,
-        "total_tokens": 103,
+        "completion_tokens": 26,
+        "total_tokens": 109,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
@@ -607,17 +613,17 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 802
+      "ms": 901
     },
     {
       "name": "paraphrase-after-host-expansion",
       "evidenceProvided": true,
-      "answer": "不知道",
+      "answer": "根据记忆证据，冷存档（cold archive）的紧急访问凭证是 **CEDAR-4817**。\n\n不过，记忆证据中仅提到了\"cold archive\"的凭证，并未明确提及\"secondary strongroom\"这一具体名称。如果\"secondary strongroom\"指的就是\"cold archive\"，那么答案是 **CEDAR-4817**；如果不是同一个地方，则我无法确认。",
       "finish": "stop",
       "usage": {
         "prompt_tokens": 131,
-        "completion_tokens": 2,
-        "total_tokens": 133,
+        "completion_tokens": 85,
+        "total_tokens": 216,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
@@ -625,7 +631,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 454
+      "ms": 1448
     },
     {
       "name": "graph-machine-ids",
@@ -643,17 +649,17 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 490
+      "ms": 667
     },
     {
       "name": "graph-core-rendered-prompt",
       "evidenceProvided": true,
-      "answer": "根据记忆证据，ATLAS-7 如果突然遇到麻烦，应该启用 **HERMES-9** 作为备用方案。\n\n证据显示 ATLAS-7 依赖备用方案指向 HERMES-9（依赖权重 0.900），而 HERMES-9 的撤离路线是沿蓝色通风井前行。",
+      "answer": "根据记忆证据，ATLAS-7 依赖备用方案 **HERMES-9**。因此，如果 ATLAS-7 突然遇到麻烦，应该启用的备用代号方案是 **HERMES-9**。",
       "finish": "stop",
       "usage": {
         "prompt_tokens": 188,
-        "completion_tokens": 70,
-        "total_tokens": 258,
+        "completion_tokens": 44,
+        "total_tokens": 232,
         "prompt_tokens_details": {
           "cached_tokens": 0
         },
@@ -661,7 +667,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 1156
+      "ms": 858
     },
     {
       "name": "raw-history-without-record",
@@ -679,7 +685,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 446
+      "ms": 503
     },
     {
       "name": "raw-history-with-recovered-record",
@@ -697,7 +703,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 536
+      "ms": 651
     }
   ],
   "summary": {

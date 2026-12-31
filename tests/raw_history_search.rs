@@ -4,7 +4,10 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
-use agfm_core::{AccessRight, GrantRequest, HistoryLayer, MemoryError, MemoryHub, StageOptions};
+use agfm_core::{
+    AccessRight, GrantRequest, HistoryLayer, HistoryScanIncomplete, MemoryError, MemoryHub,
+    RawHistorySearchOptions, StageOptions, DEFAULT_HISTORY_MAX_RECORDS, DEFAULT_HISTORY_SCAN_BYTES,
+};
 
 fn files_under(root: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
@@ -298,4 +301,181 @@ fn cli_history_search_is_host_only_and_emits_citations_and_corruption() {
     );
     assert!(refusal.contains("宿主私有"));
     assert!(!refusal.contains("saffron"));
+}
+
+#[test]
+fn raw_history_scan_budgets_stop_reading_and_never_report_the_cut_line_as_corrupt() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut hub = MemoryHub::open(dir.path()).unwrap();
+        for part in ["first", "second", "third"] {
+            hub.stage_action(
+                &format!("lantern budget {part} payload"),
+                StageOptions::default().source("budget-test"),
+            )
+            .unwrap();
+        }
+        let staging_path = &jsonl_files(&dir.path().join("staging"))[0];
+        let bytes = fs::read(staging_path).unwrap();
+        let lines: Vec<_> = bytes.split_inclusive(|byte| *byte == b'\n').collect();
+        assert_eq!(lines.len(), 3);
+        let first_line_len = lines[0].len();
+        assert!(lines[1].len() > 10);
+
+        let defaults = RawHistorySearchOptions::new(7);
+        assert_eq!(defaults.limit, 7);
+        assert_eq!(defaults.max_scan_bytes, DEFAULT_HISTORY_SCAN_BYTES);
+        assert_eq!(defaults.max_records, DEFAULT_HISTORY_MAX_RECORDS);
+
+        // The byte budget ends inside the second JSON line. Only the complete
+        // first line participates; the discarded partial line is not corrupt.
+        let byte_budget = first_line_len + 10;
+        let byte_limited = hub
+            .search_raw_history_with_options(
+                "lantern",
+                &RawHistorySearchOptions::new(10).with_max_scan_bytes(byte_budget),
+            )
+            .unwrap();
+        assert_eq!(byte_limited.bytes_read, byte_budget);
+        assert_eq!(byte_limited.max_scan_bytes, byte_budget);
+        assert_eq!(byte_limited.scanned_records, 1);
+        assert_eq!(byte_limited.examined_lines, 1);
+        assert_eq!(byte_limited.searched_records, 1);
+        assert_eq!(byte_limited.match_count, 1);
+        assert_eq!(byte_limited.items.len(), 1);
+        assert_eq!(
+            byte_limited.items[0].content,
+            "lantern budget first payload"
+        );
+        assert!(!byte_limited.scan_complete);
+        assert_eq!(
+            byte_limited.incomplete_reason,
+            Some(HistoryScanIncomplete::ByteBudget)
+        );
+        assert!(byte_limited.corrupt.is_empty());
+
+        // A record budget stops on the next valid record. The unprocessed third
+        // record must not inflate match_count, and there is no fake parse error.
+        let record_limited = hub
+            .search_raw_history_with_options(
+                "lantern",
+                &RawHistorySearchOptions::new(10).with_max_records(2),
+            )
+            .unwrap();
+        assert_eq!(record_limited.bytes_read, bytes.len());
+        assert_eq!(record_limited.scanned_records, 2);
+        assert_eq!(record_limited.examined_lines, 2);
+        assert_eq!(record_limited.searched_records, 2);
+        assert_eq!(record_limited.match_count, 2);
+        assert_eq!(record_limited.items.len(), 2);
+        assert!(!record_limited.scan_complete);
+        assert_eq!(
+            record_limited.incomplete_reason,
+            Some(HistoryScanIncomplete::RecordBudget)
+        );
+        assert!(record_limited.corrupt.is_empty());
+
+        // Exact budgets that reach physical EOF are complete, not off-by-one.
+        let exact = hub
+            .search_raw_history_with_options(
+                "lantern",
+                &RawHistorySearchOptions::new(10)
+                    .with_max_scan_bytes(bytes.len())
+                    .with_max_records(3),
+            )
+            .unwrap();
+        assert_eq!(exact.bytes_read, bytes.len());
+        assert_eq!(exact.scanned_records, 3);
+        assert_eq!(exact.examined_lines, 3);
+        assert_eq!(exact.match_count, 3);
+        assert!(exact.scan_complete);
+        assert_eq!(exact.incomplete_reason, None);
+        assert!(exact.corrupt.is_empty());
+
+        for invalid in [
+            RawHistorySearchOptions::new(0),
+            RawHistorySearchOptions::new(5).with_max_scan_bytes(0),
+            RawHistorySearchOptions::new(5).with_max_records(0),
+        ] {
+            assert!(matches!(
+                hub.search_raw_history_with_options("lantern", &invalid),
+                Err(MemoryError::InvalidInput(_))
+            ));
+        }
+
+        drop(hub);
+        let workspace = dir.path().to_string_lossy().into_owned();
+        let json_cli = Command::new(env!("CARGO_BIN_EXE_agfm"))
+            .args([
+                "-w",
+                &workspace,
+                "--json",
+                "history-search",
+                "lantern",
+                "--max-scan-bytes",
+                &byte_budget.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(json_cli.status.code(), Some(2));
+        let report: serde_json::Value = serde_json::from_slice(&json_cli.stdout).unwrap();
+        assert_eq!(report["scan_complete"], false);
+        assert_eq!(report["incomplete_reason"], "byte_budget");
+        assert_eq!(report["bytes_read"], byte_budget as u64);
+        assert_eq!(report["scanned_records"], 1);
+        assert_eq!(report["examined_lines"], 1);
+        assert_eq!(report["corrupt"].as_array().unwrap().len(), 0);
+
+        let record_cli = Command::new(env!("CARGO_BIN_EXE_agfm"))
+            .args([
+                "-w",
+                &workspace,
+                "--json",
+                "history-search",
+                "lantern",
+                "--max-records",
+                "1",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(record_cli.status.code(), Some(2));
+        let report: serde_json::Value = serde_json::from_slice(&record_cli.stdout).unwrap();
+        assert_eq!(report["scan_complete"], false);
+        assert_eq!(report["incomplete_reason"], "record_budget");
+        assert_eq!(report["scanned_records"], 1);
+        assert_eq!(report["examined_lines"], 1);
+        assert_eq!(report["match_count"], 1);
+    }
+}
+
+#[test]
+fn raw_history_line_budget_bounds_corruption_reports_not_only_valid_records() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("staging")).unwrap();
+    fs::write(
+        dir.path().join("staging/corrupt.jsonl"),
+        b"not-json-one\nnot-json-two\nnot-json-three\n",
+    )
+    .unwrap();
+    let report = agfm_core::search_raw_history_with_options(
+        dir.path(),
+        "anything",
+        &RawHistorySearchOptions::new(5).with_max_records(2),
+    )
+    .unwrap();
+    assert!(!report.scan_complete);
+    assert_eq!(
+        report.incomplete_reason,
+        Some(HistoryScanIncomplete::RecordBudget)
+    );
+    assert_eq!(report.examined_lines, 2);
+    assert_eq!(report.scanned_records, 0);
+    assert_eq!(report.searched_records, 0);
+    assert_eq!(report.items.len(), 0);
+    assert_eq!(
+        report.corrupt.len(),
+        2,
+        "third malformed line was never examined"
+    );
+    assert_eq!(report.bytes_read, 41);
 }

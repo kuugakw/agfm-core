@@ -124,8 +124,9 @@ pub use graph::{
     ConceptRequest, GraphAssociation, GraphStore, Relation, RelationRequest,
 };
 pub use history::{
-    search_raw_history, HistoryCitation, HistoryCorruptLine, HistoryLayer, RawHistoryHit,
-    RawHistorySearchReport,
+    search_raw_history, search_raw_history_with_options, HistoryCitation, HistoryCorruptLine,
+    HistoryLayer, HistoryScanIncomplete, RawHistoryHit, RawHistorySearchOptions,
+    RawHistorySearchReport, DEFAULT_HISTORY_MAX_RECORDS, DEFAULT_HISTORY_SCAN_BYTES,
 };
 pub use hub::{
     CleanupReport, HubStats, MemoryHub, FORMAT_NAME, LEGACY_FORMAT_NAME, SCHEMA_VERSION,
