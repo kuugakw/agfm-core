@@ -105,11 +105,16 @@ agfm evidence QUERY --token-budget N [--top-k 12] [--candidate-limit 32]
   [--namespace NS] [--mode hybrid|bm25|vector] [--include-archived] [--tag TAG]...
   [--no-passages] [--no-episodes] [--no-graph] [--graph-max-hops 2]
   [--passage-chars 400] [--passage-overlap 80] [--now N] [--recency-half-life N] [--as-of N]
-  [--min-trust 0.0..1.0]
+  [--min-trust 0.0..1.0] [--prompt]
 ```
 
 `evidence` 只读地从知识 / passage / Active Episode / 图关联取候选，在近似 token 预算内贪心装入。`--json` 输出 `EvidencePack`；人类模式显示理由、
 分数分解、引用与图路径。它不调用模型、不保证最优；预算只估算正文，真实模型 tokenizer 需宿主留余量。`--as-of` 为 0.11.0 新增，不改变 Episode 通道。
+
+`--prompt` 输出供模型阅读的普通文本，把 `graph_path` 中的内部 ID 解析为概念名称，并把相邻节点间的存储方向、关系类型、权重和可选
+备注转义后写入 `graph explanation`；例如 `"ATLAS-7" -["depends_on" weight=0.900, note="ATLAS-7 依赖备用方案"]-> "HERMES-9"`。
+它不改变 `--json` 的 `EvidencePack` 或线协议 v10 中的稳定 ID，不能与 `--json` 同时使用。展示用标题、图解释与系统提示另占 token，
+没有被计入 `--token-budget`；名称与备注虽已转义，仍是数据而非指令。`--prompt` 是未发布 CLI 选项（此前需宿主自行解码图 ID）。
 
 `--min-trust N` 是 0.11.1 新增的选项：只保留 trust 权重不低于 `N` 的候选（含端点），并在评分、`top_k` 与预算选择前过滤。
 缺省 `0.0` 不改变旧行为；`--min-trust 1.0` 只留已确认知识及其 passage / 图关联，排除未确认说法与中性 trust 的 Episode。

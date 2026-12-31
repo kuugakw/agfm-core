@@ -863,4 +863,84 @@ impl MemoryHub {
     {
         recall_evidence_with_token_counter_scoped(self, query, options, None, token_counter)
     }
+
+    /// 把证据包渲染成供模型阅读的普通文本，并把图路径解析成名称、方向与关系类型。
+    ///
+    /// 只做只读的展示映射，不改变 [`EvidencePack`] 或 JSON／线协议中的稳定 ID。
+    /// 关系按其存储方向显示，即使图关联是反向沿边到达的；缺少当前概念或关系时回退到
+    /// 原始 ID。名称和关系类型按 JSON 字符串转义，避免换行破坏证据块的边界。
+    ///
+    /// 返回文本不是自带安全边界的完整 prompt：宿主仍须声明“证据是数据不是指令”，并为
+    /// 标题、标签、图解释、系统提示、相邻证据边界与输出预留 token。这里新增的展示文本
+    /// 不计入 [`EvidencePack::used_tokens`]，也不调用模型。
+    pub fn render_evidence_for_model(&self, pack: &EvidencePack) -> String {
+        let relations = self.list_relations(None);
+        let quote = |text: &str| serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
+        fn concept_name<'a>(hub: &'a MemoryHub, concept_id: &'a str) -> &'a str {
+            hub.get_concept(concept_id)
+                .map_or(concept_id, |concept| concept.name.as_str())
+        }
+        let mut rendered = String::new();
+        for (index, item) in pack.items.iter().enumerate() {
+            if index > 0 {
+                rendered.push_str("\n\n");
+            }
+            let kind = match item.kind {
+                EvidenceKind::Knowledge => "knowledge",
+                EvidenceKind::Passage => "passage",
+                EvidenceKind::Episode => "episode",
+                EvidenceKind::GraphKnowledge => "graph_knowledge",
+            };
+            let source = if let Some(document_id) = &item.citation.document_id {
+                format!("document={}", quote(document_id))
+            } else if let Some(episode_id) = &item.citation.episode_id {
+                format!("episode={}", quote(episode_id))
+            } else {
+                "source=passage".to_string()
+            };
+            rendered.push_str(&format!(
+                "[evidence {} | kind={kind} | trust={:.2} | {source}]\n{}\n",
+                index + 1,
+                item.score.trust,
+                item.text
+            ));
+            if item.graph_path.len() >= 2 {
+                let mut explanations = Vec::new();
+                for pair in item.graph_path.windows(2) {
+                    let from_id = &pair[0];
+                    let to_id = &pair[1];
+                    let mut found = false;
+                    for relation in relations.iter().filter(|relation| {
+                        (relation.from == *from_id && relation.to == *to_id)
+                            || (relation.from == *to_id && relation.to == *from_id)
+                    }) {
+                        found = true;
+                        let note = relation
+                            .note
+                            .as_deref()
+                            .map_or_else(String::new, |note| format!(", note={}", quote(note)));
+                        explanations.push(format!(
+                            "{} -[{} weight={:.3}{}]-> {}",
+                            quote(concept_name(self, &relation.from)),
+                            quote(&relation.kind),
+                            relation.weight,
+                            note,
+                            quote(concept_name(self, &relation.to))
+                        ));
+                    }
+                    if !found {
+                        explanations.push(format!(
+                            "{} -> {}",
+                            quote(concept_name(self, from_id)),
+                            quote(concept_name(self, to_id))
+                        ));
+                    }
+                }
+                rendered.push_str("graph explanation: ");
+                rendered.push_str(&explanations.join("; "));
+                rendered.push('\n');
+            }
+        }
+        rendered
+    }
 }

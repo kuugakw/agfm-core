@@ -181,6 +181,13 @@ Rust 宿主有真实计数器时，可调用 `MemoryHub::recall_evidence_with_to
 提供，CLI `evidence --token-budget` 与线协议 v10 仍使用默认估算；本地 Basalt 实测见
 [真实模型闭环观测](../benchmarks/README.md#本地-token-预算与同义召回反例2026-12-31)。
 
+需要把证据交给模型时，Rust 宿主可调用 `MemoryHub::render_evidence_for_model(&pack)`（受限会话有同名方法），CLI 使用
+`evidence QUERY ... --prompt`。它保留原 `EvidencePack` 的 ID 供审计，但展示文本把图路径解析为概念主名称、关系实际存储方向、
+类型、权重和备注，逐一放在每条证据下方。正向／反向遍历只决定路径，显示箭头始终按关系的真实方向；缺少当前关系时退化为名称或
+ID 的箭头。名称、类型和备注按 JSON 字符串转义，避免嵌入换行伪造新的证据标题。该渲染不写盘、不调用模型，会话失效仍拒绝。
+渲染不替代宿主的安全提示：证据文字和关系备注依然只能当数据。`used_tokens` 只计正文，模型可读渲染新增的标题、图解释以及外层
+系统提示和输出都需另留预算；线协议 v10 的 JSON 没有增加这些展示字段。
+
 `EvidencePack` 回显预算、用量、权重与 `omitted_by_budget / omitted_by_limit / omitted_duplicates`；它们与入选条数相加等于候选数。
 CLI `agfm evidence QUERY --token-budget N ...`，协议 `recall_evidence`（v8 起；v10 增加 `as_of`）。
 

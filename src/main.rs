@@ -254,6 +254,9 @@ enum Command {
         /// 仅纳入 trust 权重不低于该值的候选（0.0～1.0，含端点）；1.0 只留已确认知识，排除未确认说法和中性 Episode
         #[arg(long)]
         min_trust: Option<f64>,
+        /// 输出供模型阅读的证据文本，并把图路径解析成概念名称、关系类型、方向与权重；不能用 --json
+        #[arg(long)]
+        prompt: bool,
     },
     /// 审计由 Episode 证据支撑的知识，并可显式软归档隔离失效派生知识（宿主命令）
     Derived {
@@ -1809,6 +1812,7 @@ fn run(cli: Cli) -> CliResult {
             recency_half_life,
             as_of,
             min_trust,
+            prompt,
         } => {
             let mut options = EvidenceOptions::new(token_budget)
                 .top_k(top_k)
@@ -1846,6 +1850,15 @@ fn run(cli: Cli) -> CliResult {
             } else {
                 hub.recall_evidence(&query, &options)?
             };
+            if prompt {
+                if as_json {
+                    return Err(Box::new(MemoryError::InvalidInput(
+                        "--prompt 输出模型可读文本，不能与 --json 同时使用".into(),
+                    )));
+                }
+                print!("{}", hub.render_evidence_for_model(&pack));
+                return Ok(0);
+            }
             report_evidence_pack(&pack, as_json)
         }
         Command::Timeline {

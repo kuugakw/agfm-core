@@ -326,6 +326,58 @@ async function main() {
     },
   };
 
+  // Graph association can reach a document with no useful lexical overlap.
+  // Compare the archived machine-ID shape with Core's new model-facing renderer.
+  const graphWorkspace = makeWorkspace('agfm-basalt-graph-');
+  cli(graphWorkspace, ['graph', 'concept', 'upsert', 'atlas-mission', 'ATLAS-7', '--description', '主任务概念']);
+  cli(graphWorkspace, ['graph', 'concept', 'upsert', 'hermes-bundle', 'HERMES-9', '--description', '备用路线概念']);
+  cli(graphWorkspace, [
+    'graph', 'relation', 'add', 'atlas-mission', 'hermes-bundle', '--kind', 'depends_on',
+    '--weight', '0.9', '--note', 'ATLAS-7 依赖备用方案',
+  ]);
+  const graphRemember = cli(graphWorkspace, [
+    'remember', 'HERMES-9 的撤离路线是沿蓝色通风井前行。', '--doc-id', 'hermes-route',
+    '--category', 'evacuation', '--verified', '--provenance', 'user', '--source', 'user-confirmed',
+    '--confidence', '0.98', '--concept', 'hermes-bundle', '--json',
+  ]);
+  if (graphRemember.json?.status !== 'created') throw new Error(`图关联事实未写入: ${graphRemember.stdout}`);
+  const graphQuestion = 'ATLAS-7 如果突然遇到麻烦，应该启用哪一套备用代号方案？';
+  const graphArgs = [
+    'evidence', graphQuestion, '--token-budget', '3000', '--top-k', '8', '--no-passages',
+    '--no-episodes', '--mode', 'bm25',
+  ];
+  const graphPack = cli(graphWorkspace, [...graphArgs, '--json']).json;
+  const graphItem = graphPack.items.find(entry => entry.kind === 'graph_knowledge');
+  if (!graphItem) throw new Error('图关联探针没有召回 graph_knowledge');
+  const graphPromptOutput = cli(graphWorkspace, [...graphArgs, '--prompt'], true);
+  if (graphPromptOutput.status !== 0) {
+    throw new Error(`--prompt 退出码 ${graphPromptOutput.status}: ${graphPromptOutput.stdout}\n${graphPromptOutput.stderr}`);
+  }
+  const graphPrompt = graphPromptOutput.stdout.trim();
+  const legacyGraphEvidence = `[evidence 1 | kind=graph_knowledge | doc=hermes-route | matched_concepts=${graphItem.matched_concepts.join(',')} | graph_path=${graphItem.graph_path.join(' -> ')}]\n${graphItem.text}`;
+  const graphRaw = await ask('graph-machine-ids', graphQuestion, legacyGraphEvidence);
+  const graphReadable = await ask('graph-core-rendered-prompt', graphQuestion, graphPrompt);
+  const graphKnows = row => /HERMES[\s\-‐‑–—]*9|蓝色通风井/i.test(row.answer) && !unknownPattern.test(row.answer);
+  const graphCase = {
+    itemKind: graphItem.kind,
+    documentId: graphItem.citation.document_id,
+    machineGraphPath: graphItem.graph_path,
+    machineMatchedConcepts: graphItem.matched_concepts,
+    legacyMachineIdAnswer: graphRaw.answer,
+    renderedPrompt: graphPrompt,
+    renderedAnswer: graphReadable.answer,
+    checks: {
+      relationReachesDocument: graphItem.citation.document_id === 'hermes-route'
+        && graphItem.graph_path.includes('atlas-mission') && graphItem.graph_path.includes('hermes-bundle'),
+      promptShowsNamesDirectionKindWeightAndNote:
+        graphPrompt.includes('"ATLAS-7" -["depends_on" weight=0.900, note="ATLAS-7 依赖备用方案"]-> "HERMES-9"'),
+      promptHidesInternalConceptIds:
+        !graphPrompt.includes('atlas-mission') && !graphPrompt.includes('hermes-bundle'),
+      renderedPromptAnswerUsesFact: graphKnows(graphReadable),
+      legacyMachineIdsAlsoAnswered: graphKnows(graphRaw),
+    },
+  };
+
   const binaryVersion = spawnSync(options.agfm, ['--version'], { encoding: 'utf8' }).stdout.trim();
   const report = {
     schema: 'agfm-basalt-local-gaps-v1',
@@ -350,6 +402,7 @@ async function main() {
     },
     structuredBudgetProbe: budgetCase,
     lexicalParaphraseProbe: lexicalCase,
+    graphReadabilityProbe: graphCase,
     modelAnswers: asks,
     summary: {
       tokenEstimatorUndercounts: corpusEstimated < corpusActual || budgetCase.exactBasaltTokens > budgetCase.estimatedTokens,
@@ -364,6 +417,11 @@ async function main() {
         lexicalCase.checks.noEvidenceDoesNotKnow
         && lexicalCase.checks.keywordRetrievalKnows
         && lexicalCase.checks.hostExpansionRecoversRetrieval,
+      graphPromptIsReadableAndModelUsesIt:
+        graphCase.checks.relationReachesDocument
+        && graphCase.checks.promptShowsNamesDirectionKindWeightAndNote
+        && graphCase.checks.promptHidesInternalConceptIds
+        && graphCase.checks.renderedPromptAnswerUsesFact,
     },
   };
   if (options.out) {
@@ -378,6 +436,7 @@ async function main() {
     },
     structuredBudgetProbe: budgetCase,
     lexicalChecks: lexicalCase.checks,
+    graphChecks: graphCase.checks,
     modelAnswers: asks.map(row => ({ name: row.name, answer: row.answer.slice(0, 160), usage: row.usage })),
     summary: report.summary,
     report: options.out,

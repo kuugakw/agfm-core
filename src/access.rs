@@ -1119,6 +1119,18 @@ impl<'a> MemorySession<'a> {
         )
     }
 
+    /// 把本会话取得的证据包渲染成模型可读文本，并为图关联解析可读名称与关系。
+    ///
+    /// 只读取证据包已经引用的概念 ID，不扩大命名空间权限，也不写盘。会话失效时拒绝。
+    /// 展示文本不计入 token 预算，宿主仍须另留提示包装与输出余量。
+    pub fn render_evidence_for_model(
+        &mut self,
+        pack: &crate::recall::EvidencePack,
+    ) -> Result<String> {
+        self.ensure_active()?;
+        Ok(self.hub.render_evidence_for_model(pack))
+    }
+
     /// 长文档固定字符窗口的词面 passage 检索；只在令牌可读命名空间内返回窗口，不返回 hidden 计数。
     /// 仅支持 BM25、不使用向量；结果与窗口词频索引在内存中各自有界，容量由 `search_cache_entries` 控制。
     /// 只读加载已有有效持久索引、不写盘；不返回 hidden 计数。

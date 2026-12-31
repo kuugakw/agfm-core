@@ -1,6 +1,9 @@
 use std::process::{Command, Output};
 
-use agfm_core::{AccessRight, EvidenceOptions, GrantRequest, MemoryHub, RememberRequest};
+use agfm_core::{
+    AccessRight, ConceptRequest, EvidenceOptions, GrantRequest, MemoryHub, RelationRequest,
+    RememberRequest,
+};
 use serde_json::Value;
 
 fn agfm(args: &[&str]) -> Output {
@@ -12,6 +15,84 @@ fn agfm(args: &[&str]) -> Output {
 
 fn text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn cli_evidence_prompt_renders_readable_graph_and_keeps_json_machine_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().to_string_lossy().into_owned();
+    {
+        let mut hub = MemoryHub::open(dir.path()).unwrap();
+        hub.upsert_concept(ConceptRequest::new("archive-vault", "CEDAR VAULT"))
+            .unwrap();
+        hub.upsert_concept(ConceptRequest::new("rescue-team", "Rescue Team"))
+            .unwrap();
+        hub.relate(
+            RelationRequest::new("archive-vault", "rescue-team", "depends_on")
+                .weight(0.9)
+                .note("archive vault depends on backup route"),
+        )
+        .unwrap();
+        hub.remember(
+            RememberRequest::new("green hatch evacuation steps", "ops")
+                .doc_id("hatch-steps")
+                .verified(true)
+                .concept("archive-vault"),
+        )
+        .unwrap();
+    }
+    let common = [
+        "--token-budget",
+        "4000",
+        "--no-passages",
+        "--no-episodes",
+        "--mode",
+        "bm25",
+    ];
+    let mut prompt_args = vec!["-w", &workspace, "evidence", "Rescue Team", "--prompt"];
+    prompt_args.extend(common);
+    let prompted = agfm(&prompt_args);
+    assert!(
+        prompted.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&prompted.stderr)
+    );
+    let rendered = text(&prompted);
+    assert!(rendered.contains("[evidence 1 | kind=graph_knowledge | trust=1.00"));
+    assert!(rendered.contains(
+        "\"CEDAR VAULT\" -[\"depends_on\" weight=0.900, note=\"archive vault depends on backup route\"]-> \"Rescue Team\""
+    ));
+    assert!(rendered.contains("green hatch evacuation steps"));
+    assert!(!rendered.contains("archive-vault"));
+    assert!(!rendered.contains("rescue-team"));
+
+    let mut json_args = vec!["-w", &workspace, "--json", "evidence", "Rescue Team"];
+    json_args.extend(common);
+    let json_out = agfm(&json_args);
+    assert!(json_out.status.success());
+    let json: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(json["items"][0]["kind"], "graph_knowledge");
+    assert_eq!(json["items"][0]["graph_path"][0], "rescue-team");
+    assert_eq!(json["items"][0]["matched_concepts"][0], "archive-vault");
+    assert!(!json.to_string().contains("CEDAR VAULT"));
+
+    let mut conflicting = vec![
+        "-w",
+        &workspace,
+        "--json",
+        "evidence",
+        "Rescue Team",
+        "--prompt",
+    ];
+    conflicting.extend(common);
+    let refused = agfm(&conflicting);
+    assert!(!refused.status.success());
+    let refusal = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(refusal.contains("--prompt"));
 }
 
 #[test]

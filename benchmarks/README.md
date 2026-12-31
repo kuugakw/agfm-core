@@ -295,11 +295,33 @@ node scripts/basalt-local-gaps.mjs --chat-base=http://127.0.0.1:8080 --chat-mode
 
 **已经补上宿主侧的可选修复路径：** 探针现在让同一 qwen4 只看用户问题，先把它展开成运维手册可能使用的一组检索词，再用这组词
 调用原来的 `evidence`。生成器没有看到存储事实或 Core 的证据，输出只当作检索输入，不当作答案。最后一次报告生成的查询是
-`current access code secondary vault combination entry PIN unlock sequence secure room cipher password lock mechanism`，
+`Access code secondary vault combination unlock password secure storage room entry cipher current`，
 它让原先 0 候选的改写问题召回了 `paraphrase-fact`（候选 2、入选 1）；`hostExpansionRecoversParaphrase=true`。
-qwen4 面对原始含歧义的改写问题仍可能因“cold archive”与“secondary strongroom”不能确定为同一地点而答“不知道”
-（`answerUsedExpandedEvidence=false`），而同份证据对直接提问能答对；这里声称修复的是检索入口，不是保证小模型判断同义实体。
+qwen4 面对原始含歧义的改写问题曾在前几次运行因“cold archive”与“secondary strongroom”不能确定为同一地点而答“不知道”，
+最后一次运行则直接答对（`answerUsedExpandedEvidence=true`）。这里声称修复的是检索入口，不保证小模型每次判断同义实体；
 没有隐藏事实的扩展也会随模型运行波动，这次是单次观测；生产用应缓存改写、限制/过滤生成词并为额外模型调用计时。
+
+### 图路径从内部 ID 变为模型可读证据
+
+同一次最终报告还加入了图关联回读。事实是 `HERMES-9 的撤离路线是沿蓝色通风井前行。`，只链接到 `hermes-bundle`；
+关系为 `atlas-mission -[depends_on, weight=0.9, note=ATLAS-7 依赖备用方案]-> hermes-bundle`，问题只问 ATLAS-7 遇到麻烦该用哪套
+备用方案。BM25 图通道召回了 `graph_knowledge`，原 JSON 仍是 `graph_path=["atlas-mission","hermes-bundle"]` 等机器 ID。
+
+旧式仅带机器 ID 的提示，qwen4 答“不知道”。Core 的新 `evidence --prompt` 输出（实际见报告 `renderedPrompt`）：
+
+```text
+[evidence 1 | kind=graph_knowledge | trust=1.00 | document="hermes-route"]
+HERMES-9 的撤离路线是沿蓝色通风井前行。
+graph explanation: "ATLAS-7" -["depends_on" weight=0.900, note="ATLAS-7 依赖备用方案"]-> "HERMES-9"
+```
+
+第一次回读只显示名称、类型、方向、权重时，qwen4 已经能复述“ATLAS-7 依赖 HERMES-9”，但仍答“不知道”，因为提示没把
+“备用方案”与 HERMES-9 连起来。把关系的 `note` 一并加入后，模型直接答“应该启用 HERMES-9 这套备用代号方案”。
+最终 `graphPromptIsReadableAndModelUsesIt=true`，内部概念 ID 不出现在展示文本中。这个案例说明只把 ID 换成名字还不够：
+关系说明可能承载任务所需的关键语义，不能省略。
+
+可为模型渲染不等于把展示文本算进预算：`--prompt` 的标题、方向解释与备注没有计入 `used_tokens`；名称和备注虽转义以避免
+换行伪造新证据块，仍是待宿主声明为“数据不是指令”的文本。旧的 `--json` 与线协议 v10 保持稳定 ID，不自动返回展示字段。
 
 估算变保守也会改变活动窗口的淘汰时机。用新二进制复跑原有的真实 qwen4 续聊验收，
 [`basalt-qwen4-continuation-after-token-fix.json`](results/basalt-qwen4-continuation-after-token-fix.json) 的 14 项检查全部通过：
@@ -317,20 +339,22 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 - 测试中改写问题一度共享了英文停词 `the`，旧 Core 竟能成功召回，说明“看起来是同义句”不等于“没有词面交集”；最终反例特意
   去除了停词重叠。还观察到 qwen4 对带有歧义的改写问题即使给证据也会偶发拒答，所以 oracle 对照改为同一事实的直接问法，
   不用模型拒答充当检索失败的证据。模型调用是单次观测，不是准确率测量。
-- 这次只修了有证据的预算低估，没有把同义检索、自动从原始流水提炼事实、多进程宿主并发或引擎缓存擦除说成已解决。
+- 有证据的修复包括预算低估、宿主侧扩展召回路径和图证据可读渲染；没有把默认查询的语义检索、自动从原始流水提炼事实、
+  多进程宿主并发或引擎缓存擦除说成已解决。
 
 ## 覆盖矩阵与未声称的保证
 
 | 范围 | 真实验证入口 | 本次状态 |
 |---|---|---|
 | 证据信任排序 / `min_trust`、当前与历史主张、显式取代 | [min-trust 0](results/qwen4-2.000bpw-min-trust-0.json)、[min-trust 1](results/qwen4-2.000bpw-min-trust-1.0.json)、[dialogue](results/qwen4-2.000bpw-dialogue.json) | 真实 qwen4 |
-| token 估算、预算超支与同义词零召回反例 | [before](results/basalt-qwen4-gaps-before.json)、[after](results/basalt-qwen4-gaps-after.json) | 真实 Basalt-Ada Qwen4；估算修复、语义缺口保留 |
+| token 估算、预算超支与同义词零召回反例 | [before](results/basalt-qwen4-gaps-before.json)、[after](results/basalt-qwen4-gaps-after.json) | 真实 Basalt-Ada Qwen4；估算与宿主扩展路径已验；默认单查询仍词面 |
+| 图关联证据的名称、方向、权重、备注回读 | [after 的 graphReadabilityProbe](results/basalt-qwen4-gaps-after.json) | 真实 qwen4；旧机器 ID 提示拒答，新 `--prompt` 答对 |
 | 有界窗口、自动淘汰、staging / archival、清空快照、恢复与续聊 | [continuation](results/qwen4-2.000bpw-continuation.json) | 真实 qwen4 |
 | 冲突确认、检查点分支、定向擦除、图关联、Episode 使用 / 撤回 | [features](results/qwen4-2.000bpw-features.json) | 真实 qwen4 |
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（48 个测试目标，313 项；含本轮估算器与宿主计数器回归）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（48 个测试目标，315 项；含估算、宿主计数器和图展示回归）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。
@@ -338,4 +362,4 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 **缺口审计：** [TEST_AUDIT.md](TEST_AUDIT.md) 记录了新增的 FFI 误用边界、真实 CLI `cleanup`、跨 OS
 进程锁、schema 3/4/6 旧形状迁移、同步失败 / 只读文件回归和逐条同步实测，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实磁盘满 / 内核 I/O 故障、
 Linux / macOS 分支、C 内存安全工具、跨历史二进制的完整升级矩阵、大规模长期性能和非固定模型题集。没有 LLVM 行 / 分支
-覆盖率数字，不把“313 项通过”写成全面覆盖。
+覆盖率数字，不把“315 项通过”写成全面覆盖。
