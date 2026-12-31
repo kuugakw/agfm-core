@@ -122,7 +122,7 @@ agfm -w project_memory doctor
   Rust 宿主可传真实 tokenizer），返回引用、理由、分数分解与图路径；`render_evidence_for_model` / CLI `evidence --prompt`
   另把图路径渲染为模型可读的名称、方向、类型、权重和备注，不改变 JSON 中的稳定 ID。
   宿主模型生成的同义查询可经 `recall_evidence_with_query_variants` / CLI `--query-variant` 与原始查询融合，跨查询去重并共用一次预算；
-  Rust 宿主还可用 `..._and_token_counter` 把真实逐条计数用于融合收集与最终预算。
+  Rust 宿主还可用 `..._and_token_counter` 在最终融合排序后给仍需预算判定的候选做真实逐条计数；被最终 `top_k` 排除的变体候选不调用。
 - **过程与事实分开**：Episode 保存事件、参与者、因果、撤回 / 更正；知识由 Episode 显式巩固，不自动改写。原始 staging /
   archival 可用宿主专属的 `search_raw_history` / CLI `history-search` 只读词面回找，带文件行号引用并报告坏行；默认按字节与
   非空行数限制扫描，预算耗尽明确标为不完整；不自动重注或变成知识。

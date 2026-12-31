@@ -889,3 +889,211 @@ fn fused_variants_use_exact_host_counts_once_and_abort_on_counter_error() {
         matches!(error, MemoryError::InvalidInput(message) if message == "tokenizer unavailable for variant")
     );
 }
+
+#[test]
+fn host_tokenizer_is_not_called_for_duplicate_or_top_k_rejected_candidates() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    for index in 0..4 {
+        hub.remember(
+            RememberRequest::new(
+                format!("lantern selectable candidate number {index}"),
+                "ops",
+            )
+            .doc_id(format!("lantern-{index}"))
+            .confirm(true),
+        )
+        .unwrap();
+    }
+    let options = EvidenceOptions::new(10_000)
+        .top_k(2)
+        .include_passages(false)
+        .include_episodes(false)
+        .include_graph(false);
+    let estimated = hub.recall_evidence("lantern", &options).unwrap();
+    assert_eq!(estimated.candidates_considered, 4);
+    assert_eq!(estimated.items.len(), 2);
+    assert_eq!(estimated.omitted_by_limit, 2);
+    let winners: Vec<_> = estimated
+        .items
+        .iter()
+        .map(|item| item.text.clone())
+        .collect();
+
+    let mut seen = Vec::new();
+    let measured = hub
+        .recall_evidence_with_token_counter("lantern", &options, |text| {
+            seen.push(text.to_string());
+            if winners.iter().any(|winner| winner == text) {
+                Ok(text.chars().count())
+            } else {
+                Err(MemoryError::InvalidInput(
+                    "counter must not be called for top-k losers".into(),
+                ))
+            }
+        })
+        .unwrap();
+    assert_eq!(
+        measured
+            .items
+            .iter()
+            .map(|item| item.text.clone())
+            .collect::<Vec<_>>(),
+        winners
+    );
+    assert_eq!(seen, winners, "only selected candidates were counted");
+    assert_eq!(measured.omitted_by_limit, 2);
+    assert_eq!(
+        measured.used_tokens,
+        winners
+            .iter()
+            .map(|text| text.chars().count())
+            .sum::<usize>()
+    );
+
+    // A candidate that must be tested against the budget still needs a count.
+    // Here every candidate is oversized, so all four are counted once and skipped.
+    let mut tiny = options.clone();
+    tiny.token_budget = 1;
+    tiny.top_k = 5;
+    let mut budget_checks = 0usize;
+    let excluded = hub
+        .recall_evidence_with_token_counter("lantern", &tiny, |_| {
+            budget_checks += 1;
+            Ok(1000)
+        })
+        .unwrap();
+    assert!(excluded.items.is_empty());
+    assert_eq!(excluded.omitted_by_budget, 4);
+    assert_eq!(excluded.omitted_by_limit, 0);
+    assert_eq!(
+        budget_checks, 4,
+        "oversized candidates are counted to make the budget decision"
+    );
+
+    // The same document can arrive as a direct knowledge hit and as a graph
+    // association. The later occurrence is an omitted duplicate and must not
+    // be tokenized a second time.
+    let dedup_dir = temp_workspace();
+    let mut dedup_hub = open_hub(&dedup_dir);
+    dedup_hub
+        .upsert_concept(ConceptRequest::new("lantern-concept", "lantern"))
+        .unwrap();
+    dedup_hub
+        .remember(
+            RememberRequest::new("lantern duplicate path", "ops")
+                .doc_id("duplicate-doc")
+                .concept("lantern-concept")
+                .confirm(true),
+        )
+        .unwrap();
+    let dedup_options = EvidenceOptions::new(10_000)
+        .top_k(10)
+        .include_passages(false)
+        .include_episodes(false)
+        .include_graph(true);
+    let dedup_estimated = dedup_hub
+        .recall_evidence("lantern", &dedup_options)
+        .unwrap();
+    assert_eq!(dedup_estimated.candidates_considered, 2);
+    assert_eq!(dedup_estimated.items.len(), 1);
+    assert_eq!(dedup_estimated.omitted_duplicates, 1);
+    let mut duplicate_checks = 0usize;
+    let dedup_measured = dedup_hub
+        .recall_evidence_with_token_counter("lantern", &dedup_options, |_| {
+            duplicate_checks += 1;
+            Ok(1)
+        })
+        .unwrap();
+    assert_eq!(dedup_measured.items.len(), 1);
+    assert_eq!(dedup_measured.omitted_duplicates, 1);
+    assert_eq!(duplicate_checks, 1);
+    assert_eq!(dedup_measured.items[0].token_estimate, 1);
+}
+
+#[test]
+fn fused_counting_skips_variant_losers_after_the_only_final_top_k_selection() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    for (id, text) in [
+        ("alpha-strong", "alpha alpha alpha alpha alpha"),
+        ("beta-strong", "beta beta beta beta beta"),
+        ("shared-weak", "alpha beta"),
+    ] {
+        hub.remember(RememberRequest::new(text, "ops").doc_id(id).confirm(true))
+            .unwrap();
+    }
+    let options = EvidenceOptions::new(10_000)
+        .top_k(1)
+        .include_passages(false)
+        .include_episodes(false)
+        .include_graph(false);
+    let variants = vec!["beta".to_string()];
+    let estimated = hub
+        .recall_evidence_with_query_variants("alpha", &variants, &options)
+        .unwrap();
+    assert_eq!(estimated.items.len(), 1);
+    assert_eq!(
+        estimated.candidates_considered, 2,
+        "one candidate from each variant"
+    );
+    assert_eq!(
+        estimated.omitted_by_limit, 1,
+        "two distinct finalists, one selected"
+    );
+    let winner = estimated.items[0].text.clone();
+
+    let mut seen = Vec::new();
+    let measured = hub
+        .recall_evidence_with_query_variants_and_token_counter(
+            "alpha",
+            &variants,
+            &options,
+            |text| {
+                seen.push(text.to_string());
+                if text == winner {
+                    Ok(text.chars().count())
+                } else {
+                    Err(MemoryError::InvalidInput(
+                        "final top-k loser must not be tokenized".into(),
+                    ))
+                }
+            },
+        )
+        .unwrap();
+    assert_eq!(measured.items.len(), 1);
+    assert_eq!(measured.items[0].text, winner);
+    assert_eq!(seen, vec![winner.clone()]);
+    assert_eq!(measured.items[0].token_estimate, winner.chars().count());
+    assert_eq!(
+        measured.candidates_considered,
+        estimated.candidates_considered
+    );
+    assert_eq!(measured.omitted_by_limit, estimated.omitted_by_limit);
+    assert_eq!(measured.omitted_duplicates, estimated.omitted_duplicates);
+    assert_eq!(measured.omitted_by_budget, estimated.omitted_by_budget);
+
+    // When both finalists fit, both receive real counts rather than the local
+    // collection placeholders.
+    let generous = options.clone().top_k(2);
+    let mut counted_texts = Vec::new();
+    let both = hub
+        .recall_evidence_with_query_variants_and_token_counter(
+            "alpha",
+            &variants,
+            &generous,
+            |text| {
+                counted_texts.push(text.to_string());
+                Ok(text.chars().count())
+            },
+        )
+        .unwrap();
+    assert_eq!(both.items.len(), 2);
+    for item in &both.items {
+        assert_eq!(item.token_estimate, item.text.chars().count());
+    }
+    assert_eq!(counted_texts.len(), 2);
+    assert!(counted_texts
+        .iter()
+        .all(|text| both.items.iter().any(|item| &item.text == text)));
+}

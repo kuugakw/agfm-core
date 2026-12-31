@@ -36,8 +36,11 @@
   `--max-scan-bytes` / `--max-records`。报告新增 `bytes_read / examined_lines / scan_complete / incomplete_reason`；预算截断时
   CLI 退出 2，命中仅是已扫描前缀，截开的半行不误报损坏。`limit` 仍只限制输出；不是持久索引，线协议不变。
 - 多查询融合补上真实 tokenizer 计数：新增 `recall_evidence_with_query_variants_and_token_counter` 及 `MemorySession` 同名方法。
-  每个不同查询仍独立取原 `top_k`，所有候选的 `token_estimate`、去重后的 `used_tokens` 与预算判定都由宿主回调给出；同一正文
-  跨查询只计数一次，非空零值按 1 处理，回调错误终止整次回忆而不退回估算。CLI 与线协议 v10 不新增计数器回调，仍用默认估算。
+  每个不同查询仍独立取原 `top_k`，入选候选的 `token_estimate`、去重后的 `used_tokens` 与预算判定由宿主回调给出；同一正文
+  跨最终候选组只计数一次，非空零值按 1 处理，被计数项回调错误终止整次回忆而不退回估算。CLI 与线协议 v10 不新增回调。
+- 精确计数改为按需调用：单查询先评分、去重并检查 `top_k`，只为仍可能装入预算的候选调用宿主 tokenizer；融合的各变体收集
+  改用本地占位计数，最终合并、排序、去掉 `top_k` 之外的候选后才调用。被最终 `top_k` 或同组重复排除的正文不再计数；超预算
+  候选和同一正文的多个最终组仍按原契约计数／缓存一次，选择、省略统计与错误传播规则不变。新增两项调用次数回归测试。
 - 新增独立的 Basalt 宿主协作脚本 `scripts/erase-with-basalt.mjs` 与真实探针 `scripts/basalt-host-erase-probe.mjs`。只有显式
   `--i-own-engine`、暂停流量且唯一 loaded 模型才执行 Core erase → clear → unload → 可选 reload，并核对控制面 loaded 状态。
   破坏性动作前在 workspace 外持久写入意图，按已确认阶段推进；`--guard` 对 pending／损坏状态失败关闭，`--resume` 幂等恢复并

@@ -197,8 +197,10 @@ ASCII 字母串约 3 字符/token，数字、标点和符号分别计入），�
 标签 / JSON 包装、系统提示和输出，结果是确定性贪心，不是背包最优、不会调用模型或写盘；不生成摘要、不改知识、不按历史命中强化。
 
 Rust 宿主有真实计数器时，可调用 `MemoryHub::recall_evidence_with_token_counter(query, options, counter)`，受限会话使用同名的
-`MemorySession` 方法。`counter(&str) -> Result<usize>` 接收每个候选的最终正文并返回其 token 数，选中的 `token_estimate` 与
-`used_tokens` 都使用同一结果；非空正文返回 0 按 1 处理，返回错误会终止整次回忆而不降级成估算或返回半包。计数器只覆盖正文，
+`MemorySession` 方法。候选先按分数、来源、稳定引用排序；被已选中的同组重复或 `top_k` 已满排除的项不会调用计数器，只有仍需
+判断是否装入预算的候选才把最终正文交给 `counter(&str) -> Result<usize>`。超预算被跳过的项已经调用过（否则无法知道它放不放得下），
+所以调用数可能大于最终条数。选中的 `token_estimate` 与 `used_tokens` 都使用同一结果；非空正文返回 0 按 1 处理，被计数候选返回
+错误会终止整次回忆而不降级成估算或返回半包。计数器只覆盖正文，
 宿主仍须为模板、引用、分隔符和输出留出余量；逐条计数之和也不保证等于拼接后整段提示的精确 BPE token 数。该接口只在 Rust API
 提供，CLI `evidence --token-budget` 与线协议 v10 仍使用默认估算；本地 Basalt 实测见
 [真实模型闭环观测](../benchmarks/README.md#本地-token-预算与同义召回反例2026-12-31)。
@@ -218,8 +220,11 @@ ID 的箭头。名称、类型和备注按 JSON 字符串转义，避免嵌入�
 跨查询重复次数，其余省略计数来自最后一次预算／条数选择；保证使用量不超预算。它是确定性融合，不生成查询也不调用模型。
 注意每个变体本身仍受原 `top_k` 限制，因此融合不会枚举所有可能候选；默认融合入口使用估算。Rust 宿主需要真实计数时用
 `MemoryHub::recall_evidence_with_query_variants_and_token_counter(query, &variants, &options, counter)`，受限会话同名。
-每个不同查询仍独立取原 `top_k`，但候选的 `token_estimate`、去重后入选的 `used_tokens` 与最终预算判定都来自同一计数器；
-同一正文在多个变体中只计数一次，非空正文返回 0 按 1 处理，任一计数错误立即终止整次融合而不退回估算或返回半包。
+每个不同查询仍独立取原 `top_k`，收集阶段只用本地占位计数，不调用宿主计数器；跨查询去重、比较最高分并排序后，只有未被最终
+`top_k` 排除且仍需做预算判定的候选才调用 `counter`。超预算候选仍须计数；最终被跳过的重复项、排名在 `top_k` 之后的项不计数。
+入选候选的 `token_estimate`、`used_tokens` 与最终预算判定来自该计数器，同一正文对应多个不同最终候选组时只计数一次。非空正文
+返回 0 按 1 处理，任一被计数项返回错误立即终止整次融合而不退回估算或返回半包。调用数减少不改变 `candidates_considered`、
+`omitted_duplicates`、`omitted_by_limit`、`omitted_by_budget`，它们仍按候选位置而不是回调次数统计。
 它只计正文，模板、引用、图解释、系统提示与输出仍须另留；CLI `--query-variant` 与线协议 v10 没有回调，继续用保守估算。
 
 `EvidencePack` 回显预算、用量、权重与 `omitted_by_budget / omitted_by_limit / omitted_duplicates`；它们与入选条数相加等于候选数。

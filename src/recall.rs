@@ -519,6 +519,7 @@ pub(crate) fn recall_evidence_scoped(
 ///
 /// 计数错误原样返回；非空正文返回 0 会被按 1 处理，避免计数器故障使证据免费。
 /// 计数器只看到证据正文，引用、标签、分隔符和系统提示的 token 由宿主另留余量。
+/// 候选先评分排序；被同组重复或 `top_k` 已满排除的项不计数，只有仍需进行预算判定的项才调用计数器。
 pub(crate) fn recall_evidence_with_token_counter_scoped<F>(
     hub: &MemoryHub,
     query: &str,
@@ -687,18 +688,8 @@ where
     }
 
     candidates.retain(|candidate| candidate.trust >= options.min_trust);
-    let mut counted_candidates = Vec::with_capacity(candidates.len());
-    for candidate in candidates {
-        let token_count = if candidate.text.is_empty() {
-            0
-        } else {
-            token_counter(&candidate.text)?.max(1)
-        };
-        counted_candidates.push((candidate, token_count));
-    }
-
     let mut max_raw = std::collections::HashMap::new();
-    for (candidate, _) in &counted_candidates {
+    for candidate in &candidates {
         if candidate.raw_relevance > 0.0 && candidate.raw_relevance.is_finite() {
             max_raw
                 .entry(kind_priority(candidate.kind))
@@ -711,9 +702,9 @@ where
         }
     }
     let weight_total = options.weights.total();
-    let mut scored: Vec<(EvidenceItem, Candidate)> = counted_candidates
+    let mut scored: Vec<(EvidenceItem, Candidate)> = candidates
         .into_iter()
-        .filter_map(|(candidate, token_count)| {
+        .filter_map(|candidate| {
             if !(candidate.raw_relevance > 0.0 && candidate.raw_relevance.is_finite()) {
                 return None;
             }
@@ -773,7 +764,10 @@ where
                 kind: candidate.kind,
                 text: candidate.text.clone(),
                 citation: candidate.citation.clone(),
-                token_estimate: token_count,
+                // Counting is deferred until the sorted candidate is still
+                // eligible after duplicate / top-k checks. Budget failures
+                // still need a real count to know whether they fit.
+                token_estimate: 0,
                 score,
                 reasons,
                 matched_concepts: candidate.matched_concepts.clone(),
@@ -801,7 +795,7 @@ where
     let mut used_tokens = 0usize;
     let mut selected_groups: BTreeSet<(&'static str, String)> = BTreeSet::new();
     let mut items = Vec::new();
-    for (item, candidate) in scored {
+    for (mut item, candidate) in scored {
         let (group_kind, group_id) = candidate.group_key();
         let group = (group_kind, group_id.to_string());
         if selected_groups.contains(&group) {
@@ -812,6 +806,11 @@ where
             omitted_by_limit += 1;
             continue;
         }
+        item.token_estimate = if item.text.is_empty() {
+            0
+        } else {
+            token_counter(&item.text)?.max(1)
+        };
         if item.token_estimate > options.token_budget.saturating_sub(used_tokens) {
             omitted_by_budget += 1;
             continue;
@@ -898,7 +897,9 @@ where
 
     // Collect each variant's top-k without letting one variant's large item
     // consume the shared budget first. Fusion below performs the only budget
-    // selection, against the caller's original options.
+    // selection, against the caller's original options. The placeholder counts
+    // are local and never authoritative: only candidates still eligible during
+    // the final merge reach the host's tokenizer.
     let mut collect_options = options.clone();
     collect_options.token_budget = usize::MAX;
     let mut cached_counts: std::collections::HashMap<String, usize> =
@@ -911,14 +912,7 @@ where
             variant_query,
             &collect_options,
             readable,
-            |text| {
-                if let Some(count) = cached_counts.get(text) {
-                    return Ok(*count);
-                }
-                let count = token_counter(text)?;
-                cached_counts.insert(text.to_string(), count);
-                Ok(count)
-            },
+            |_| Ok(0),
         )?;
         occurrences += pack.items.len();
         for item in pack.items {
@@ -957,11 +951,20 @@ where
     let mut omitted_by_budget = 0usize;
     let mut omitted_by_limit = 0usize;
     let mut items = Vec::new();
-    for (item, _) in ranked {
+    for (mut item, _) in ranked {
         if items.len() >= options.top_k {
             omitted_by_limit += 1;
             continue;
         }
+        item.token_estimate = if item.text.is_empty() {
+            0
+        } else if let Some(count) = cached_counts.get(&item.text) {
+            *count
+        } else {
+            let count = token_counter(&item.text)?.max(1);
+            cached_counts.insert(item.text.clone(), count);
+            count
+        };
         if item.token_estimate > options.token_budget.saturating_sub(used_tokens) {
             omitted_by_budget += 1;
             continue;
@@ -996,8 +999,9 @@ impl MemoryHub {
 
     /// 使用宿主提供的真实 tokenizer 逐条计数，再按同一确定性规则装入预算。
     ///
-    /// `token_counter(text)` 只接收最终会被注入的候选正文，返回错误时整个回忆失败且
-    /// 不返回半成品。它不是 Core 的模型调用：计数器可以是本地 `/tokenize` 的缓存、
+    /// 候选先评分排序，再按去重和 `top_k` 遍历。`token_counter(text)` 只接收仍需判断是否装入预算的
+    /// 候选正文：被同组重复或 `top_k` 已满排除的项不调用；超预算被跳过的项已经计数，因为必须知道它是否放得下。
+    /// 被计数项返回错误时整个回忆失败且不返回半成品。它不是 Core 的模型调用：计数器可以是本地 `/tokenize` 的缓存、
     /// 模型 tokenizer 库或宿主自己的精确实现。仅正文计入预算；条目标签、引用、分隔符、
     /// 系统提示和输出 token 仍须宿主预留。不同条目拼接后可能有 BPE 边界合并，严格保证
     /// 整段渲染提示不超窗时，宿主还应给拼接边界留少量余量。
@@ -1034,10 +1038,11 @@ impl MemoryHub {
 
     /// 用宿主真实 tokenizer 计数并融合原始查询与多个查询变体。
     ///
-    /// 每个不同查询仍独立取原 `top_k`，跨查询按文档／Episode 去重并保留最高总分，最终只按原始
-    /// [`EvidenceOptions::token_budget`] 装入一次。所有候选正文的 `token_estimate`、入选后的
-    /// `used_tokens` 和预算判定都来自 `token_counter`；非空正文返回 0 仍按 1 处理。
-    /// 同一正文在多个查询中出现只计数一次。任一计数错误立即返回该错误，不会退回估算、调用模型或返回半包。
+    /// 每个不同查询仍独立取原 `top_k`，跨查询按文档／Episode 去重、保留最高总分并排序，最后只按原始
+    /// [`EvidenceOptions::token_budget`] 装入一次。各查询收集阶段只用本地占位计数，不调用宿主计数器；
+    /// 最终排序后，被 `top_k` 排除的候选不计数，仍需预算判定的候选才调用 `token_counter`，其返回值决定
+    /// `token_estimate`、入选后的 `used_tokens` 和是否超预算。非空正文返回 0 仍按 1 处理。
+    /// 同一正文对应多个不同最终候选组时只计数一次；被计数项返回错误立即终止，不会退回估算、调用模型或返回半包。
     /// 仅正文计入预算；引用、标签、关系解释、系统提示和输出 token 仍须宿主另留余量。
     /// 查询生成不是本方法职责，空变体与重复变体的处理同 [`Self::recall_evidence_with_query_variants`]。
     pub fn recall_evidence_with_query_variants_and_token_counter<F>(
