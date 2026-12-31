@@ -190,9 +190,11 @@ agfm erase DOC_ID                                                      # 0.11.0 
   未知残留需宿主清除后再运行。不控制 workspace 外的备份 / 导出 / 系统日志。详见[擦除边界](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
 若原知识曾被送入 Basalt 模型，Core `erase` 不会清模型 KV。可选宿主脚本 `scripts/erase-with-basalt.mjs --workspace DIR --doc-id ID
---i-own-engine [--reload]` 在调用方已暂停全部流量后串行执行 Core erase、Basalt clear、unload，并核对 loaded=false；`--reload`
-重新加载并核对 loaded=true。只清 parked cache 的 `/v1/cache/clear` 不会清除活动 slot／实时 checkpoint，所以脚本不是只调用它。
-这是 Basalt 专用宿主适配器，不是新的 Core CLI 命令、协议能力或对任意引擎的保证；详细权限、退出码与边界见[使用手册](USAGE.md#15-0110-新增时间维护质量与擦除)。
+--i-own-engine [--reload]` 在调用方已暂停全部流量后先把意图写到 workspace 外，再串行执行 Core erase、Basalt clear、unload，
+并核对 loaded=false；`--reload` 重新加载并核对 loaded=true。每阶段确认后才更新状态，成功后删除意图。宿主流量闸在每个请求前
+调用同一脚本的 `--guard [--state-file FILE]`，只有退出 0 才放行；pending／不可读状态退出 2。失败后用 `--resume` 继续，`--status`
+只读查看。只清 parked cache 的 `/v1/cache/clear` 不会清除活动 slot／实时 checkpoint，所以脚本不是只调用它。这是 Basalt 专用
+宿主适配器，不是新的 Core CLI 命令、协议能力或对任意引擎的保证；详细权限、退出码与边界见[使用手册](USAGE.md#15-0110-新增时间维护质量与擦除)。
 
 ## 检查点与分支
 

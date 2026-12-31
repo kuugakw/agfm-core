@@ -31,7 +31,10 @@ const base = (options['basalt-base'] ?? 'http://127.0.0.1:8080').replace(/\/+$/,
 const model = options.model ?? 'qwen4';
 const agfm = path.resolve(options.agfm ?? (process.platform === 'win32' ? 'target/debug/agfm.exe' : 'target/debug/agfm'));
 const timeoutMs = Number(options['timeout-ms'] ?? 240000);
-const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'agfm-host-erase-'));
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agfm-host-erase-'));
+const workspace = path.join(tempRoot, 'workspace');
+fs.mkdirSync(workspace);
+const stateFile = `${workspace}.agfm-host-erase.json`;
 const secret = 'VERBENA-HOST-7319';
 const docId = 'host-erase-doc';
 
@@ -122,7 +125,7 @@ try {
   const child = spawnSync(process.execPath, [
     path.join(here, 'erase-with-basalt.mjs'),
     '--workspace', workspace, '--doc-id', docId, '--basalt-base', base, '--model', model,
-    '--agfm', agfm, '--i-own-engine', '--reload', '--timeout-ms', String(timeoutMs),
+    '--agfm', agfm, '--state-file', stateFile, '--i-own-engine', '--reload', '--timeout-ms', String(timeoutMs),
   ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   let coordinated = null;
   try { coordinated = JSON.parse(child.stdout); } catch { /* reported below */ }
@@ -135,6 +138,15 @@ try {
     coordinated?.engine?.unloadConfirmed === true && coordinated?.engine?.reloadConfirmed === true
     && coordinated?.engine?.statusAfterUnload?.json?.loaded === false
     && coordinated?.engine?.statusAfter?.json?.loaded === true;
+  const guard = spawnSync(process.execPath, [
+    path.join(here, 'erase-with-basalt.mjs'), '--guard', '--state-file', stateFile,
+  ], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+  let guardReport = null;
+  try { guardReport = JSON.parse(guard.stdout); } catch { /* checked below */ }
+  report.guardAfterRun = { exitCode: guard.status, report: guardReport, stderr: guard.stderr.trim() };
+  report.checks.guardReopensOnlyAfterConfirmedCompletion = guard.status === 0
+    && guardReport?.guard?.allowTraffic === true && !fs.existsSync(stateFile)
+    && coordinated?.stateCleared === true;
 
   const docs = cli(['--json', 'knowledge', 'list']).json;
   const files = [];
@@ -172,7 +184,7 @@ try {
     fs.mkdirSync(path.dirname(path.resolve(options.out)), { recursive: true });
     fs.writeFileSync(path.resolve(options.out), `${JSON.stringify(report, null, 2)}\n`);
   }
-  if (!options.keepWorkspace) fs.rmSync(workspace, { recursive: true, force: true });
+  if (!options.keepWorkspace) fs.rmSync(tempRoot, { recursive: true, force: true });
 }
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 process.exitCode = exitCode;

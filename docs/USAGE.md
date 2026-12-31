@@ -341,11 +341,18 @@ min_score=.05，可按关系类型过滤），每个结果带分数、`hops` 与
   保护性清除快照 / 检查点 / 日志 / Episode / 图等，最后给 `residual_files` 与 `verified_clean`，不假装清掉 workspace 外数据。见[擦除边界](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
 Core 仍不能控制任意模型引擎。对 Basalt 0.12 的已验证宿主协作在 `scripts/erase-with-basalt.mjs`：调用方先暂停全部引擎流量并用
-`--i-own-engine` 确认独占、引擎只有一个 loaded 模型；脚本确认该前提后执行 Core `erase`、Basalt `POST /v1/cache/clear`、
-`POST /v1/unload`，并核对控制面报告 `loaded=false`；传 `--reload` 时再 `POST /v1/load` 并核对重新 loaded。**单独 clear 不够**：
+`--i-own-engine` 确认独占、引擎只有一个 loaded 模型；脚本确认该前提后，**先在 workspace 外**原子写入待处理意图（默认
+`<workspace>.agfm-host-erase.json`，可用 `--state-file` 指定），再执行 Core `erase`、Basalt `POST /v1/cache/clear`、
+`POST /v1/unload`，并核对控制面报告 `loaded=false`；传 `--reload` 时再 `POST /v1/load` 并核对重新 loaded。每推进一个阶段才持久
+更新意图，全部确认并清除模型状态后才删除意图并允许放行。**单独 clear 不够**：
 Basalt 文档和实测都表明它只清 parked conversation cache，活动 slot 的 KV 与实时 checkpoints 保留；本机 clear 后继续对话仍
 `reused=134` 且复述了合成口令，确认 unload 后重载的引擎对同一问题 `reused=0` 并答“不知道”。卸载后不自动恢复服务；不加
 `--reload` 就保持 unloaded。Core 与引擎不是一个事务，失败须继续持闸和重试，不能把 `ErasureReport.verified_clean` 当引擎遗忘证明。
+宿主流量闸必须在每个推理请求前运行 `node scripts/erase-with-basalt.mjs --guard [--state-file FILE]`：没有待处理意图才退出 0；
+存在 pending 或意图不可读／损坏都退出 2，必须拒绝流量。`--status` 只查看；`--resume [--state-file FILE]` 从最后确认阶段继续，
+不会重复已持久确认的 Core／clear／unload，并能从 loaded 状态识别“操作已成功但响应丢了”的 unload 或 reload。默认状态文件删除不
+可恢复地丢失放行证据；`--guard` 只检查这个文件，不知道被绕过闸门的客户端。宿主必须把 guard 真正接到推理入口，并在失败时继续
+持闸。进程崩溃后恢复有故障注入测试，未声称断电／文件系统丢失元数据的保证。
 该适配器只针对被测 Basalt endpoint、模型与服务；`models[].created` 重载后不变，不是新引擎 ID，控制面确认也不等于对显存或硬件
 做过取证清零。其它引擎、副本、备份、系统日志与 trace 仍由各自宿主治理。实测见[宿主引擎擦除](../benchmarks/README.md#宿主引擎缓存与-core-擦除协作2026-12-31)。
 

@@ -367,16 +367,25 @@ Core 的擦除测试已经证明知识、引用、快照、staging 等持久副�
 2. **只调用 Basalt `POST /v1/cache/clear` 返回 200**，删除了 1 个 parked conversation、126 MiB RAM；但文档说明活动 slot 和
    实时 checkpoints 不清。随后续问的实际 `/metrics` 显示 `reused=134`，模型仍答出 `VERBENA-HOST-7319`。
 3. 宿主脚本 `scripts/erase-with-basalt.mjs` 在显式 `--i-own-engine`（调用方先暂停全部流量）下依次执行 Core `erase`、
-   Basalt clear、unload、load。控制面确认 unload 后 `loaded=false`、重载后 loaded=true；Core 报告 `verified_clean=true`，
-   工作区 4 个余留文件无该口令。重载后不带证据的同一问题 `reused=0`，模型答“不知道”。
+   Basalt clear、unload、load；破坏性动作前先把待处理意图写到 workspace 外。控制面确认 unload 后 `loaded=false`、重载后
+   loaded=true；Core 报告 `verified_clean=true`，工作区 4 个余留文件无该口令。重载后不带证据的同一问题 `reused=0`，模型答
+   “不知道”。完成后意图被删除，`--guard` 才退出 0 并允许恢复流量。
 
-`scripts/basalt-host-erase-probe.mjs` 的九项检查最终全为 true，包括 `clearAloneLeftActivePrefixReused=true`、
-`coreEraseClean=true`、`engineUnloadAndReloadConfirmedByControlPlane=true` 与 `freshEngineDoesNotKnowErasedSecret=true`。
+`scripts/basalt-host-erase-probe.mjs` 的十项检查最终全为 true，包括 `clearAloneLeftActivePrefixReused=true`、
+`coreEraseClean=true`、`engineUnloadAndReloadConfirmedByControlPlane=true`、`guardReopensOnlyAfterConfirmedCompletion=true`
+与 `freshEngineDoesNotKnowErasedSecret=true`。
 这不是把 Core 的 `verified_clean` 改成“所有模型已遗忘”：适配器是可选 Basalt 专用宿主协作，必须独占引擎且只有唯一 loaded
-模型；clear 与 unload 不是跨资源事务，卸载后默认保持不可用，`--reload` 才恢复服务，失败必须继续持闸并重试。`models[].created`
+模型；clear 与 unload 不是跨资源事务，意图记录的是宿主协作阶段，不是两边原子提交。卸载后默认保持不可用，`--reload` 才恢复
+服务，失败必须继续持闸并用 `--resume` 重试。`models[].created`
 重载后仍不变（报告保留 `modelMetadataTimestampWasStatic=true`），所以它是静态元数据，不是新引擎 ID；证据是控制面的
 unloaded→loaded 确认和重载后实际 `reused=0`。这是控制面验证，不是对显存／交换页／硬件的取证清零，也不覆盖其它副本、其它
 引擎、备份、系统日志或 trace。Core 仍未内建任何模型引擎依赖。
+
+真模型探针验证的是完成流程和完成后 guard 放行。失败恢复另由 `node --test tests/js/host-erase-intent.test.mjs` 的八项本地
+HTTP mock 测试覆盖：缺所有权／多 loaded 模型在写意图前拒绝；Core 失败保持 prepared；clear 失败停在 core_erased；unload
+成功但回复丢失从 status 认出已卸载；reload 失败保持 guard；load 成功但回复丢失不重复加载；损坏或未知阶段状态失败关闭；
+成功后删除意图并放行。测试检查真实磁盘状态文件、真实子进程 CLI guard 退出码和 mock 引擎调用次数。它没有在真 qwen4 上主动
+杀进程，也不声称验证 Windows 断电后的目录元数据持久性；默认状态文件若被删除，guard 只能把“没有意图”当作无 pending。
 
 估算变保守也会改变活动窗口的淘汰时机。用新二进制复跑原有的真实 qwen4 续聊验收，
 [`basalt-qwen4-continuation-after-token-fix.json`](results/basalt-qwen4-continuation-after-token-fix.json) 的 14 项检查全部通过：
@@ -406,7 +415,7 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 | token 估算、预算超支与同义词零召回反例 | [before](results/basalt-qwen4-gaps-before.json)、[after](results/basalt-qwen4-gaps-after.json) | 真实 Basalt-Ada Qwen4；估算与宿主扩展＋融合路径已验；默认单查询仍词面 |
 | 图关联证据的名称、方向、权重、备注回读 | [after 的 graphReadabilityProbe](results/basalt-qwen4-gaps-after.json) | 真实 qwen4；旧机器 ID 提示拒答，新 `--prompt` 答对 |
 | 原始 staging／archival 的只读搜索、引用与显式重注 | [after 的 rawHistoryRecoveryProbe](results/basalt-qwen4-gaps-after.json) | 真实 qwen4 与磁盘；不给记录不知道，给回找原文后答对 |
-| Core erase 与 Basalt 引擎 clear／unload／reload 的宿主协作 | [basalt-host-erase-after](results/basalt-host-erase-after.json) | 真实 qwen4、真实引擎进程控制面；clear 单独不足，unload/reload 后前缀不复用 |
+| Core erase 与 Basalt 引擎 clear／unload／reload、durable intent／guard／resume | [basalt-host-erase-after](results/basalt-host-erase-after.json)、`node --test tests/js/host-erase-intent.test.mjs` | 真实 qwen4 与磁盘验证成功路径和 guard；八项 HTTP mock 故障注入验失败恢复，不声称断电保证 |
 | 有界窗口、自动淘汰、staging / archival、清空快照、恢复与续聊 | [continuation](results/qwen4-2.000bpw-continuation.json) | 真实 qwen4 |
 | 冲突确认、检查点分支、定向擦除、图关联、Episode 使用 / 撤回 | [features](results/qwen4-2.000bpw-features.json) | 真实 qwen4 |
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |

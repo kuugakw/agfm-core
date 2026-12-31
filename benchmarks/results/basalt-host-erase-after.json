@@ -1,6 +1,6 @@
 {
   "schema": "agfm-basalt-host-erase-probe-v1",
-  "createdAt": "2026-12-31T11:48:12.005Z",
+  "createdAt": "2026-12-31T12:04:43.156Z",
   "base": "http://127.0.0.1:8080",
   "model": "qwen4",
   "secret": "VERBENA-HOST-7319",
@@ -10,6 +10,7 @@
     "clearAloneLeftActivePrefixReused": true,
     "coreEraseClean": true,
     "engineUnloadAndReloadConfirmedByControlPlane": true,
+    "guardReopensOnlyAfterConfirmedCompletion": true,
     "workspaceHasNoDocumentOrSecretBytes": true,
     "freshEngineDidNotReuseOldPrefix": true,
     "freshEngineDoesNotKnowErasedSecret": true,
@@ -18,23 +19,23 @@
   "rememberStatus": "created",
   "prime": {
     "answer": "VERBENA-HOST-7319",
-    "ms": 871,
+    "ms": 445,
     "usage": {
       "prompt_tokens": 124,
       "completion_tokens": 11,
       "total_tokens": 135,
       "prompt_tokens_details": {
-        "cached_tokens": 0
+        "cached_tokens": 119
       },
       "completion_tokens_details": {
         "reasoning_tokens": 0
       }
     },
     "metrics": {
-      "id": "r_0381",
+      "id": "r_0387",
       "prompt_tokens": 124,
-      "reused": 0,
-      "hit_rate": 0.408,
+      "reused": 119,
+      "hit_rate": 0.652,
       "output_tokens": 11
     }
   },
@@ -61,7 +62,7 @@
   },
   "continuation": {
     "answer": "VERBENA-HOST-7319",
-    "ms": 265,
+    "ms": 187,
     "usage": {
       "prompt_tokens": 154,
       "completion_tokens": 11,
@@ -74,10 +75,10 @@
       }
     },
     "metrics": {
-      "id": "r_0382",
+      "id": "r_0388",
       "prompt_tokens": 154,
       "reused": 134,
-      "hit_rate": 0.585,
+      "hit_rate": 0.731,
       "output_tokens": 11
     }
   },
@@ -85,11 +86,17 @@
     "exitCode": 0,
     "report": {
       "schema": "agfm-host-engine-erase-v1",
-      "startedAt": "2026-12-31T11:48:13.331Z",
+      "startedAt": "2026-12-31T12:04:43.967Z",
+      "resumed": false,
+      "attemptId": "b0a46db3-7147-4a9d-8171-2cf8f3ca8e18",
+      "stateFile": "C:\\Users\\29149\\AppData\\Local\\Temp\\agfm-host-erase-j0aUgb\\workspace.agfm-host-erase.json",
+      "phase": "unloaded",
+      "stateCleared": true,
       "hostAssumptions": {
         "callerStoppedAllEngineTraffic": true,
         "callerConfirmedExclusiveOwnership": true,
-        "noCrossResourceTransaction": "Core 持久化擦除与引擎内存清理不是一个原子事务；调用方必须持闸，失败时保持暂停再重试或重启。"
+        "callerChecksGuardBeforeResumingTraffic": true,
+        "noCrossResourceTransaction": "契约不是原子事务：意图先于 Core erase 落盘，guard 只在不恢复流量或状态文件缺失时放行 pending；完成并清除状态后才可恢复。"
       },
       "core": {
         "exitCode": 0,
@@ -173,7 +180,7 @@
               "stream_buffered": false
             },
             "started": 1798711566,
-            "uptime_s": 6130,
+            "uptime_s": 7120,
             "cache_max_tokens": 131072,
             "context": {
               "native": 131072,
@@ -199,27 +206,27 @@
               "error": null
             },
             "activity": {
-              "requests": 382,
+              "requests": 388,
               "in_flight": 0,
-              "last_request_at": 1798717693
+              "last_request_at": 1798718683
             },
             "last_timings": {
               "cache_n": 134,
               "prompt_n": 20,
-              "prompt_ms": 98.7,
-              "prompt_per_token_ms": 4.935,
-              "prompt_per_second": 202.6,
+              "prompt_ms": 82.8,
+              "prompt_per_token_ms": 4.14,
+              "prompt_per_second": 241.5,
               "predicted_n": 11,
-              "predicted_ms": 120,
-              "predicted_per_token_ms": 10.909,
-              "predicted_per_second": 91.7,
-              "read_ms": 98.5,
-              "read_per_second": 203,
+              "predicted_ms": 64.7,
+              "predicted_per_token_ms": 5.882,
+              "predicted_per_second": 170,
+              "read_ms": 82.5,
+              "read_per_second": 242.4,
               "decode_windows": 2,
               "decode_window_tokens": 11,
               "draft_n": 14,
               "draft_n_accepted": 11,
-              "at": 1798717693
+              "at": 1798718683
             },
             "vram": {
               "elastic": false,
@@ -228,23 +235,23 @@
               "error": null
             },
             "machine": {
-              "at": 1798717696,
+              "at": 1798718686,
               "gpu": {
                 "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
                 "used_mib": 3165,
                 "total_mib": 8188,
-                "util_pct": 1,
+                "util_pct": 0,
                 "temp_c": 37,
-                "power_w": 14.144
+                "power_w": 17.026
               },
               "ram": {
-                "used_gib": 14.7,
+                "used_gib": 14,
                 "total_gib": 31.7
               }
             },
             "engine": "0.12.0"
           },
-          "text": "{\"status\": \"unloaded\", \"service\": \"basalt\", \"model\": \"qwen4\", \"loaded\": false, \"loading\": false, \"load\": null, \"asleep\": false, \"auto_load\": true, \"external_sleep\": false, \"structured_output\": {\"formats\": [\"json_object\", \"json_schema\"], \"method\": \"grammar\", \"constrained_decoding\": true, \"stream_buffered\": false}, \"started\": 1798711566, \"uptime_s\": 6130, \"cache_max_tokens\": 131072, \"context\": {\"native\": 131072, \"max_positions\": 131072, \"elastic_kv_ceiling\": 131072}, \"concurrency\": {\"serving\": 1, \"requested\": 1, \"running\": 0, \"queued\": 0, \"preempted\": 0, \"preemptions\": 0}, \"dialects\": [\"/v1/chat/completions\", \"/v1/messages\", \"/v1/responses\"], \"vision\": {\"enabled\": false, \"available\": false, \"error\": null}, \"activity\": {\"requests\": 382, \"in_flight\": 0, \"last_request_at\": 1798717693}, \"last_timings\": {\"cache_n\": 134, \"prompt_n\": 20, \"prompt_ms\": 98.7, \"prompt_per_token_ms\": 4.935, \"prompt_per_second\": 202.6, \"predicted_n\": 11, \"predicted_ms\": 120.0, \"predicted_per_token_ms\": 10.909, \"predicted_per_second\": 91.7, \"read_ms\": 98.5, \"read_per_second\": 203.0, \"decode_windows\": 2, \"decode_window_tokens\": 11, \"draft_n\": 14, \"draft_n_accepted\": 11, \"at\": 1798717693}, \"vram\": {\"elastic\": false, \"pending\": null, \"applied\": null, \"error\": null}, \"machine\": {\"at\": 1798717696, \"gpu\": {\"name\": \"NVIDIA GeForce RTX 4060 Laptop GPU\", \"used_mib\": 3165.0, \"total_mib\": 8188.0, \"util_pct\": 1, \"temp_c\": 37, \"power_w\": 14.144}, \"ram\": {\"used_gib\": 14.7, \"total_gib\": 31.7}}, \"engine\": \"0.12.0\"}"
+          "text": "{\"status\": \"unloaded\", \"service\": \"basalt\", \"model\": \"qwen4\", \"loaded\": false, \"loading\": false, \"load\": null, \"asleep\": false, \"auto_load\": true, \"external_sleep\": false, \"structured_output\": {\"formats\": [\"json_object\", \"json_schema\"], \"method\": \"grammar\", \"constrained_decoding\": true, \"stream_buffered\": false}, \"started\": 1798711566, \"uptime_s\": 7120, \"cache_max_tokens\": 131072, \"context\": {\"native\": 131072, \"max_positions\": 131072, \"elastic_kv_ceiling\": 131072}, \"concurrency\": {\"serving\": 1, \"requested\": 1, \"running\": 0, \"queued\": 0, \"preempted\": 0, \"preemptions\": 0}, \"dialects\": [\"/v1/chat/completions\", \"/v1/messages\", \"/v1/responses\"], \"vision\": {\"enabled\": false, \"available\": false, \"error\": null}, \"activity\": {\"requests\": 388, \"in_flight\": 0, \"last_request_at\": 1798718683}, \"last_timings\": {\"cache_n\": 134, \"prompt_n\": 20, \"prompt_ms\": 82.8, \"prompt_per_token_ms\": 4.14, \"prompt_per_second\": 241.5, \"predicted_n\": 11, \"predicted_ms\": 64.7, \"predicted_per_token_ms\": 5.882, \"predicted_per_second\": 170.0, \"read_ms\": 82.5, \"read_per_second\": 242.4, \"decode_windows\": 2, \"decode_window_tokens\": 11, \"draft_n\": 14, \"draft_n_accepted\": 11, \"at\": 1798718683}, \"vram\": {\"elastic\": false, \"pending\": null, \"applied\": null, \"error\": null}, \"machine\": {\"at\": 1798718686, \"gpu\": {\"name\": \"NVIDIA GeForce RTX 4060 Laptop GPU\", \"used_mib\": 3165.0, \"total_mib\": 8188.0, \"util_pct\": 0, \"temp_c\": 37, \"power_w\": 17.026}, \"ram\": {\"used_gib\": 14.0, \"total_gib\": 31.7}}, \"engine\": \"0.12.0\"}"
         },
         "reloadResponse": {
           "status": 200,
@@ -268,7 +275,7 @@
               "stream_buffered": false
             },
             "started": 1798711566,
-            "uptime_s": 6147,
+            "uptime_s": 7138,
             "cache_max_tokens": 131072,
             "context": {
               "native": 131072,
@@ -294,27 +301,27 @@
               "error": null
             },
             "activity": {
-              "requests": 382,
+              "requests": 388,
               "in_flight": 0,
-              "last_request_at": 1798717714
+              "last_request_at": 1798718705
             },
             "last_timings": {
               "cache_n": 134,
               "prompt_n": 20,
-              "prompt_ms": 98.7,
-              "prompt_per_token_ms": 4.935,
-              "prompt_per_second": 202.6,
+              "prompt_ms": 82.8,
+              "prompt_per_token_ms": 4.14,
+              "prompt_per_second": 241.5,
               "predicted_n": 11,
-              "predicted_ms": 120,
-              "predicted_per_token_ms": 10.909,
-              "predicted_per_second": 91.7,
-              "read_ms": 98.5,
-              "read_per_second": 203,
+              "predicted_ms": 64.7,
+              "predicted_per_token_ms": 5.882,
+              "predicted_per_second": 170,
+              "read_ms": 82.5,
+              "read_per_second": 242.4,
               "decode_windows": 2,
               "decode_window_tokens": 11,
               "draft_n": 14,
               "draft_n_accepted": 11,
-              "at": 1798717693
+              "at": 1798718683
             },
             "vram": {
               "elastic": false,
@@ -323,23 +330,23 @@
               "error": null
             },
             "machine": {
-              "at": 1798717714,
+              "at": 1798718705,
               "gpu": {
                 "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
                 "used_mib": 6839,
                 "total_mib": 8188,
-                "util_pct": 77,
-                "temp_c": 54,
-                "power_w": 82.537
+                "util_pct": 89,
+                "temp_c": 50,
+                "power_w": 58.093
               },
               "ram": {
-                "used_gib": 25.9,
+                "used_gib": 25.8,
                 "total_gib": 31.7
               }
             },
             "engine": "0.12.0"
           },
-          "text": "{\"status\": \"loaded\", \"service\": \"basalt\", \"model\": \"qwen4\", \"loaded\": true, \"loading\": false, \"load\": null, \"asleep\": false, \"auto_load\": true, \"external_sleep\": false, \"structured_output\": {\"formats\": [\"json_object\", \"json_schema\"], \"method\": \"grammar\", \"constrained_decoding\": true, \"stream_buffered\": false}, \"started\": 1798711566, \"uptime_s\": 6147, \"cache_max_tokens\": 131072, \"context\": {\"native\": 131072, \"max_positions\": 131072, \"elastic_kv_ceiling\": 131072}, \"concurrency\": {\"serving\": 1, \"requested\": 1, \"running\": 0, \"queued\": 0, \"preempted\": 0, \"preemptions\": 0}, \"dialects\": [\"/v1/chat/completions\", \"/v1/messages\", \"/v1/responses\"], \"vision\": {\"enabled\": false, \"available\": false, \"error\": null}, \"activity\": {\"requests\": 382, \"in_flight\": 0, \"last_request_at\": 1798717714}, \"last_timings\": {\"cache_n\": 134, \"prompt_n\": 20, \"prompt_ms\": 98.7, \"prompt_per_token_ms\": 4.935, \"prompt_per_second\": 202.6, \"predicted_n\": 11, \"predicted_ms\": 120.0, \"predicted_per_token_ms\": 10.909, \"predicted_per_second\": 91.7, \"read_ms\": 98.5, \"read_per_second\": 203.0, \"decode_windows\": 2, \"decode_window_tokens\": 11, \"draft_n\": 14, \"draft_n_accepted\": 11, \"at\": 1798717693}, \"vram\": {\"elastic\": false, \"pending\": null, \"applied\": null, \"error\": null}, \"machine\": {\"at\": 1798717714, \"gpu\": {\"name\": \"NVIDIA GeForce RTX 4060 Laptop GPU\", \"used_mib\": 6839.0, \"total_mib\": 8188.0, \"util_pct\": 77, \"temp_c\": 54, \"power_w\": 82.537}, \"ram\": {\"used_gib\": 25.9, \"total_gib\": 31.7}}, \"engine\": \"0.12.0\"}"
+          "text": "{\"status\": \"loaded\", \"service\": \"basalt\", \"model\": \"qwen4\", \"loaded\": true, \"loading\": false, \"load\": null, \"asleep\": false, \"auto_load\": true, \"external_sleep\": false, \"structured_output\": {\"formats\": [\"json_object\", \"json_schema\"], \"method\": \"grammar\", \"constrained_decoding\": true, \"stream_buffered\": false}, \"started\": 1798711566, \"uptime_s\": 7138, \"cache_max_tokens\": 131072, \"context\": {\"native\": 131072, \"max_positions\": 131072, \"elastic_kv_ceiling\": 131072}, \"concurrency\": {\"serving\": 1, \"requested\": 1, \"running\": 0, \"queued\": 0, \"preempted\": 0, \"preemptions\": 0}, \"dialects\": [\"/v1/chat/completions\", \"/v1/messages\", \"/v1/responses\"], \"vision\": {\"enabled\": false, \"available\": false, \"error\": null}, \"activity\": {\"requests\": 388, \"in_flight\": 0, \"last_request_at\": 1798718705}, \"last_timings\": {\"cache_n\": 134, \"prompt_n\": 20, \"prompt_ms\": 82.8, \"prompt_per_token_ms\": 4.14, \"prompt_per_second\": 241.5, \"predicted_n\": 11, \"predicted_ms\": 64.7, \"predicted_per_token_ms\": 5.882, \"predicted_per_second\": 170.0, \"read_ms\": 82.5, \"read_per_second\": 242.4, \"decode_windows\": 2, \"decode_window_tokens\": 11, \"draft_n\": 14, \"draft_n_accepted\": 11, \"at\": 1798718683}, \"vram\": {\"elastic\": false, \"pending\": null, \"applied\": null, \"error\": null}, \"machine\": {\"at\": 1798718705, \"gpu\": {\"name\": \"NVIDIA GeForce RTX 4060 Laptop GPU\", \"used_mib\": 6839.0, \"total_mib\": 8188.0, \"util_pct\": 89, \"temp_c\": 50, \"power_w\": 58.093}, \"ram\": {\"used_gib\": 25.8, \"total_gib\": 31.7}}, \"engine\": \"0.12.0\"}"
         },
         "statusAfter": {
           "status": 200,
@@ -362,7 +369,7 @@
               "stream_buffered": false
             },
             "started": 1798711566,
-            "uptime_s": 6147,
+            "uptime_s": 7138,
             "cache_max_tokens": 131072,
             "context": {
               "native": 131072,
@@ -388,27 +395,27 @@
               "error": null
             },
             "activity": {
-              "requests": 382,
+              "requests": 388,
               "in_flight": 0,
-              "last_request_at": 1798717714
+              "last_request_at": 1798718705
             },
             "last_timings": {
               "cache_n": 134,
               "prompt_n": 20,
-              "prompt_ms": 98.7,
-              "prompt_per_token_ms": 4.935,
-              "prompt_per_second": 202.6,
+              "prompt_ms": 82.8,
+              "prompt_per_token_ms": 4.14,
+              "prompt_per_second": 241.5,
               "predicted_n": 11,
-              "predicted_ms": 120,
-              "predicted_per_token_ms": 10.909,
-              "predicted_per_second": 91.7,
-              "read_ms": 98.5,
-              "read_per_second": 203,
+              "predicted_ms": 64.7,
+              "predicted_per_token_ms": 5.882,
+              "predicted_per_second": 170,
+              "read_ms": 82.5,
+              "read_per_second": 242.4,
               "decode_windows": 2,
               "decode_window_tokens": 11,
               "draft_n": 14,
               "draft_n_accepted": 11,
-              "at": 1798717693
+              "at": 1798718683
             },
             "vram": {
               "elastic": false,
@@ -417,17 +424,17 @@
               "error": null
             },
             "machine": {
-              "at": 1798717714,
+              "at": 1798718705,
               "gpu": {
                 "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
                 "used_mib": 6839,
                 "total_mib": 8188,
-                "util_pct": 77,
-                "temp_c": 54,
-                "power_w": 82.537
+                "util_pct": 89,
+                "temp_c": 50,
+                "power_w": 58.093
               },
               "ram": {
-                "used_gib": 25.9,
+                "used_gib": 25.8,
                 "total_gib": 31.7
               }
             },
@@ -495,168 +502,14 @@
               "failed": []
             }
           },
-          "text": "{\"service\": \"basalt\", \"model\": \"qwen4\", \"loaded\": true, \"loading\": false, \"load\": null, \"asleep\": false, \"auto_load\": true, \"external_sleep\": false, \"structured_output\": {\"formats\": [\"json_object\", \"json_schema\"], \"method\": \"grammar\", \"constrained_decoding\": true, \"stream_buffered\": false}, \"started\": 1798711566, \"uptime_s\": 6147, \"cache_max_tokens\": 131072, \"context\": {\"native\": 131072, \"max_positions\": 131072, \"elastic_kv_ceiling\": 131072}, \"concurrency\": {\"serving\": 1, \"requested\": 1, \"running\": 0, \"queued\": 0, \"preempted\": 0, \"preemptions\": 0}, \"dialects\": [\"/v1/chat/completions\", \"/v1/messages\", \"/v1/responses\"], \"vision\": {\"enabled\": false, \"available\": false, \"error\": null}, \"activity\": {\"requests\": 382, \"in_flight\": 0, \"last_request_at\": 1798717714}, \"last_timings\": {\"cache_n\": 134, \"prompt_n\": 20, \"prompt_ms\": 98.7, \"prompt_per_token_ms\": 4.935, \"prompt_per_second\": 202.6, \"predicted_n\": 11, \"predicted_ms\": 120.0, \"predicted_per_token_ms\": 10.909, \"predicted_per_second\": 91.7, \"read_ms\": 98.5, \"read_per_second\": 203.0, \"decode_windows\": 2, \"decode_window_tokens\": 11, \"draft_n\": 14, \"draft_n_accepted\": 11, \"at\": 1798717693}, \"vram\": {\"elastic\": false, \"pending\": null, \"applied\": null, \"error\": null}, \"machine\": {\"at\": 1798717714, \"gpu\": {\"name\": \"NVIDIA GeForce RTX 4060 Laptop GPU\", \"used_mib\": 6839.0, \"total_mib\": 8188.0, \"util_pct\": 77, \"temp_c\": 54, \"power_w\": 82.537}, \"ram\": {\"used_gib\": 25.9, \"total_gib\": 31.7}}, \"engine\": \"0.12.0\", \"models\": [{\"id\": \"qwen4\", \"object\": \"model\", \"created\": 1798711566, \"owned_by\": \"basalt\", \"source\": \"preset\", \"status\": {\"value\": \"loaded\"}, \"asleep\": false, \"meta\": {\"n_ctx\": 131072}, \"architecture\": {\"input_modalities\": [\"text\"], \"output_modalities\": [\"text\"]}, \"reasoning\": {\"supported_efforts\": [\"xhigh\", \"high\", \"low\", \"none\"], \"default_effort\": \"high\"}, \"kv\": {\"supported\": [\"fp16\", \"int8\", \"nvfp4\", \"k8v4\", \"k8v5\"], \"default\": \"fp16\", \"experimental\": [\"k8v5\"]}, \"basalt\": {\"gpus\": 1, \"gpu_ids\": [0], \"kv\": \"nvfp4\", \"slots\": 1}, \"context_length\": 131072}], \"swap\": null, \"startup\": {\"state\": \"ready\", \"total\": 1, \"checked\": 1, \"failed\": []}}"
+          "text": "{\"service\": \"basalt\", \"model\": \"qwen4\", \"loaded\": true, \"loading\": false, \"load\": null, \"asleep\": false, \"auto_load\": true, \"external_sleep\": false, \"structured_output\": {\"formats\": [\"json_object\", \"json_schema\"], \"method\": \"grammar\", \"constrained_decoding\": true, \"stream_buffered\": false}, \"started\": 1798711566, \"uptime_s\": 7138, \"cache_max_tokens\": 131072, \"context\": {\"native\": 131072, \"max_positions\": 131072, \"elastic_kv_ceiling\": 131072}, \"concurrency\": {\"serving\": 1, \"requested\": 1, \"running\": 0, \"queued\": 0, \"preempted\": 0, \"preemptions\": 0}, \"dialects\": [\"/v1/chat/completions\", \"/v1/messages\", \"/v1/responses\"], \"vision\": {\"enabled\": false, \"available\": false, \"error\": null}, \"activity\": {\"requests\": 388, \"in_flight\": 0, \"last_request_at\": 1798718705}, \"last_timings\": {\"cache_n\": 134, \"prompt_n\": 20, \"prompt_ms\": 82.8, \"prompt_per_token_ms\": 4.14, \"prompt_per_second\": 241.5, \"predicted_n\": 11, \"predicted_ms\": 64.7, \"predicted_per_token_ms\": 5.882, \"predicted_per_second\": 170.0, \"read_ms\": 82.5, \"read_per_second\": 242.4, \"decode_windows\": 2, \"decode_window_tokens\": 11, \"draft_n\": 14, \"draft_n_accepted\": 11, \"at\": 1798718683}, \"vram\": {\"elastic\": false, \"pending\": null, \"applied\": null, \"error\": null}, \"machine\": {\"at\": 1798718705, \"gpu\": {\"name\": \"NVIDIA GeForce RTX 4060 Laptop GPU\", \"used_mib\": 6839.0, \"total_mib\": 8188.0, \"util_pct\": 89, \"temp_c\": 50, \"power_w\": 58.093}, \"ram\": {\"used_gib\": 25.8, \"total_gib\": 31.7}}, \"engine\": \"0.12.0\", \"models\": [{\"id\": \"qwen4\", \"object\": \"model\", \"created\": 1798711566, \"owned_by\": \"basalt\", \"source\": \"preset\", \"status\": {\"value\": \"loaded\"}, \"asleep\": false, \"meta\": {\"n_ctx\": 131072}, \"architecture\": {\"input_modalities\": [\"text\"], \"output_modalities\": [\"text\"]}, \"reasoning\": {\"supported_efforts\": [\"xhigh\", \"high\", \"low\", \"none\"], \"default_effort\": \"high\"}, \"kv\": {\"supported\": [\"fp16\", \"int8\", \"nvfp4\", \"k8v4\", \"k8v5\"], \"default\": \"fp16\", \"experimental\": [\"k8v5\"]}, \"basalt\": {\"gpus\": 1, \"gpu_ids\": [0], \"kv\": \"nvfp4\", \"slots\": 1}, \"context_length\": 131072}], \"swap\": null, \"startup\": {\"state\": \"ready\", \"total\": 1, \"checked\": 1, \"failed\": []}}"
         },
         "clearConfirmed": true,
         "unloadConfirmed": true,
         "reloadConfirmed": true,
+        "recoveredAlreadyUnloaded": false,
+        "recoveredAlreadyReloaded": false,
         "clearAloneDoesNotPurgeActiveSlot": true,
-        "statusBefore": {
-          "status": 200,
-          "json": {
-            "service": "basalt",
-            "model": "qwen4",
-            "loaded": true,
-            "loading": false,
-            "load": null,
-            "asleep": false,
-            "auto_load": true,
-            "external_sleep": false,
-            "structured_output": {
-              "formats": [
-                "json_object",
-                "json_schema"
-              ],
-              "method": "grammar",
-              "constrained_decoding": true,
-              "stream_buffered": false
-            },
-            "started": 1798711566,
-            "uptime_s": 6126,
-            "cache_max_tokens": 131072,
-            "context": {
-              "native": 131072,
-              "max_positions": 131072,
-              "elastic_kv_ceiling": 131072
-            },
-            "concurrency": {
-              "serving": 1,
-              "requested": 1,
-              "running": 0,
-              "queued": 0,
-              "preempted": 0,
-              "preemptions": 0
-            },
-            "dialects": [
-              "/v1/chat/completions",
-              "/v1/messages",
-              "/v1/responses"
-            ],
-            "vision": {
-              "enabled": false,
-              "available": false,
-              "error": null
-            },
-            "activity": {
-              "requests": 382,
-              "in_flight": 0,
-              "last_request_at": 1798717693
-            },
-            "last_timings": {
-              "cache_n": 134,
-              "prompt_n": 20,
-              "prompt_ms": 98.7,
-              "prompt_per_token_ms": 4.935,
-              "prompt_per_second": 202.6,
-              "predicted_n": 11,
-              "predicted_ms": 120,
-              "predicted_per_token_ms": 10.909,
-              "predicted_per_second": 91.7,
-              "read_ms": 98.5,
-              "read_per_second": 203,
-              "decode_windows": 2,
-              "decode_window_tokens": 11,
-              "draft_n": 14,
-              "draft_n_accepted": 11,
-              "at": 1798717693
-            },
-            "vram": {
-              "elastic": false,
-              "pending": null,
-              "applied": null,
-              "error": null
-            },
-            "machine": {
-              "at": 1798717693,
-              "gpu": {
-                "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
-                "used_mib": 6903,
-                "total_mib": 8188,
-                "util_pct": 90,
-                "temp_c": 39,
-                "power_w": 6.939
-              },
-              "ram": {
-                "used_gib": 26.3,
-                "total_gib": 31.7
-              }
-            },
-            "engine": "0.12.0",
-            "models": [
-              {
-                "id": "qwen4",
-                "object": "model",
-                "created": 1798711566,
-                "owned_by": "basalt",
-                "source": "preset",
-                "status": {
-                  "value": "loaded"
-                },
-                "asleep": false,
-                "meta": {
-                  "n_ctx": 131072
-                },
-                "architecture": {
-                  "input_modalities": [
-                    "text"
-                  ],
-                  "output_modalities": [
-                    "text"
-                  ]
-                },
-                "reasoning": {
-                  "supported_efforts": [
-                    "xhigh",
-                    "high",
-                    "low",
-                    "none"
-                  ],
-                  "default_effort": "high"
-                },
-                "kv": {
-                  "supported": [
-                    "fp16",
-                    "int8",
-                    "nvfp4",
-                    "k8v4",
-                    "k8v5"
-                  ],
-                  "default": "fp16",
-                  "experimental": [
-                    "k8v5"
-                  ]
-                },
-                "basalt": {
-                  "gpus": 1,
-                  "gpu_ids": [
-                    0
-                  ],
-                  "kv": "nvfp4",
-                  "slots": 1
-                },
-                "context_length": 131072
-              }
-            ],
-            "swap": null,
-            "startup": {
-              "state": "ready",
-              "total": 1,
-              "checked": 1,
-              "failed": []
-            }
-          },
-          "text": "{\"service\": \"basalt\", \"model\": \"qwen4\", \"loaded\": true, \"loading\": false, \"load\": null, \"asleep\": false, \"auto_load\": true, \"external_sleep\": false, \"structured_output\": {\"formats\": [\"json_object\", \"json_schema\"], \"method\": \"grammar\", \"constrained_decoding\": true, \"stream_buffered\": false}, \"started\": 1798711566, \"uptime_s\": 6126, \"cache_max_tokens\": 131072, \"context\": {\"native\": 131072, \"max_positions\": 131072, \"elastic_kv_ceiling\": 131072}, \"concurrency\": {\"serving\": 1, \"requested\": 1, \"running\": 0, \"queued\": 0, \"preempted\": 0, \"preemptions\": 0}, \"dialects\": [\"/v1/chat/completions\", \"/v1/messages\", \"/v1/responses\"], \"vision\": {\"enabled\": false, \"available\": false, \"error\": null}, \"activity\": {\"requests\": 382, \"in_flight\": 0, \"last_request_at\": 1798717693}, \"last_timings\": {\"cache_n\": 134, \"prompt_n\": 20, \"prompt_ms\": 98.7, \"prompt_per_token_ms\": 4.935, \"prompt_per_second\": 202.6, \"predicted_n\": 11, \"predicted_ms\": 120.0, \"predicted_per_token_ms\": 10.909, \"predicted_per_second\": 91.7, \"read_ms\": 98.5, \"read_per_second\": 203.0, \"decode_windows\": 2, \"decode_window_tokens\": 11, \"draft_n\": 14, \"draft_n_accepted\": 11, \"at\": 1798717693}, \"vram\": {\"elastic\": false, \"pending\": null, \"applied\": null, \"error\": null}, \"machine\": {\"at\": 1798717693, \"gpu\": {\"name\": \"NVIDIA GeForce RTX 4060 Laptop GPU\", \"used_mib\": 6903.0, \"total_mib\": 8188.0, \"util_pct\": 90, \"temp_c\": 39, \"power_w\": 6.939}, \"ram\": {\"used_gib\": 26.3, \"total_gib\": 31.7}}, \"engine\": \"0.12.0\", \"models\": [{\"id\": \"qwen4\", \"object\": \"model\", \"created\": 1798711566, \"owned_by\": \"basalt\", \"source\": \"preset\", \"status\": {\"value\": \"loaded\"}, \"asleep\": false, \"meta\": {\"n_ctx\": 131072}, \"architecture\": {\"input_modalities\": [\"text\"], \"output_modalities\": [\"text\"]}, \"reasoning\": {\"supported_efforts\": [\"xhigh\", \"high\", \"low\", \"none\"], \"default_effort\": \"high\"}, \"kv\": {\"supported\": [\"fp16\", \"int8\", \"nvfp4\", \"k8v4\", \"k8v5\"], \"default\": \"fp16\", \"experimental\": [\"k8v5\"]}, \"basalt\": {\"gpus\": 1, \"gpu_ids\": [0], \"kv\": \"nvfp4\", \"slots\": 1}, \"context_length\": 131072}], \"swap\": null, \"startup\": {\"state\": \"ready\", \"total\": 1, \"checked\": 1, \"failed\": []}}"
-        },
         "statusAfterUnload": {
           "status": 200,
           "json": {
@@ -678,7 +531,7 @@
               "stream_buffered": false
             },
             "started": 1798711566,
-            "uptime_s": 6130,
+            "uptime_s": 7120,
             "cache_max_tokens": 131072,
             "context": {
               "native": 131072,
@@ -704,27 +557,27 @@
               "error": null
             },
             "activity": {
-              "requests": 382,
+              "requests": 388,
               "in_flight": 0,
-              "last_request_at": 1798717693
+              "last_request_at": 1798718683
             },
             "last_timings": {
               "cache_n": 134,
               "prompt_n": 20,
-              "prompt_ms": 98.7,
-              "prompt_per_token_ms": 4.935,
-              "prompt_per_second": 202.6,
+              "prompt_ms": 82.8,
+              "prompt_per_token_ms": 4.14,
+              "prompt_per_second": 241.5,
               "predicted_n": 11,
-              "predicted_ms": 120,
-              "predicted_per_token_ms": 10.909,
-              "predicted_per_second": 91.7,
-              "read_ms": 98.5,
-              "read_per_second": 203,
+              "predicted_ms": 64.7,
+              "predicted_per_token_ms": 5.882,
+              "predicted_per_second": 170,
+              "read_ms": 82.5,
+              "read_per_second": 242.4,
               "decode_windows": 2,
               "decode_window_tokens": 11,
               "draft_n": 14,
               "draft_n_accepted": 11,
-              "at": 1798717693
+              "at": 1798718683
             },
             "vram": {
               "elastic": false,
@@ -733,17 +586,17 @@
               "error": null
             },
             "machine": {
-              "at": 1798717696,
+              "at": 1798718686,
               "gpu": {
                 "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
                 "used_mib": 3165,
                 "total_mib": 8188,
-                "util_pct": 1,
+                "util_pct": 0,
                 "temp_c": 37,
-                "power_w": 14.144
+                "power_w": 17.026
               },
               "ram": {
-                "used_gib": 14.7,
+                "used_gib": 14,
                 "total_gib": 31.7
               }
             },
@@ -811,20 +664,50 @@
               "failed": []
             }
           },
-          "text": "{\"service\": \"basalt\", \"model\": \"qwen4\", \"loaded\": false, \"loading\": false, \"load\": null, \"asleep\": false, \"auto_load\": true, \"external_sleep\": false, \"structured_output\": {\"formats\": [\"json_object\", \"json_schema\"], \"method\": \"grammar\", \"constrained_decoding\": true, \"stream_buffered\": false}, \"started\": 1798711566, \"uptime_s\": 6130, \"cache_max_tokens\": 131072, \"context\": {\"native\": 131072, \"max_positions\": 131072, \"elastic_kv_ceiling\": 131072}, \"concurrency\": {\"serving\": 1, \"requested\": 1, \"running\": 0, \"queued\": 0, \"preempted\": 0, \"preemptions\": 0}, \"dialects\": [\"/v1/chat/completions\", \"/v1/messages\", \"/v1/responses\"], \"vision\": {\"enabled\": false, \"available\": false, \"error\": null}, \"activity\": {\"requests\": 382, \"in_flight\": 0, \"last_request_at\": 1798717693}, \"last_timings\": {\"cache_n\": 134, \"prompt_n\": 20, \"prompt_ms\": 98.7, \"prompt_per_token_ms\": 4.935, \"prompt_per_second\": 202.6, \"predicted_n\": 11, \"predicted_ms\": 120.0, \"predicted_per_token_ms\": 10.909, \"predicted_per_second\": 91.7, \"read_ms\": 98.5, \"read_per_second\": 203.0, \"decode_windows\": 2, \"decode_window_tokens\": 11, \"draft_n\": 14, \"draft_n_accepted\": 11, \"at\": 1798717693}, \"vram\": {\"elastic\": false, \"pending\": null, \"applied\": null, \"error\": null}, \"machine\": {\"at\": 1798717696, \"gpu\": {\"name\": \"NVIDIA GeForce RTX 4060 Laptop GPU\", \"used_mib\": 3165.0, \"total_mib\": 8188.0, \"util_pct\": 1, \"temp_c\": 37, \"power_w\": 14.144}, \"ram\": {\"used_gib\": 14.7, \"total_gib\": 31.7}}, \"engine\": \"0.12.0\", \"models\": [{\"id\": \"qwen4\", \"object\": \"model\", \"created\": 1798711566, \"owned_by\": \"basalt\", \"source\": \"preset\", \"status\": {\"value\": \"unloaded\"}, \"asleep\": false, \"meta\": {\"n_ctx\": 131072}, \"architecture\": {\"input_modalities\": [\"text\"], \"output_modalities\": [\"text\"]}, \"reasoning\": {\"supported_efforts\": [\"xhigh\", \"high\", \"low\", \"none\"], \"default_effort\": \"high\"}, \"kv\": {\"supported\": [\"fp16\", \"int8\", \"nvfp4\", \"k8v4\", \"k8v5\"], \"default\": \"fp16\", \"experimental\": [\"k8v5\"]}, \"basalt\": {\"gpus\": 1, \"gpu_ids\": [0], \"kv\": \"nvfp4\", \"slots\": 1}, \"context_length\": 131072}], \"swap\": null, \"startup\": {\"state\": \"ready\", \"total\": 1, \"checked\": 1, \"failed\": []}}"
+          "text": "{\"service\": \"basalt\", \"model\": \"qwen4\", \"loaded\": false, \"loading\": false, \"load\": null, \"asleep\": false, \"auto_load\": true, \"external_sleep\": false, \"structured_output\": {\"formats\": [\"json_object\", \"json_schema\"], \"method\": \"grammar\", \"constrained_decoding\": true, \"stream_buffered\": false}, \"started\": 1798711566, \"uptime_s\": 7120, \"cache_max_tokens\": 131072, \"context\": {\"native\": 131072, \"max_positions\": 131072, \"elastic_kv_ceiling\": 131072}, \"concurrency\": {\"serving\": 1, \"requested\": 1, \"running\": 0, \"queued\": 0, \"preempted\": 0, \"preemptions\": 0}, \"dialects\": [\"/v1/chat/completions\", \"/v1/messages\", \"/v1/responses\"], \"vision\": {\"enabled\": false, \"available\": false, \"error\": null}, \"activity\": {\"requests\": 388, \"in_flight\": 0, \"last_request_at\": 1798718683}, \"last_timings\": {\"cache_n\": 134, \"prompt_n\": 20, \"prompt_ms\": 82.8, \"prompt_per_token_ms\": 4.14, \"prompt_per_second\": 241.5, \"predicted_n\": 11, \"predicted_ms\": 64.7, \"predicted_per_token_ms\": 5.882, \"predicted_per_second\": 170.0, \"read_ms\": 82.5, \"read_per_second\": 242.4, \"decode_windows\": 2, \"decode_window_tokens\": 11, \"draft_n\": 14, \"draft_n_accepted\": 11, \"at\": 1798718683}, \"vram\": {\"elastic\": false, \"pending\": null, \"applied\": null, \"error\": null}, \"machine\": {\"at\": 1798718686, \"gpu\": {\"name\": \"NVIDIA GeForce RTX 4060 Laptop GPU\", \"used_mib\": 3165.0, \"total_mib\": 8188.0, \"util_pct\": 0, \"temp_c\": 37, \"power_w\": 17.026}, \"ram\": {\"used_gib\": 14.0, \"total_gib\": 31.7}}, \"engine\": \"0.12.0\", \"models\": [{\"id\": \"qwen4\", \"object\": \"model\", \"created\": 1798711566, \"owned_by\": \"basalt\", \"source\": \"preset\", \"status\": {\"value\": \"unloaded\"}, \"asleep\": false, \"meta\": {\"n_ctx\": 131072}, \"architecture\": {\"input_modalities\": [\"text\"], \"output_modalities\": [\"text\"]}, \"reasoning\": {\"supported_efforts\": [\"xhigh\", \"high\", \"low\", \"none\"], \"default_effort\": \"high\"}, \"kv\": {\"supported\": [\"fp16\", \"int8\", \"nvfp4\", \"k8v4\", \"k8v5\"], \"default\": \"fp16\", \"experimental\": [\"k8v5\"]}, \"basalt\": {\"gpus\": 1, \"gpu_ids\": [0], \"kv\": \"nvfp4\", \"slots\": 1}, \"context_length\": 131072}], \"swap\": null, \"startup\": {\"state\": \"ready\", \"total\": 1, \"checked\": 1, \"failed\": []}}"
         }
       },
       "verifiedHostClean": true,
       "caveats": [
         "只验证这次调用的 Core workspace 与此 Basalt endpoint；其它副本、其它模型服务、外部备份、系统日志、trace 仍需各自治理。",
+        "意图文件在 workspace 外，仅保存 doc_id／路径与阶段，不保存秘密正文；成功清除模型状态后删除。备份与文件系统历史另属宿主责任。",
+        "guard 是宿主流量闸必须调用的检查；它不能阻止绕过闸门的其它客户端，也不能取代调用方的 --i-own-engine 独占前提。",
         "loaded=false 与重新 loaded=true 是 Basalt 控制面确认；models[].created 重载后不变，不能当作新引擎 ID。这不是对显存、交换页或硬件做过取证清零。",
         "clear 只清 parked conversation cache；卸载才丢弃活动 slot 的 KV 与实时对话 checkpoints。"
       ],
-      "finishedAt": "2026-12-31T11:48:34.327Z"
+      "state": {
+        "stateFile": "C:\\Users\\29149\\AppData\\Local\\Temp\\agfm-host-erase-j0aUgb\\workspace.agfm-host-erase.json",
+        "pending": false,
+        "attemptId": null,
+        "phase": null,
+        "docId": null,
+        "reloadRequested": null,
+        "updatedAt": null
+      },
+      "finishedAt": "2026-12-31T12:05:05.074Z"
     },
     "stderr": ""
   },
   "modelMetadataTimestampWasStatic": true,
+  "guardAfterRun": {
+    "exitCode": 0,
+    "report": {
+      "schema": "agfm-host-engine-erase-check-v1",
+      "action": "guard",
+      "stateFile": "C:\\Users\\29149\\AppData\\Local\\Temp\\agfm-host-erase-j0aUgb\\workspace.agfm-host-erase.json",
+      "pending": false,
+      "attemptId": null,
+      "phase": null,
+      "docId": null,
+      "reloadRequested": null,
+      "updatedAt": null,
+      "guard": {
+        "allowTraffic": true,
+        "reason": "no_pending_intent"
+      }
+    },
+    "stderr": ""
+  },
   "storageAfter": {
     "documentStillPresent": false,
     "scannedFiles": 4,
@@ -832,7 +715,7 @@
   },
   "afterReload": {
     "answer": "不知道",
-    "ms": 519,
+    "ms": 522,
     "usage": {
       "prompt_tokens": 69,
       "completion_tokens": 2,
@@ -845,12 +728,12 @@
       }
     },
     "metrics": {
-      "id": "r_0383",
+      "id": "r_0389",
       "prompt_tokens": 69,
       "reused": 0,
       "hit_rate": 0.366,
       "output_tokens": 2
     }
   },
-  "finishedAt": "2026-12-31T11:48:34.887Z"
+  "finishedAt": "2026-12-31T12:05:05.709Z"
 }

@@ -147,10 +147,16 @@ agfm -w project_memory recover      # 只对已初始化 workspace；修改数�
 产品应先告知用户。`verified_clean=false` 表示仍有未知残留；CLI 返回退出码 3，不能当作完成。
 
 Core 的擦除范围止于它管理的持久副本。若宿主模型（例如 Basalt）曾把秘密载入 KV／提示缓存，宿主必须先持闸；可选协作脚本
-`scripts/erase-with-basalt.mjs` 会先确认只有一个 loaded 模型和调用方 `--i-own-engine` 所有权的自述，再在 Core erase 后调用引擎
-cache clear、unload 并确认 loaded=false；`--reload` 还会确认 loaded=true。单独 clear 不清活动 slot 与实时 checkpoints，实测
-仍会复用旧前缀，所以不要把 HTTP 200 的 clear 当作引擎已擦除。卸载／重载是控制面操作，不是跨资源事务；中途失败要保持请求暂停、
-按报告重试，且不能覆盖其它进程、引擎副本、备份或系统日志。
+`scripts/erase-with-basalt.mjs` 会先确认只有一个 loaded 模型和调用方 `--i-own-engine` 所有权的自述，把待处理意图原子写到
+workspace 外（默认 `<workspace>.agfm-host-erase.json`），再在 Core erase 后调用引擎 cache clear、unload 并确认 loaded=false；
+`--reload` 还会确认 loaded=true。每阶段确认后才推进 intent，完成时删除。宿主流量闸必须在每个推理请求前运行 `--guard`：
+无 pending 才退出 0，pending、状态损坏或不可读都退出 2，不能把它当观测日志继续发请求。未完成事务用 `--resume` 恢复，它从
+最后确认阶段继续，并从 loaded 状态识别响应丢失但操作已成功的 unload／reload；`--status` 只读查看。
+
+单独 clear 不清活动 slot 与实时 checkpoints，实测仍会复用旧前缀，所以不要把 HTTP 200 的 clear 当作引擎已擦除。卸载／重载是
+控制面操作，不是跨资源事务；中途失败要继续持闸、按报告重试。该脚本只保护接入 guard 的流量，不知道绕过闸门的客户端；默认状态
+文件如果被删除，guard 会视为从未有待处理操作，所以必须保护它的存储与备份。Node 故障注入测试覆盖 clear 失败、unload／reload
+响应丢失、reload 失败、Core 失败与状态损坏；它不声称已实测断电、目录元数据丢失或硬件清零。
 
 ## 7. 测试与发布门禁
 
@@ -187,6 +193,6 @@ cargo run --release --example retrieval_bench --locked -- [docs=2000] [queries=1
 - 检索是词面 + 哈希词袋向量或宿主提供的外部向量；没有 ANN，大语料性能需自测，外部嵌入模型的语义质量由宿主负责。
 - 全量检查点成本与当前业务数据同量级；`write_batch` 会复制三个业务目录。十万级文档与高并发吞吐不是当前基准。
 - 擦除不控制 workspace 之外的备份 / 导出 / 系统日志，Core 自身也不清除任意模型引擎内存；Basalt 可用独立的宿主协作脚本，
-  其前提、失败语义与验证边界见第 6 节，不能推广为所有引擎保证。详见[发布说明的擦除限制](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
+  其 durable intent／guard／resume、前提、失败语义与验证边界见第 6 节，不能推广为所有引擎保证。详见[发布说明的擦除限制](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
 发现不可解释的损坏时保留整个目录与日志，再运行 `doctor --json`；不要先让旧版本写回或手工改 schema。

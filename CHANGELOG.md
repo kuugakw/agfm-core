@@ -36,6 +36,8 @@
   跨查询只计数一次，非空零值按 1 处理，回调错误终止整次回忆而不退回估算。CLI 与线协议 v10 不新增计数器回调，仍用默认估算。
 - 新增独立的 Basalt 宿主协作脚本 `scripts/erase-with-basalt.mjs` 与真实探针 `scripts/basalt-host-erase-probe.mjs`。只有显式
   `--i-own-engine`、暂停流量且唯一 loaded 模型才执行 Core erase → clear → unload → 可选 reload，并核对控制面 loaded 状态。
+  破坏性动作前在 workspace 外持久写入意图，按已确认阶段推进；`--guard` 对 pending／损坏状态失败关闭，`--resume` 幂等恢复并
+  识别响应丢失，完成后才删除意图。新增 `node --test tests/js/host-erase-intent.test.mjs` 的八项 mock 故障注入测试。
   实测单独 clear 仍复用活动前缀并答出合成秘密；确认 unload 后重载则 reused=0、答“不知道”，Core 文件无残留。`verified_clean`
   不因此扩展为引擎保证，双方不是一个事务；不是新协议或通用引擎能力。
 - 估算变保守后复跑原有真实模型续聊验收：14 项全部通过，淘汰提前到第 9 轮（活动窗口从 340/360 降为 190/360），
