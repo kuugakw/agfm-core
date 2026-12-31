@@ -396,6 +396,10 @@ HTTP mock 测试覆盖：缺所有权／多 loaded 模型在写意图前拒绝�
 成功后删除意图并放行。测试检查真实磁盘状态文件、真实子进程 CLI guard 退出码和 mock 引擎调用次数。它没有在真 qwen4 上主动
 杀进程，也不声称验证 Windows 断电后的目录元数据持久性；默认状态文件若被删除，guard 只能把“没有意图”当作无 pending。
 
+Core 残留扫描的流式改造由 `src/erasure.rs` 两项单元测试覆盖：对原始 ID 与 JSON 转义 ID 分别用 1、2、3、7、31、127 字节
+分块跨边界命中；实际文件在 64 KiB 边界前后放置转义 ID 能命中，两倍缓冲以上的无关文件不误报。原有五项擦除集成测试继续通过。
+这里没有用内存剖析器测峰值，只验证实现不再整文件读取且匹配状态跨块正确；仍按文件全文做 I/O，不是内容索引或压缩流扫描。
+
 估算变保守也会改变活动窗口的淘汰时机。用新二进制复跑原有的真实 qwen4 续聊验收，
 [`basalt-qwen4-continuation-after-token-fix.json`](results/basalt-qwen4-continuation-after-token-fix.json) 的 14 项检查全部通过：
 第 9 轮开始时即淘汰到 190/360（旧估算下能多保留若干轮），窗口内旧暗号消失、模型答“不知道”；从 staging 显式重注后模型答出
@@ -430,7 +434,7 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（324 项；含估算、单查询／融合宿主计数器按需调用、图展示和原始历史有界搜索回归；宿主 intent 的八项 Node 测试另计）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（326 项；含估算、单查询／融合宿主计数器按需调用、流式擦除探测、图展示和原始历史有界搜索回归；宿主 intent 的八项 Node 测试另计）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。
@@ -438,4 +442,4 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 **缺口审计：** [TEST_AUDIT.md](TEST_AUDIT.md) 记录了新增的 FFI 误用边界、真实 CLI `cleanup`、跨 OS
 进程锁、schema 3/4/6 旧形状迁移、同步失败 / 只读文件回归和逐条同步实测，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实磁盘满 / 内核 I/O 故障、
 Linux / macOS 分支、C 内存安全工具、跨历史二进制的完整升级矩阵、大规模长期性能和非固定模型题集。没有 LLVM 行 / 分支
-覆盖率数字，不把“324 项通过”写成全面覆盖。
+覆盖率数字，不把“326 项通过”写成全面覆盖。

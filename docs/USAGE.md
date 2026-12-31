@@ -352,6 +352,9 @@ min_score=.05，可按关系类型过滤），每个结果带分数、`hops` 与
   噪声与投毒排序；是黑盒回归基准，不是语义裁判或生产 SLA。
 - **定向硬擦除**：`MemoryHub::erase_knowledge(doc_id)` / `ErasureReport`。删活知识、证据引用与 `supersedes` 反向引用；命中副本时
   保护性清除快照 / 检查点 / 日志 / Episode / 图等，最后给 `residual_files` 与 `verified_clean`，不假装清掉 workspace 外数据。见[擦除边界](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
+  标识探测按 64 KiB 块流式读取，以 KMP 状态跨块匹配原始 UTF-8 或 JSON 转义后的 ID，不再把整份普通文件读入内存再转码；
+  单次打开只保留固定读取缓冲与与 ID 等长的匹配状态。没有命中时仍要读完该文件的每个字节，命中可提前结束；总 I/O 仍随文件
+  与扫描次数增长，不表示大文件免费或被跳过。检测是字面匹配（含 JSON 转义），不识别压缩、加密或其它编码后的秘密。
 
 Core 仍不能控制任意模型引擎。对 Basalt 0.12 的已验证宿主协作在 `scripts/erase-with-basalt.mjs`：调用方先暂停全部引擎流量并用
 `--i-own-engine` 确认独占、引擎只有一个 loaded 模型；脚本确认该前提后，**先在 workspace 外**原子写入待处理意图（默认

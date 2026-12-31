@@ -5,6 +5,7 @@
 //! 访问审计、上下文、Episode、图和 workflow 记录，并由 [`ErasureReport`] 逐项报告。
 //! 擦除末尾扫描 workspace 常规文件，未命中范围之外的备份 / 导出 / 系统日志不在保证内。
 
+use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -87,13 +88,87 @@ pub(crate) fn residual_files(workspace: &Path, identifier: &str) -> std::io::Res
 }
 
 pub(crate) fn file_contains_identifier(path: &Path, identifier: &str) -> std::io::Result<bool> {
-    let bytes = std::fs::read(path)?;
-    let content = String::from_utf8_lossy(&bytes);
+    reader_contains_identifier(std::fs::File::open(path)?, identifier)
+}
+
+const SCAN_CHUNK_BYTES: usize = 64 * 1024;
+
+/// KMP state for one byte pattern; only O(pattern length) memory is retained
+/// while a potentially multi-gigabyte file is consumed one chunk at a time.
+struct ByteNeedle {
+    pattern: Vec<u8>,
+    failure: Vec<usize>,
+    matched: usize,
+}
+
+impl ByteNeedle {
+    fn new(pattern: &[u8]) -> Self {
+        let mut failure = vec![0usize; pattern.len()];
+        for index in 1..pattern.len() {
+            let mut prefix = failure[index - 1];
+            while prefix > 0 && pattern[index] != pattern[prefix] {
+                prefix = failure[prefix - 1];
+            }
+            if pattern[index] == pattern[prefix] {
+                prefix += 1;
+            }
+            failure[index] = prefix;
+        }
+        Self {
+            pattern: pattern.to_vec(),
+            failure,
+            matched: 0,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) -> bool {
+        for &byte in bytes {
+            while self.matched > 0 && self.pattern[self.matched] != byte {
+                self.matched = self.failure[self.matched - 1];
+            }
+            if self.pattern[self.matched] == byte {
+                self.matched += 1;
+                if self.matched == self.pattern.len() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+/// Stream either the literal UTF-8 identifier or its JSON-string-escaped form.
+/// Match state crosses read boundaries, so chunking cannot hide an identifier.
+fn reader_contains_identifier<R: Read>(mut reader: R, identifier: &str) -> std::io::Result<bool> {
+    if identifier.is_empty() {
+        return Ok(true);
+    }
     let quote = serde_json::to_string(identifier).unwrap_or_default();
     let escaped = quote
         .get(1..quote.len().saturating_sub(1))
         .unwrap_or_default();
-    Ok(content.contains(identifier) || content.contains(escaped))
+    let raw = identifier.as_bytes();
+    let mut needles = vec![ByteNeedle::new(raw)];
+    if !escaped.is_empty() && escaped.as_bytes() != raw {
+        needles.push(ByteNeedle::new(escaped.as_bytes()));
+    }
+    let mut buffer = vec![0u8; SCAN_CHUNK_BYTES];
+    loop {
+        let count = match reader.read(&mut buffer) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if count == 0 {
+            return Ok(false);
+        }
+        if needles
+            .iter_mut()
+            .any(|needle| needle.feed(&buffer[..count]))
+        {
+            return Ok(true);
+        }
+    }
 }
 
 pub(crate) fn dir_contains_identifier(dir: &Path, identifier: &str) -> std::io::Result<bool> {
@@ -115,4 +190,85 @@ pub(crate) fn dir_contains_identifier(dir: &Path, identifier: &str) -> std::io::
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    struct Chunks<'a> {
+        bytes: &'a [u8],
+        width: usize,
+    }
+
+    impl Read for Chunks<'_> {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.width.min(self.bytes.len()).min(output.len());
+            output[..count].copy_from_slice(&self.bytes[..count]);
+            self.bytes = &self.bytes[count..];
+            Ok(count)
+        }
+    }
+
+    fn assert_all_chunkings(content: &[u8], identifier: &str, expected: bool) {
+        assert_eq!(
+            reader_contains_identifier(Cursor::new(content), identifier).unwrap(),
+            expected
+        );
+        for width in [1, 2, 3, 7, 31, 127] {
+            let chunks = Chunks {
+                bytes: content,
+                width,
+            };
+            assert_eq!(
+                reader_contains_identifier(chunks, identifier).unwrap(),
+                expected,
+                "chunk width {width}"
+            );
+        }
+    }
+
+    #[test]
+    fn identifier_scan_matches_raw_and_json_escaped_forms_across_any_chunk_boundary() {
+        let identifier = "秘密-\"quoted\"-\\path-\u{0007}-end";
+        let raw = format!("prefix {identifier} suffix");
+        assert_all_chunkings(raw.as_bytes(), identifier, true);
+
+        let rendered = serde_json::to_string(identifier).unwrap();
+        let json = format!("{{\"doc_id\":{rendered},\"other\":1}}");
+        assert!(
+            !json.contains(identifier),
+            "escaped form must differ from raw"
+        );
+        assert_all_chunkings(json.as_bytes(), identifier, true);
+
+        let unrelated = "prefix 秘密-\\\"quoted\\\"-\\\\path-\\u0007-en suffix";
+        assert_all_chunkings(unrelated.as_bytes(), identifier, false);
+        assert!(reader_contains_identifier(Cursor::new(b"anything"), "").unwrap());
+        assert!(reader_contains_identifier(Cursor::new(Vec::<u8>::new()), "").unwrap());
+    }
+
+    #[test]
+    fn file_identifier_scan_crosses_its_64k_buffer_boundary_and_ignores_large_unrelated_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let identifier = "边界-\"quoted\"-\\identifier";
+        let rendered = serde_json::to_string(identifier).unwrap();
+        let escaped_body = rendered
+            .get(1..rendered.len().saturating_sub(1))
+            .unwrap()
+            .as_bytes();
+
+        let path = directory.path().join("large-match.json");
+        let mut matching = vec![b'x'; SCAN_CHUNK_BYTES - escaped_body.len() / 2];
+        matching.extend_from_slice(escaped_body);
+        matching.extend_from_slice(&vec![b'y'; SCAN_CHUNK_BYTES + 17]);
+        std::fs::write(&path, &matching).unwrap();
+        assert!(file_contains_identifier(&path, identifier).unwrap());
+
+        let unrelated_path = directory.path().join("large-unrelated.bin");
+        let unrelated = vec![b'z'; SCAN_CHUNK_BYTES * 2 + 123];
+        std::fs::write(&unrelated_path, unrelated).unwrap();
+        assert!(!file_contains_identifier(&unrelated_path, identifier).unwrap());
+    }
 }
