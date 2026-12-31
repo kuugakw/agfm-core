@@ -1,6 +1,6 @@
 {
   "schema": "agfm-basalt-local-gaps-v1",
-  "createdAt": "2026-12-31T11:17:22.572Z",
+  "createdAt": "2026-12-31T11:20:49.401Z",
   "agfm": {
     "version": "agfm 0.11.1",
     "executableName": "agfm.exe"
@@ -436,11 +436,24 @@
     ],
     "paraphraseItems": [],
     "paraphraseCandidates": 0,
+    "hostExpansion": {
+      "systemPrompt": "Create a search vocabulary for finding the answer in an operations handbook. List 12 space-separated keywords or short phrases. Use formal synonyms and related terms, not just words repeated from the question. Do not answer the question.",
+      "generatedQuery": "current access code secondary vault combination entry PIN unlock sequence secure room cipher password lock mechanism",
+      "generatorSawStoredFact": false,
+      "returnedItems": [
+        "paraphrase-fact"
+      ],
+      "candidatesConsidered": 2,
+      "retrievedTarget": true,
+      "answerUsedExpandedEvidence": false
+    },
     "checks": {
       "noEvidenceDoesNotKnow": true,
       "oracleKnows": true,
       "keywordRetrievalKnows": true,
-      "paraphraseFailsRetrievalAndAnswer": true
+      "paraphraseFailsRetrievalAndAnswer": true,
+      "hostExpansionRecoversRetrieval": true,
+      "hostExpansionAnswersAmbiguousParaphrase": false
     }
   },
   "modelAnswers": [
@@ -460,7 +473,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 675
+      "ms": 603
     },
     {
       "name": "oracle",
@@ -478,7 +491,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 517
+      "ms": 482
     },
     {
       "name": "control-keyword",
@@ -496,7 +509,7 @@
           "reasoning_tokens": 0
         }
       },
-      "ms": 166
+      "ms": 167
     },
     {
       "name": "paraphrase-retrieved",
@@ -515,11 +528,48 @@
         }
       },
       "ms": 92
+    },
+    {
+      "name": "host-query-expansion",
+      "evidenceProvided": false,
+      "answer": "current access code secondary vault combination entry PIN unlock sequence secure room cipher password lock mechanism",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 83,
+        "completion_tokens": 17,
+        "total_tokens": 100,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 673
+    },
+    {
+      "name": "paraphrase-after-host-expansion",
+      "evidenceProvided": true,
+      "answer": "不知道",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 131,
+        "completion_tokens": 2,
+        "total_tokens": 133,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 436
     }
   ],
   "summary": {
     "tokenEstimatorUndercounts": false,
     "structuredBudgetAcceptedExactOverspend": false,
-    "lexicalParaphraseGap": true
+    "lexicalParaphraseGap": true,
+    "hostExpansionRecoversParaphrase": true
   }
 }

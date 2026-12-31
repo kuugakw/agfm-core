@@ -293,6 +293,14 @@ node scripts/basalt-local-gaps.mjs --chat-base=http://127.0.0.1:8080 --chat-mode
 因此这里测到的是 **Core 的词面／哈希检索缺口**，不是模型不会读证据。修复后 `lexicalParaphraseGap` 仍为 `true`；
 需要语义召回时由宿主提供 embedding / rerank 或改写查询，Core 默认不暗藏另一个模型。
 
+**已经补上宿主侧的可选修复路径：** 探针现在让同一 qwen4 只看用户问题，先把它展开成运维手册可能使用的一组检索词，再用这组词
+调用原来的 `evidence`。生成器没有看到存储事实或 Core 的证据，输出只当作检索输入，不当作答案。最后一次报告生成的查询是
+`current access code secondary vault combination entry PIN unlock sequence secure room cipher password lock mechanism`，
+它让原先 0 候选的改写问题召回了 `paraphrase-fact`（候选 2、入选 1）；`hostExpansionRecoversParaphrase=true`。
+qwen4 面对原始含歧义的改写问题仍可能因“cold archive”与“secondary strongroom”不能确定为同一地点而答“不知道”
+（`answerUsedExpandedEvidence=false`），而同份证据对直接提问能答对；这里声称修复的是检索入口，不是保证小模型判断同义实体。
+没有隐藏事实的扩展也会随模型运行波动，这次是单次观测；生产用应缓存改写、限制/过滤生成词并为额外模型调用计时。
+
 估算变保守也会改变活动窗口的淘汰时机。用新二进制复跑原有的真实 qwen4 续聊验收，
 [`basalt-qwen4-continuation-after-token-fix.json`](results/basalt-qwen4-continuation-after-token-fix.json) 的 14 项检查全部通过：
 第 9 轮开始时即淘汰到 190/360（旧估算下能多保留若干轮），窗口内旧暗号消失、模型答“不知道”；从 staging 显式重注后模型答出

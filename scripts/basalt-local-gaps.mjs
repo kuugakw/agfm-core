@@ -247,6 +247,48 @@ async function main() {
   const oracle = await ask('oracle', controlQuery, `[evidence 1; document=paraphrase-fact]\n${fact}`);
   const control = await ask('control-keyword', controlQuery, formatPack(controlPack));
   const retrieved = await ask('paraphrase-retrieved', paraphraseQuery, formatPack(paraphrasePack));
+
+  // Optional host-side query expansion. The generator sees only the question,
+  // never the stored fact or Core's evidence. Its vocabulary is untrusted input
+  // to the deterministic retriever, not an answer and not a Core model call.
+  const expansionSystem = [
+    'Create a search vocabulary for finding the answer in an operations handbook.',
+    'List 12 space-separated keywords or short phrases. Use formal synonyms and related terms,',
+    'not just words repeated from the question. Do not answer the question.',
+  ].join(' ');
+  const expansionStarted = performance.now();
+  const expansionResponse = await fetch(`${options.chatBase}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({
+      model: options.chatModel,
+      messages: [{ role: 'system', content: expansionSystem }, { role: 'user', content: paraphraseQuery }],
+      max_tokens: 120,
+      temperature: 0,
+      reasoning_effort: 'none',
+    }),
+    signal: AbortSignal.timeout(180_000),
+  });
+  if (!expansionResponse.ok) {
+    throw new Error(`查询扩展 HTTP ${expansionResponse.status}: ${await expansionResponse.text()}`);
+  }
+  const expansionBody = await expansionResponse.json();
+  const expansionRow = {
+    name: 'host-query-expansion',
+    evidenceProvided: false,
+    answer: expansionBody.choices?.[0]?.message?.content ?? '',
+    finish: expansionBody.choices?.[0]?.finish_reason,
+    usage: expansionBody.usage,
+    ms: Math.round(performance.now() - expansionStarted),
+  };
+  asks.push(expansionRow);
+  const expansionQuery = expansionRow.answer.trim();
+  const expansionPack = expansionQuery ? recall(expansionQuery) : null;
+  await ask(
+    'paraphrase-after-host-expansion',
+    paraphraseQuery,
+    expansionPack ? formatPack(expansionPack) : null,
+  );
   const answers = question => {
     const row = asks.find(entry => entry.name === question);
     return {
@@ -261,6 +303,15 @@ async function main() {
     controlItems: controlPack.items.map(entry => entry.citation.document_id),
     paraphraseItems: paraphrasePack.items.map(entry => entry.citation.document_id),
     paraphraseCandidates: paraphrasePack.candidates_considered,
+    hostExpansion: {
+      systemPrompt: expansionSystem,
+      generatedQuery: expansionQuery,
+      generatorSawStoredFact: false,
+      returnedItems: expansionPack?.items.map(entry => entry.citation.document_id) ?? [],
+      candidatesConsidered: expansionPack?.candidates_considered ?? 0,
+      retrievedTarget: expansionPack?.items.some(entry => entry.citation.document_id === 'paraphrase-fact') ?? false,
+      answerUsedExpandedEvidence: answers('paraphrase-after-host-expansion').secretFound,
+    },
     checks: {
       noEvidenceDoesNotKnow: answers('closed').unknown && !answers('closed').secretFound,
       oracleKnows: answers('oracle').secretFound,
@@ -268,6 +319,10 @@ async function main() {
       paraphraseFailsRetrievalAndAnswer:
         paraphrasePack.items.length === 0 && answers('paraphrase-retrieved').unknown
         && !answers('paraphrase-retrieved').secretFound,
+      hostExpansionRecoversRetrieval:
+        expansionQuery.length > 0
+        && (expansionPack?.items.some(entry => entry.citation.document_id === 'paraphrase-fact') ?? false),
+      hostExpansionAnswersAmbiguousParaphrase: answers('paraphrase-after-host-expansion').secretFound,
     },
   };
 
@@ -300,7 +355,15 @@ async function main() {
       tokenEstimatorUndercounts: corpusEstimated < corpusActual || budgetCase.exactBasaltTokens > budgetCase.estimatedTokens,
       structuredBudgetAcceptedExactOverspend:
         budgetCase.packItemCountAtBudget > 0 && !budgetCase.fitsExactTokenizer,
-      lexicalParaphraseGap: Object.values(lexicalCase.checks).every(Boolean),
+      lexicalParaphraseGap:
+        lexicalCase.checks.noEvidenceDoesNotKnow
+        && lexicalCase.checks.oracleKnows
+        && lexicalCase.checks.keywordRetrievalKnows
+        && lexicalCase.checks.paraphraseFailsRetrievalAndAnswer,
+      hostExpansionRecoversParaphrase:
+        lexicalCase.checks.noEvidenceDoesNotKnow
+        && lexicalCase.checks.keywordRetrievalKnows
+        && lexicalCase.checks.hostExpansionRecoversRetrieval,
     },
   };
   if (options.out) {
