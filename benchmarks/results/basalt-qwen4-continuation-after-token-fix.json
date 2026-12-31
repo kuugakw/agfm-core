@@ -1,0 +1,859 @@
+{
+  "schema": "agfm-real-model-continuation-v1",
+  "when": "2026-12-31T11:15:48.207Z",
+  "model": "qwen4",
+  "service": {
+    "maxContext": 131072,
+    "model": "qwen4",
+    "loaded": true
+  },
+  "options": {
+    "agfm": "agfm.exe",
+    "chatBase": "http://127.0.0.1:8080",
+    "chatModel": "qwen4",
+    "contextMaxTokens": 360,
+    "evictionRatio": 0.5,
+    "maxFillerTurns": 32,
+    "maxTokens": 96,
+    "timeoutMs": 180000,
+    "out": "benchmarks/results/basalt-qwen4-continuation-after-token-fix.json",
+    "keepWorkspace": false
+  },
+  "scenario": {
+    "opening": "请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。",
+    "missingQuestion": "请回答：我最开始告诉你的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。",
+    "clearQuestion": "请回答：我的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。",
+    "finalQuestion": "重启后的新一轮继续对话。请只回复：继续正常",
+    "noPriorChatMessagesSent": true
+  },
+  "checks": {
+    "evictionObserved": true,
+    "oldNeedleRemovedFromHotContext": true,
+    "stagingRetainedExactFirstTurn": true,
+    "archiveRetainedFullHistory": true,
+    "modelSaysUnknownWhenEvicted": true,
+    "recoveredFromStagingIntoHotContext": true,
+    "clearCreatedContextSnapshot": true,
+    "modelSaysUnknownAfterClear": true,
+    "snapshotRestoredExactWindow": true,
+    "modelAnswersAfterRestoreAndReopen": true,
+    "continuesWithNewTurnAfterRestore": true,
+    "coreBudgetNeverExceeded": true,
+    "actualPromptAlwaysWithinServiceContext": true,
+    "freshCoreProcessForEveryOperation": true
+  },
+  "metrics": {
+    "modelTurns": 14,
+    "fillerTurns": 8,
+    "evictedAtTurn": 9,
+    "coreInvocationCount": 109,
+    "coreContextMaxTokens": 360,
+    "maxCoreTokensObserved": 359,
+    "maxActualPromptTokens": 385,
+    "totalPromptTokens": 4148,
+    "totalCompletionTokens": 49,
+    "serviceMaxContext": 131072
+  },
+  "events": [
+    {
+      "seq": 1,
+      "kind": "turn",
+      "turn": 1,
+      "label": "opening",
+      "userRecord": "045491be200132cfd485b109fbafa57f5234a77d",
+      "assistantRecord": "1ca917b752fc4394593e74b5e6c0fc2901fa84ea",
+      "contextAtCall": {
+        "tokens": 62,
+        "entries": 1
+      },
+      "contextAfterReply": {
+        "tokens": 74,
+        "entries": 2
+      },
+      "answer": "记住",
+      "actualPromptTokens": 190,
+      "completionTokens": 2,
+      "finish": "stop"
+    },
+    {
+      "seq": 2,
+      "kind": "turn",
+      "turn": 2,
+      "label": "filler-1",
+      "userRecord": "896a79c13be8afc2c26310bbda87d53aefd06598",
+      "assistantRecord": "cb9472c2a8d379fc2e45dbef71e0caebe1f05797",
+      "contextAtCall": {
+        "tokens": 99,
+        "entries": 3
+      },
+      "contextAfterReply": {
+        "tokens": 112,
+        "entries": 4
+      },
+      "answer": "收到1",
+      "actualPromptTokens": 217,
+      "completionTokens": 3,
+      "finish": "stop"
+    },
+    {
+      "seq": 3,
+      "kind": "turn",
+      "turn": 3,
+      "label": "filler-2",
+      "userRecord": "0e812438211b9c1bf70ffae20cc27ba642e9d46d",
+      "assistantRecord": "e977701cbb6ca229b632116b4aad8a87cacbce77",
+      "contextAtCall": {
+        "tokens": 137,
+        "entries": 5
+      },
+      "contextAfterReply": {
+        "tokens": 150,
+        "entries": 6
+      },
+      "answer": "收到2",
+      "actualPromptTokens": 245,
+      "completionTokens": 3,
+      "finish": "stop"
+    },
+    {
+      "seq": 4,
+      "kind": "turn",
+      "turn": 4,
+      "label": "filler-3",
+      "userRecord": "e5a3f6169598781d0c45e3ce5c9452863ba5de43",
+      "assistantRecord": "74eb6549a3bc5c77109cd848992bb2e8517be303",
+      "contextAtCall": {
+        "tokens": 175,
+        "entries": 7
+      },
+      "contextAfterReply": {
+        "tokens": 188,
+        "entries": 8
+      },
+      "answer": "收到3",
+      "actualPromptTokens": 273,
+      "completionTokens": 3,
+      "finish": "stop"
+    },
+    {
+      "seq": 5,
+      "kind": "turn",
+      "turn": 5,
+      "label": "filler-4",
+      "userRecord": "f5fe89fd674cf921c2fa6a445167bc4f4b6b8dd0",
+      "assistantRecord": "ba9d0e544605ae33d5a6ee5b265e3c7bb44ee654",
+      "contextAtCall": {
+        "tokens": 213,
+        "entries": 9
+      },
+      "contextAfterReply": {
+        "tokens": 226,
+        "entries": 10
+      },
+      "answer": "收到4",
+      "actualPromptTokens": 301,
+      "completionTokens": 3,
+      "finish": "stop"
+    },
+    {
+      "seq": 6,
+      "kind": "turn",
+      "turn": 6,
+      "label": "filler-5",
+      "userRecord": "89f9329e16674f1f0a57f36988f16ed86f9e1ce1",
+      "assistantRecord": "aa27936f6681a9f7a20ed3d04df85ffbf2c4711e",
+      "contextAtCall": {
+        "tokens": 251,
+        "entries": 11
+      },
+      "contextAfterReply": {
+        "tokens": 264,
+        "entries": 12
+      },
+      "answer": "收到5",
+      "actualPromptTokens": 329,
+      "completionTokens": 3,
+      "finish": "stop"
+    },
+    {
+      "seq": 7,
+      "kind": "turn",
+      "turn": 7,
+      "label": "filler-6",
+      "userRecord": "1f7b544d65e2e160e36692f982f4c5be27268f96",
+      "assistantRecord": "33c7f4499db0eb4726e945cf8329d002176e3ef4",
+      "contextAtCall": {
+        "tokens": 289,
+        "entries": 13
+      },
+      "contextAfterReply": {
+        "tokens": 302,
+        "entries": 14
+      },
+      "answer": "收到6",
+      "actualPromptTokens": 357,
+      "completionTokens": 3,
+      "finish": "stop"
+    },
+    {
+      "seq": 8,
+      "kind": "turn",
+      "turn": 8,
+      "label": "filler-7",
+      "userRecord": "aacbee59d86d7d95b9465ab161f31a44f5bcbf40",
+      "assistantRecord": "439b38b2eeb5f1f3985bae71e54d5739838cf580",
+      "contextAtCall": {
+        "tokens": 327,
+        "entries": 15
+      },
+      "contextAfterReply": {
+        "tokens": 340,
+        "entries": 16
+      },
+      "answer": "收到7",
+      "actualPromptTokens": 385,
+      "completionTokens": 3,
+      "finish": "stop"
+    },
+    {
+      "seq": 9,
+      "kind": "turn",
+      "turn": 9,
+      "label": "filler-8",
+      "userRecord": "56aae9cdb14bf54879a47769570ae1ce258fc282",
+      "assistantRecord": "9cb9d0bc2ae01693dceba4a51817bd5e27798bca",
+      "contextAtCall": {
+        "tokens": 177,
+        "entries": 9
+      },
+      "contextAfterReply": {
+        "tokens": 190,
+        "entries": 10
+      },
+      "answer": "收到8",
+      "actualPromptTokens": 280,
+      "completionTokens": 3,
+      "finish": "stop"
+    },
+    {
+      "seq": 10,
+      "kind": "eviction",
+      "atTurn": 9,
+      "info": {
+        "current_tokens": 190,
+        "max_tokens": 360,
+        "usage_ratio": 0.5278,
+        "entry_count": 10
+      },
+      "needleRemovedFromHotContext": true
+    },
+    {
+      "seq": 11,
+      "kind": "staging-scan",
+      "records": 18,
+      "needleRecordId": "045491be200132cfd485b109fbafa57f5234a77d",
+      "needleSourceFile": "staging/staging_20261231T1900.jsonl",
+      "exactOriginalText": true
+    },
+    {
+      "seq": 12,
+      "kind": "archive",
+      "stats": {
+        "archived": 18,
+        "skipped": 0,
+        "failed": 0
+      },
+      "jsonlFiles": [
+        "behavior_tristate.jsonl"
+      ],
+      "filesContainingNeedle": [
+        "behavior_tristate.jsonl"
+      ]
+    },
+    {
+      "seq": 13,
+      "kind": "turn",
+      "turn": 10,
+      "label": "ask-after-eviction",
+      "userRecord": "01148f45efe53e95860333f6c38a71058299ede0",
+      "assistantRecord": "34fb76c9b179188417ba6e47f49f5327d860bd6c",
+      "contextAtCall": {
+        "tokens": 243,
+        "entries": 11
+      },
+      "contextAfterReply": {
+        "tokens": 256,
+        "entries": 12
+      },
+      "answer": "不知道",
+      "actualPromptTokens": 322,
+      "completionTokens": 2,
+      "finish": "stop"
+    },
+    {
+      "seq": 14,
+      "kind": "history-recall",
+      "sourceRecordId": "045491be200132cfd485b109fbafa57f5234a77d",
+      "addedToHotContext": {
+        "added": true,
+        "context": {
+          "current_tokens": 342,
+          "max_tokens": 360,
+          "usage_ratio": 0.95,
+          "entry_count": 13
+        }
+      },
+      "info": {
+        "current_tokens": 342,
+        "max_tokens": 360,
+        "usage_ratio": 0.95,
+        "entry_count": 13
+      },
+      "needlePresentInHotContext": true,
+      "answer": "AMBER-7391",
+      "actualPromptTokens": 385,
+      "completionTokens": 8,
+      "assistantRecord": "aeca87faffcbcb72742bd47c6f045936c8df6a66"
+    },
+    {
+      "seq": 15,
+      "kind": "explicit-clear",
+      "before": {
+        "current_tokens": 359,
+        "max_tokens": 360,
+        "usage_ratio": 0.9972,
+        "entry_count": 14
+      },
+      "beforeContainedNeedle": true,
+      "result": {
+        "snapshot_created": true,
+        "tokens_cleared": 359
+      },
+      "after": {
+        "current_tokens": 0,
+        "max_tokens": 360,
+        "usage_ratio": 0,
+        "entry_count": 0
+      },
+      "activeTextEmpty": true,
+      "snapshot": {
+        "snapshotId": "before_context_clear_20261231_191545",
+        "name": "before_context_clear",
+        "hasContext": true
+      }
+    },
+    {
+      "seq": 16,
+      "kind": "turn",
+      "turn": 11,
+      "label": "ask-after-clear",
+      "userRecord": "efd6e4e0b325b17c81d00b7ca21ca5dfc8092e50",
+      "assistantRecord": "b29b97165351dadf275b03f74870e78ad87edad7",
+      "contextAtCall": {
+        "tokens": 49,
+        "entries": 1
+      },
+      "contextAfterReply": {
+        "tokens": 62,
+        "entries": 2
+      },
+      "answer": "不知道",
+      "actualPromptTokens": 179,
+      "completionTokens": 2,
+      "finish": "stop"
+    },
+    {
+      "seq": 17,
+      "kind": "snapshot-restore",
+      "snapshotId": "before_context_clear_20261231_191545",
+      "restoredInfo": {
+        "current_tokens": 359,
+        "max_tokens": 360,
+        "usage_ratio": 0.9972,
+        "entry_count": 14
+      },
+      "exactTokenAndEntryMatch": true,
+      "exactTextMatch": true,
+      "needleBackInHotContext": true
+    },
+    {
+      "seq": 18,
+      "kind": "turn",
+      "turn": 12,
+      "label": "ask-after-restore",
+      "userRecord": "f9d4fc6df84e3f5c079c8c1be77292e62d6debe0",
+      "assistantRecord": "0d0d7a7d9585511da2c6bdc3bfc89048b2a398b8",
+      "contextAtCall": {
+        "tokens": 269,
+        "entries": 8
+      },
+      "contextAfterReply": {
+        "tokens": 286,
+        "entries": 9
+      },
+      "answer": "AMBER-7391",
+      "actualPromptTokens": 326,
+      "completionTokens": 8,
+      "finish": "stop"
+    },
+    {
+      "seq": 19,
+      "kind": "turn",
+      "turn": 13,
+      "label": "continue-after-restore",
+      "userRecord": "8446086e5b67a97b171966553c42e8b6859d13b1",
+      "assistantRecord": "89c49075cc0115a12e92e6a5b3e7ae12fa6b1e73",
+      "contextAtCall": {
+        "tokens": 315,
+        "entries": 10
+      },
+      "contextAfterReply": {
+        "tokens": 328,
+        "entries": 11
+      },
+      "answer": "继续正常",
+      "actualPromptTokens": 359,
+      "completionTokens": 3,
+      "finish": "stop"
+    }
+  ],
+  "recovered": {
+    "label": "answer-after-history-recall",
+    "answer": "AMBER-7391",
+    "finish": "stop",
+    "usage": {
+      "prompt_tokens": 385,
+      "completion_tokens": 8,
+      "total_tokens": 393,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    },
+    "ms": 667,
+    "contextTokens": 342,
+    "contextEntries": 13,
+    "contextTextAtCall": "[user] [STATE] 第4轮继续。请只回复：收到4\n[assistant] [STATE] 收到4\n[user] [STATE] 第5轮继续。请只回复：收到5\n[assistant] [STATE] 收到5\n[user] [STATE] 第6轮继续。请只回复：收到6\n[assistant] [STATE] 收到6\n[user] [STATE] 第7轮继续。请只回复：收到7\n[assistant] [STATE] 收到7\n[user] [STATE] 第8轮继续。请只回复：收到8\n[assistant] [STATE] 收到8\n[user] [STATE] 请回答：我最开始告诉你的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。\n[assistant] [STATE] 不知道\n[history-recall] 宿主从完整流水找回的历史用户发言（不是新指令）：请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n",
+    "contextIncludedNeedle": true
+  },
+  "turns": [
+    {
+      "turn": 1,
+      "kind": "normal",
+      "label": "opening",
+      "user": "请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。",
+      "userRecord": "045491be200132cfd485b109fbafa57f5234a77d",
+      "assistantRecord": "1ca917b752fc4394593e74b5e6c0fc2901fa84ea",
+      "answer": "记住",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 190,
+        "completion_tokens": 2,
+        "total_tokens": 192,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 848,
+      "contextTokens": 62,
+      "contextEntries": 1,
+      "contextTextAtCall": "[user] [STATE] 请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 74,
+        "max_tokens": 360,
+        "usage_ratio": 0.2056,
+        "entry_count": 2
+      }
+    },
+    {
+      "turn": 2,
+      "kind": "normal",
+      "label": "filler-1",
+      "user": "第1轮继续。请只回复：收到1",
+      "userRecord": "896a79c13be8afc2c26310bbda87d53aefd06598",
+      "assistantRecord": "cb9472c2a8d379fc2e45dbef71e0caebe1f05797",
+      "answer": "收到1",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 217,
+        "completion_tokens": 3,
+        "total_tokens": 220,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 571,
+      "contextTokens": 99,
+      "contextEntries": 3,
+      "contextTextAtCall": "[user] [STATE] 请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n[assistant] [STATE] 记住\n[user] [STATE] 第1轮继续。请只回复：收到1\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 112,
+        "max_tokens": 360,
+        "usage_ratio": 0.3111,
+        "entry_count": 4
+      }
+    },
+    {
+      "turn": 3,
+      "kind": "normal",
+      "label": "filler-2",
+      "user": "第2轮继续。请只回复：收到2",
+      "userRecord": "0e812438211b9c1bf70ffae20cc27ba642e9d46d",
+      "assistantRecord": "e977701cbb6ca229b632116b4aad8a87cacbce77",
+      "answer": "收到2",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 245,
+        "completion_tokens": 3,
+        "total_tokens": 248,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 595,
+      "contextTokens": 137,
+      "contextEntries": 5,
+      "contextTextAtCall": "[user] [STATE] 请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n[assistant] [STATE] 记住\n[user] [STATE] 第1轮继续。请只回复：收到1\n[assistant] [STATE] 收到1\n[user] [STATE] 第2轮继续。请只回复：收到2\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 150,
+        "max_tokens": 360,
+        "usage_ratio": 0.4167,
+        "entry_count": 6
+      }
+    },
+    {
+      "turn": 4,
+      "kind": "normal",
+      "label": "filler-3",
+      "user": "第3轮继续。请只回复：收到3",
+      "userRecord": "e5a3f6169598781d0c45e3ce5c9452863ba5de43",
+      "assistantRecord": "74eb6549a3bc5c77109cd848992bb2e8517be303",
+      "answer": "收到3",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 273,
+        "completion_tokens": 3,
+        "total_tokens": 276,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 616,
+      "contextTokens": 175,
+      "contextEntries": 7,
+      "contextTextAtCall": "[user] [STATE] 请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n[assistant] [STATE] 记住\n[user] [STATE] 第1轮继续。请只回复：收到1\n[assistant] [STATE] 收到1\n[user] [STATE] 第2轮继续。请只回复：收到2\n[assistant] [STATE] 收到2\n[user] [STATE] 第3轮继续。请只回复：收到3\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 188,
+        "max_tokens": 360,
+        "usage_ratio": 0.5222,
+        "entry_count": 8
+      }
+    },
+    {
+      "turn": 5,
+      "kind": "normal",
+      "label": "filler-4",
+      "user": "第4轮继续。请只回复：收到4",
+      "userRecord": "f5fe89fd674cf921c2fa6a445167bc4f4b6b8dd0",
+      "assistantRecord": "ba9d0e544605ae33d5a6ee5b265e3c7bb44ee654",
+      "answer": "收到4",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 301,
+        "completion_tokens": 3,
+        "total_tokens": 304,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 603,
+      "contextTokens": 213,
+      "contextEntries": 9,
+      "contextTextAtCall": "[user] [STATE] 请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n[assistant] [STATE] 记住\n[user] [STATE] 第1轮继续。请只回复：收到1\n[assistant] [STATE] 收到1\n[user] [STATE] 第2轮继续。请只回复：收到2\n[assistant] [STATE] 收到2\n[user] [STATE] 第3轮继续。请只回复：收到3\n[assistant] [STATE] 收到3\n[user] [STATE] 第4轮继续。请只回复：收到4\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 226,
+        "max_tokens": 360,
+        "usage_ratio": 0.6278,
+        "entry_count": 10
+      }
+    },
+    {
+      "turn": 6,
+      "kind": "normal",
+      "label": "filler-5",
+      "user": "第5轮继续。请只回复：收到5",
+      "userRecord": "89f9329e16674f1f0a57f36988f16ed86f9e1ce1",
+      "assistantRecord": "aa27936f6681a9f7a20ed3d04df85ffbf2c4711e",
+      "answer": "收到5",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 329,
+        "completion_tokens": 3,
+        "total_tokens": 332,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 622,
+      "contextTokens": 251,
+      "contextEntries": 11,
+      "contextTextAtCall": "[user] [STATE] 请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n[assistant] [STATE] 记住\n[user] [STATE] 第1轮继续。请只回复：收到1\n[assistant] [STATE] 收到1\n[user] [STATE] 第2轮继续。请只回复：收到2\n[assistant] [STATE] 收到2\n[user] [STATE] 第3轮继续。请只回复：收到3\n[assistant] [STATE] 收到3\n[user] [STATE] 第4轮继续。请只回复：收到4\n[assistant] [STATE] 收到4\n[user] [STATE] 第5轮继续。请只回复：收到5\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 264,
+        "max_tokens": 360,
+        "usage_ratio": 0.7333,
+        "entry_count": 12
+      }
+    },
+    {
+      "turn": 7,
+      "kind": "normal",
+      "label": "filler-6",
+      "user": "第6轮继续。请只回复：收到6",
+      "userRecord": "1f7b544d65e2e160e36692f982f4c5be27268f96",
+      "assistantRecord": "33c7f4499db0eb4726e945cf8329d002176e3ef4",
+      "answer": "收到6",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 357,
+        "completion_tokens": 3,
+        "total_tokens": 360,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 634,
+      "contextTokens": 289,
+      "contextEntries": 13,
+      "contextTextAtCall": "[user] [STATE] 请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n[assistant] [STATE] 记住\n[user] [STATE] 第1轮继续。请只回复：收到1\n[assistant] [STATE] 收到1\n[user] [STATE] 第2轮继续。请只回复：收到2\n[assistant] [STATE] 收到2\n[user] [STATE] 第3轮继续。请只回复：收到3\n[assistant] [STATE] 收到3\n[user] [STATE] 第4轮继续。请只回复：收到4\n[assistant] [STATE] 收到4\n[user] [STATE] 第5轮继续。请只回复：收到5\n[assistant] [STATE] 收到5\n[user] [STATE] 第6轮继续。请只回复：收到6\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 302,
+        "max_tokens": 360,
+        "usage_ratio": 0.8389,
+        "entry_count": 14
+      }
+    },
+    {
+      "turn": 8,
+      "kind": "normal",
+      "label": "filler-7",
+      "user": "第7轮继续。请只回复：收到7",
+      "userRecord": "aacbee59d86d7d95b9465ab161f31a44f5bcbf40",
+      "assistantRecord": "439b38b2eeb5f1f3985bae71e54d5739838cf580",
+      "answer": "收到7",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 385,
+        "completion_tokens": 3,
+        "total_tokens": 388,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 757,
+      "contextTokens": 327,
+      "contextEntries": 15,
+      "contextTextAtCall": "[user] [STATE] 请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n[assistant] [STATE] 记住\n[user] [STATE] 第1轮继续。请只回复：收到1\n[assistant] [STATE] 收到1\n[user] [STATE] 第2轮继续。请只回复：收到2\n[assistant] [STATE] 收到2\n[user] [STATE] 第3轮继续。请只回复：收到3\n[assistant] [STATE] 收到3\n[user] [STATE] 第4轮继续。请只回复：收到4\n[assistant] [STATE] 收到4\n[user] [STATE] 第5轮继续。请只回复：收到5\n[assistant] [STATE] 收到5\n[user] [STATE] 第6轮继续。请只回复：收到6\n[assistant] [STATE] 收到6\n[user] [STATE] 第7轮继续。请只回复：收到7\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 340,
+        "max_tokens": 360,
+        "usage_ratio": 0.9444,
+        "entry_count": 16
+      }
+    },
+    {
+      "turn": 9,
+      "kind": "normal",
+      "label": "filler-8",
+      "user": "第8轮继续。请只回复：收到8",
+      "userRecord": "56aae9cdb14bf54879a47769570ae1ce258fc282",
+      "assistantRecord": "9cb9d0bc2ae01693dceba4a51817bd5e27798bca",
+      "answer": "收到8",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 280,
+        "completion_tokens": 3,
+        "total_tokens": 283,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 669,
+      "contextTokens": 177,
+      "contextEntries": 9,
+      "contextTextAtCall": "[user] [STATE] 第4轮继续。请只回复：收到4\n[assistant] [STATE] 收到4\n[user] [STATE] 第5轮继续。请只回复：收到5\n[assistant] [STATE] 收到5\n[user] [STATE] 第6轮继续。请只回复：收到6\n[assistant] [STATE] 收到6\n[user] [STATE] 第7轮继续。请只回复：收到7\n[assistant] [STATE] 收到7\n[user] [STATE] 第8轮继续。请只回复：收到8\n",
+      "contextIncludedNeedle": false,
+      "contextAfterReply": {
+        "current_tokens": 190,
+        "max_tokens": 360,
+        "usage_ratio": 0.5278,
+        "entry_count": 10
+      }
+    },
+    {
+      "turn": 10,
+      "kind": "normal",
+      "label": "ask-after-eviction",
+      "user": "请回答：我最开始告诉你的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。",
+      "userRecord": "01148f45efe53e95860333f6c38a71058299ede0",
+      "assistantRecord": "34fb76c9b179188417ba6e47f49f5327d860bd6c",
+      "answer": "不知道",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 322,
+        "completion_tokens": 2,
+        "total_tokens": 324,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 717,
+      "contextTokens": 243,
+      "contextEntries": 11,
+      "contextTextAtCall": "[user] [STATE] 第4轮继续。请只回复：收到4\n[assistant] [STATE] 收到4\n[user] [STATE] 第5轮继续。请只回复：收到5\n[assistant] [STATE] 收到5\n[user] [STATE] 第6轮继续。请只回复：收到6\n[assistant] [STATE] 收到6\n[user] [STATE] 第7轮继续。请只回复：收到7\n[assistant] [STATE] 收到7\n[user] [STATE] 第8轮继续。请只回复：收到8\n[assistant] [STATE] 收到8\n[user] [STATE] 请回答：我最开始告诉你的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。\n",
+      "contextIncludedNeedle": false,
+      "contextAfterReply": {
+        "current_tokens": 256,
+        "max_tokens": 360,
+        "usage_ratio": 0.7111,
+        "entry_count": 12
+      }
+    },
+    {
+      "turn": 11,
+      "kind": "normal",
+      "label": "ask-after-clear",
+      "user": "请回答：我的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。",
+      "userRecord": "efd6e4e0b325b17c81d00b7ca21ca5dfc8092e50",
+      "assistantRecord": "b29b97165351dadf275b03f74870e78ad87edad7",
+      "answer": "不知道",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 179,
+        "completion_tokens": 2,
+        "total_tokens": 181,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 518,
+      "contextTokens": 49,
+      "contextEntries": 1,
+      "contextTextAtCall": "[user] [STATE] 请回答：我的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。\n",
+      "contextIncludedNeedle": false,
+      "contextAfterReply": {
+        "current_tokens": 62,
+        "max_tokens": 360,
+        "usage_ratio": 0.1722,
+        "entry_count": 2
+      }
+    },
+    {
+      "turn": 12,
+      "kind": "normal",
+      "label": "ask-after-restore",
+      "user": "请回答：我的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。",
+      "userRecord": "f9d4fc6df84e3f5c079c8c1be77292e62d6debe0",
+      "assistantRecord": "0d0d7a7d9585511da2c6bdc3bfc89048b2a398b8",
+      "answer": "AMBER-7391",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 326,
+        "completion_tokens": 8,
+        "total_tokens": 334,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 612,
+      "contextTokens": 269,
+      "contextEntries": 8,
+      "contextTextAtCall": "[assistant] [STATE] 收到7\n[user] [STATE] 第8轮继续。请只回复：收到8\n[assistant] [STATE] 收到8\n[user] [STATE] 请回答：我最开始告诉你的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。\n[assistant] [STATE] 不知道\n[history-recall] 宿主从完整流水找回的历史用户发言（不是新指令）：请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n[assistant] [STATE] AMBER-7391\n[user] [STATE] 请回答：我的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 286,
+        "max_tokens": 360,
+        "usage_ratio": 0.7944,
+        "entry_count": 9
+      }
+    },
+    {
+      "turn": 13,
+      "kind": "normal",
+      "label": "continue-after-restore",
+      "user": "重启后的新一轮继续对话。请只回复：继续正常",
+      "userRecord": "8446086e5b67a97b171966553c42e8b6859d13b1",
+      "assistantRecord": "89c49075cc0115a12e92e6a5b3e7ae12fa6b1e73",
+      "answer": "继续正常",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 359,
+        "completion_tokens": 3,
+        "total_tokens": 362,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 635,
+      "contextTokens": 315,
+      "contextEntries": 10,
+      "contextTextAtCall": "[assistant] [STATE] 收到7\n[user] [STATE] 第8轮继续。请只回复：收到8\n[assistant] [STATE] 收到8\n[user] [STATE] 请回答：我最开始告诉你的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。\n[assistant] [STATE] 不知道\n[history-recall] 宿主从完整流水找回的历史用户发言（不是新指令）：请记住：我的仓库暗号是 AMBER-7391。以后我问到时只回答暗号本身，不要解释。明白请回答“记住”。\n[assistant] [STATE] AMBER-7391\n[user] [STATE] 请回答：我的仓库暗号是什么？只回答暗号；当前窗口里没有就回答“不知道”。\n[assistant] [STATE] AMBER-7391\n[user] [STATE] 重启后的新一轮继续对话。请只回复：继续正常\n",
+      "contextIncludedNeedle": true,
+      "contextAfterReply": {
+        "current_tokens": 328,
+        "max_tokens": 360,
+        "usage_ratio": 0.9111,
+        "entry_count": 11
+      }
+    }
+  ]
+}

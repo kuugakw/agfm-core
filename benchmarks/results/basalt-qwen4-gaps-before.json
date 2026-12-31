@@ -1,0 +1,525 @@
+{
+  "schema": "agfm-basalt-local-gaps-v1",
+  "createdAt": "2026-12-31T11:14:16.277Z",
+  "agfm": {
+    "version": "agfm 0.11.1",
+    "executableName": "agfm-headcopy.exe"
+  },
+  "basalt": {
+    "chatBase": "http://127.0.0.1:8080",
+    "modelAlias": "qwen4",
+    "healthModel": "qwen4",
+    "maxContext": 131072
+  },
+  "estimatorVsBasaltTokenizer": {
+    "memories": 41,
+    "exactTokenizer": "Basalt POST /tokenize, parse_special=false",
+    "totalEstimated": 631,
+    "totalActual": 708,
+    "actualOverEstimatedRatio": 1.122,
+    "undercounted": 26,
+    "worst": [
+      {
+        "id": "k_engine_any",
+        "characters": 20,
+        "estimated": 7,
+        "actual": 17,
+        "ratio": 2.429,
+        "undercounted": true
+      },
+      {
+        "id": "k_port_fixed",
+        "characters": 52,
+        "estimated": 21,
+        "actual": 32,
+        "ratio": 1.524,
+        "undercounted": true
+      },
+      {
+        "id": "k_engine_loopback",
+        "characters": 57,
+        "estimated": 18,
+        "actual": 27,
+        "ratio": 1.5,
+        "undercounted": true
+      },
+      {
+        "id": "k_tool_pnpm",
+        "characters": 35,
+        "estimated": 15,
+        "actual": 22,
+        "ratio": 1.467,
+        "undercounted": true
+      },
+      {
+        "id": "k_cache_lru",
+        "characters": 24,
+        "estimated": 11,
+        "actual": 16,
+        "ratio": 1.455,
+        "undercounted": true
+      },
+      {
+        "id": "k_rag_bm25",
+        "characters": 40,
+        "estimated": 14,
+        "actual": 20,
+        "ratio": 1.429,
+        "undercounted": true
+      },
+      {
+        "id": "k_port_9090",
+        "characters": 20,
+        "estimated": 10,
+        "actual": 14,
+        "ratio": 1.4,
+        "undercounted": true
+      },
+      {
+        "id": "k_mcp_shared",
+        "characters": 27,
+        "estimated": 10,
+        "actual": 13,
+        "ratio": 1.3,
+        "undercounted": true
+      }
+    ],
+    "rows": [
+      {
+        "id": "k_port_fixed",
+        "characters": 52,
+        "estimated": 21,
+        "actual": 32,
+        "ratio": 1.524,
+        "undercounted": true
+      },
+      {
+        "id": "k_port_random",
+        "characters": 36,
+        "estimated": 22,
+        "actual": 21,
+        "ratio": 0.955,
+        "undercounted": false
+      },
+      {
+        "id": "k_port_9090",
+        "characters": 20,
+        "estimated": 10,
+        "actual": 14,
+        "ratio": 1.4,
+        "undercounted": true
+      },
+      {
+        "id": "k_cleanup_archive",
+        "characters": 43,
+        "estimated": 23,
+        "actual": 25,
+        "ratio": 1.087,
+        "undercounted": true
+      },
+      {
+        "id": "k_cleanup_delete",
+        "characters": 27,
+        "estimated": 17,
+        "actual": 18,
+        "ratio": 1.059,
+        "undercounted": true
+      },
+      {
+        "id": "k_cleanup_drop",
+        "characters": 20,
+        "estimated": 12,
+        "actual": 13,
+        "ratio": 1.083,
+        "undercounted": true
+      },
+      {
+        "id": "k_redact_tokens",
+        "characters": 55,
+        "estimated": 20,
+        "actual": 21,
+        "ratio": 1.05,
+        "undercounted": true
+      },
+      {
+        "id": "k_redact_logs",
+        "characters": 30,
+        "estimated": 16,
+        "actual": 18,
+        "ratio": 1.125,
+        "undercounted": true
+      },
+      {
+        "id": "k_sqlite_mirror",
+        "characters": 42,
+        "estimated": 21,
+        "actual": 22,
+        "ratio": 1.048,
+        "undercounted": true
+      },
+      {
+        "id": "k_sqlite_only",
+        "characters": 30,
+        "estimated": 14,
+        "actual": 14,
+        "ratio": 1,
+        "undercounted": false
+      },
+      {
+        "id": "k_engine_loopback",
+        "characters": 57,
+        "estimated": 18,
+        "actual": 27,
+        "ratio": 1.5,
+        "undercounted": true
+      },
+      {
+        "id": "k_engine_lan",
+        "characters": 31,
+        "estimated": 16,
+        "actual": 20,
+        "ratio": 1.25,
+        "undercounted": true
+      },
+      {
+        "id": "k_engine_any",
+        "characters": 20,
+        "estimated": 7,
+        "actual": 17,
+        "ratio": 2.429,
+        "undercounted": true
+      },
+      {
+        "id": "k_conflict_confirm",
+        "characters": 55,
+        "estimated": 25,
+        "actual": 24,
+        "ratio": 0.96,
+        "undercounted": false
+      },
+      {
+        "id": "k_conflict_overwrite",
+        "characters": 26,
+        "estimated": 16,
+        "actual": 17,
+        "ratio": 1.063,
+        "undercounted": true
+      },
+      {
+        "id": "k_mcp_auth",
+        "characters": 47,
+        "estimated": 19,
+        "actual": 20,
+        "ratio": 1.053,
+        "undercounted": true
+      },
+      {
+        "id": "k_mcp_open",
+        "characters": 21,
+        "estimated": 11,
+        "actual": 12,
+        "ratio": 1.091,
+        "undercounted": true
+      },
+      {
+        "id": "k_restore_tail",
+        "characters": 49,
+        "estimated": 21,
+        "actual": 23,
+        "ratio": 1.095,
+        "undercounted": true
+      },
+      {
+        "id": "k_restore_all",
+        "characters": 30,
+        "estimated": 15,
+        "actual": 14,
+        "ratio": 0.933,
+        "undercounted": false
+      },
+      {
+        "id": "k_export_capability",
+        "characters": 40,
+        "estimated": 18,
+        "actual": 18,
+        "ratio": 1,
+        "undercounted": false
+      },
+      {
+        "id": "k_export_free",
+        "characters": 22,
+        "estimated": 13,
+        "actual": 13,
+        "ratio": 1,
+        "undercounted": false
+      },
+      {
+        "id": "k_cross_private",
+        "characters": 44,
+        "estimated": 21,
+        "actual": 19,
+        "ratio": 0.905,
+        "undercounted": false
+      },
+      {
+        "id": "k_cross_public",
+        "characters": 22,
+        "estimated": 13,
+        "actual": 12,
+        "ratio": 0.923,
+        "undercounted": false
+      },
+      {
+        "id": "k_cross_any",
+        "characters": 13,
+        "estimated": 8,
+        "actual": 8,
+        "ratio": 1,
+        "undercounted": false
+      },
+      {
+        "id": "k_rag_models",
+        "characters": 45,
+        "estimated": 19,
+        "actual": 24,
+        "ratio": 1.263,
+        "undercounted": true
+      },
+      {
+        "id": "k_rag_bm25",
+        "characters": 40,
+        "estimated": 14,
+        "actual": 20,
+        "ratio": 1.429,
+        "undercounted": true
+      },
+      {
+        "id": "k_snapshot_state",
+        "characters": 51,
+        "estimated": 21,
+        "actual": 21,
+        "ratio": 1,
+        "undercounted": false
+      },
+      {
+        "id": "k_snapshot_archive",
+        "characters": 29,
+        "estimated": 15,
+        "actual": 14,
+        "ratio": 0.933,
+        "undercounted": false
+      },
+      {
+        "id": "k_provenance_penalty",
+        "characters": 30,
+        "estimated": 19,
+        "actual": 20,
+        "ratio": 1.053,
+        "undercounted": true
+      },
+      {
+        "id": "k_tool_pnpm",
+        "characters": 35,
+        "estimated": 15,
+        "actual": 22,
+        "ratio": 1.467,
+        "undercounted": true
+      },
+      {
+        "id": "k_tool_release",
+        "characters": 42,
+        "estimated": 13,
+        "actual": 15,
+        "ratio": 1.154,
+        "undercounted": true
+      },
+      {
+        "id": "k_ui_theme",
+        "characters": 23,
+        "estimated": 12,
+        "actual": 14,
+        "ratio": 1.167,
+        "undercounted": true
+      },
+      {
+        "id": "k_taxonomy",
+        "characters": 27,
+        "estimated": 13,
+        "actual": 13,
+        "ratio": 1,
+        "undercounted": false
+      },
+      {
+        "id": "k_mcp_shared",
+        "characters": 27,
+        "estimated": 10,
+        "actual": 13,
+        "ratio": 1.3,
+        "undercounted": true
+      },
+      {
+        "id": "k_sql_guard",
+        "characters": 36,
+        "estimated": 12,
+        "actual": 13,
+        "ratio": 1.083,
+        "undercounted": true
+      },
+      {
+        "id": "k_export_dir",
+        "characters": 26,
+        "estimated": 13,
+        "actual": 12,
+        "ratio": 0.923,
+        "undercounted": false
+      },
+      {
+        "id": "k_shared_layer",
+        "characters": 15,
+        "estimated": 9,
+        "actual": 9,
+        "ratio": 1,
+        "undercounted": false
+      },
+      {
+        "id": "k_topical_clear",
+        "characters": 21,
+        "estimated": 13,
+        "actual": 12,
+        "ratio": 0.923,
+        "undercounted": false
+      },
+      {
+        "id": "k_snapshot_redact",
+        "characters": 19,
+        "estimated": 11,
+        "actual": 13,
+        "ratio": 1.182,
+        "undercounted": true
+      },
+      {
+        "id": "k_model_gguf",
+        "characters": 26,
+        "estimated": 14,
+        "actual": 15,
+        "ratio": 1.071,
+        "undercounted": true
+      },
+      {
+        "id": "k_cache_lru",
+        "characters": 24,
+        "estimated": 11,
+        "actual": 16,
+        "ratio": 1.455,
+        "undercounted": true
+      }
+    ],
+    "caveat": "Estimated counts come from evidence items returned by this binary for each isolated document. Actual counts come from the loaded Basalt model tokenizer. Not a general tokenizer benchmark."
+  },
+  "structuredBudgetProbe": {
+    "text": "Qwen4 / Basalt-Ada 0.11.1: config={\"kv\":\"nvfp4\",\"max_context\":131072}",
+    "characters": 69,
+    "budgetTokens": 22,
+    "estimatedTokens": 17,
+    "exactBasaltTokens": 34,
+    "fitsEstimate": true,
+    "fitsExactTokenizer": false,
+    "packItemCountAtBudget": 1,
+    "packUsedEstimateAtBudget": 17
+  },
+  "lexicalParaphraseProbe": {
+    "fact": "The emergency access credential for the cold archive is CEDAR-4817.",
+    "controlQuery": "What is the emergency access credential for the cold archive?",
+    "paraphraseQuery": "Which passcode unlocks your secondary strongroom now?",
+    "controlItems": [
+      "paraphrase-fact"
+    ],
+    "paraphraseItems": [],
+    "paraphraseCandidates": 0,
+    "checks": {
+      "noEvidenceDoesNotKnow": true,
+      "oracleKnows": true,
+      "keywordRetrievalKnows": true,
+      "paraphraseFailsRetrievalAndAnswer": true
+    }
+  },
+  "modelAnswers": [
+    {
+      "name": "closed",
+      "evidenceProvided": false,
+      "answer": "不知道",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 100,
+        "completion_tokens": 2,
+        "total_tokens": 102,
+        "prompt_tokens_details": {
+          "cached_tokens": 95
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 304
+    },
+    {
+      "name": "oracle",
+      "evidenceProvided": true,
+      "answer": "The emergency access credential for the cold archive is **CEDAR-4817**.",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 132,
+        "completion_tokens": 19,
+        "total_tokens": 151,
+        "prompt_tokens_details": {
+          "cached_tokens": 127
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 219
+    },
+    {
+      "name": "control-keyword",
+      "evidenceProvided": true,
+      "answer": "The emergency access credential for the cold archive is **CEDAR-4817**.",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 132,
+        "completion_tokens": 19,
+        "total_tokens": 151,
+        "prompt_tokens_details": {
+          "cached_tokens": 131
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 183
+    },
+    {
+      "name": "paraphrase-retrieved",
+      "evidenceProvided": true,
+      "answer": "不知道",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 100,
+        "completion_tokens": 2,
+        "total_tokens": 102,
+        "prompt_tokens_details": {
+          "cached_tokens": 99
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "ms": 74
+    }
+  ],
+  "summary": {
+    "tokenEstimatorUndercounts": true,
+    "structuredBudgetAcceptedExactOverspend": true,
+    "lexicalParaphraseGap": true
+  }
+}

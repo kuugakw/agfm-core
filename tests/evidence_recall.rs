@@ -236,10 +236,10 @@ fn greedy_is_deterministic_skips_oversized_and_respects_hard_budget() {
         first.items[0].citation.document_id.as_deref(),
         Some("small")
     );
-    assert_eq!(first.items[0].token_estimate, 2);
-    assert_eq!(first.used_tokens, 2);
+    assert_eq!(first.items[0].token_estimate, 3);
+    assert_eq!(first.used_tokens, 3);
     assert!(first.used_tokens <= first.token_budget);
-    assert_eq!(first.remaining_tokens, 8);
+    assert_eq!(first.remaining_tokens, 7);
     assert_eq!(first.omitted_by_budget, 1);
     assert_eq!(first.omitted_by_limit, 0);
 }
@@ -315,6 +315,74 @@ fn scoped_recall_never_leaks_hidden_namespaces_and_denies_explicit_out_of_scope(
         .recall_evidence("cipher", &EvidenceOptions::new(500).namespace("beta"))
         .unwrap_err();
     assert!(matches!(err, MemoryError::PermissionDenied(_)), "{err:?}");
+
+    // The host-supplied counter must not bypass the same capability boundary.
+    let measured = session
+        .recall_evidence_with_token_counter("cipher", &EvidenceOptions::new(4_000), |text| {
+            Ok(text.len())
+        })
+        .unwrap();
+    assert!(!measured.items.is_empty());
+    assert!(measured
+        .items
+        .iter()
+        .all(|item| item.citation.namespace == "alpha" && item.token_estimate == item.text.len()));
+    assert!(measured
+        .items
+        .iter()
+        .all(|item| !item.text.contains("BETA_SECRET")));
+}
+
+#[test]
+fn host_token_counter_drives_budget_and_propagates_failure() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    let text = "budget alpha";
+    hub.remember(RememberRequest::new(text, "ops").doc_id("exact"))
+        .unwrap();
+    let base = EvidenceOptions::new(text.chars().count())
+        .top_k(1)
+        .include_episodes(false)
+        .include_graph(false);
+
+    // The old estimate sees ordinary words; the host's tokenizer says this text
+    // costs exactly its character count. Selection must use the host's figure.
+    let packed = hub
+        .recall_evidence_with_token_counter("budget", &base, |text| Ok(text.chars().count()))
+        .unwrap();
+    assert_eq!(packed.items.len(), 1);
+    assert_eq!(packed.items[0].text, text);
+    assert_eq!(packed.items[0].token_estimate, text.chars().count());
+    assert_eq!(packed.used_tokens, text.chars().count());
+    assert_eq!(packed.remaining_tokens, 0);
+
+    let too_small = EvidenceOptions::new(text.chars().count() - 1)
+        .top_k(1)
+        .include_episodes(false)
+        .include_graph(false);
+    let excluded = hub
+        .recall_evidence_with_token_counter("budget", &too_small, |text| Ok(text.chars().count()))
+        .unwrap();
+    assert!(excluded.items.is_empty());
+    assert_eq!(excluded.used_tokens, 0);
+    assert!(excluded.omitted_by_budget >= 1);
+
+    // A zero count for nonempty evidence must not make evidence free.
+    let floored = hub
+        .recall_evidence_with_token_counter("budget", &too_small, |_| Ok(0))
+        .unwrap();
+    assert_eq!(floored.items.len(), 1);
+    assert_eq!(floored.items[0].token_estimate, 1);
+    assert_eq!(floored.used_tokens, 1);
+
+    let error = hub
+        .recall_evidence_with_token_counter("budget", &base, |_| {
+            Err(MemoryError::InvalidInput("tokenizer unavailable".into()))
+        })
+        .unwrap_err();
+    assert!(
+        matches!(error, MemoryError::InvalidInput(message) if message == "tokenizer unavailable")
+    );
 }
 
 #[test]

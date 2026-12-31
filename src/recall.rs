@@ -510,6 +510,25 @@ pub(crate) fn recall_evidence_scoped(
     options: &EvidenceOptions,
     readable: Option<&BTreeSet<String>>,
 ) -> Result<EvidencePack> {
+    recall_evidence_with_token_counter_scoped(hub, query, options, readable, |text| {
+        Ok(util::estimate_tokens(text))
+    })
+}
+
+/// 与 [`recall_evidence_scoped`] 相同，但由宿主提供每个候选正文的 token 数。
+///
+/// 计数错误原样返回；非空正文返回 0 会被按 1 处理，避免计数器故障使证据免费。
+/// 计数器只看到证据正文，引用、标签、分隔符和系统提示的 token 由宿主另留余量。
+pub(crate) fn recall_evidence_with_token_counter_scoped<F>(
+    hub: &MemoryHub,
+    query: &str,
+    options: &EvidenceOptions,
+    readable: Option<&BTreeSet<String>>,
+    mut token_counter: F,
+) -> Result<EvidencePack>
+where
+    F: FnMut(&str) -> Result<usize>,
+{
     options.validate()?;
     let query = query.trim();
     if query.is_empty() {
@@ -668,9 +687,18 @@ pub(crate) fn recall_evidence_scoped(
     }
 
     candidates.retain(|candidate| candidate.trust >= options.min_trust);
+    let mut counted_candidates = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let token_count = if candidate.text.is_empty() {
+            0
+        } else {
+            token_counter(&candidate.text)?.max(1)
+        };
+        counted_candidates.push((candidate, token_count));
+    }
 
     let mut max_raw = std::collections::HashMap::new();
-    for candidate in &candidates {
+    for (candidate, _) in &counted_candidates {
         if candidate.raw_relevance > 0.0 && candidate.raw_relevance.is_finite() {
             max_raw
                 .entry(kind_priority(candidate.kind))
@@ -683,9 +711,9 @@ pub(crate) fn recall_evidence_scoped(
         }
     }
     let weight_total = options.weights.total();
-    let mut scored: Vec<(EvidenceItem, Candidate)> = candidates
+    let mut scored: Vec<(EvidenceItem, Candidate)> = counted_candidates
         .into_iter()
-        .filter_map(|candidate| {
+        .filter_map(|(candidate, token_count)| {
             if !(candidate.raw_relevance > 0.0 && candidate.raw_relevance.is_finite()) {
                 return None;
             }
@@ -745,7 +773,7 @@ pub(crate) fn recall_evidence_scoped(
                 kind: candidate.kind,
                 text: candidate.text.clone(),
                 citation: candidate.citation.clone(),
-                token_estimate: util::estimate_tokens(&candidate.text),
+                token_estimate: token_count,
                 score,
                 reasons,
                 matched_concepts: candidate.matched_concepts.clone(),
@@ -809,11 +837,30 @@ pub(crate) fn recall_evidence_scoped(
 impl MemoryHub {
     /// 在 token 预算内，从知识、passage、Episode 与概念图跨层组织证据包。
     ///
-    /// 只读、不调用模型、不写盘。返回条目的 `token_estimate` 使用
+    /// 只读、不调用模型、不写盘。返回条目的 `token_estimate` 使用保守的
     /// `util::estimate_tokens(text)` 估算，不是某个模型的真实 tokenizer；
     /// 元数据 / 引用不计入预算。这是确定性的贪心选择，不保证背包最优。
     /// [`EvidenceOptions::min_trust`] 在评分前过滤候选，供需要只读已确认事实的宿主使用。
     pub fn recall_evidence(&self, query: &str, options: &EvidenceOptions) -> Result<EvidencePack> {
         recall_evidence_scoped(self, query, options, None)
+    }
+
+    /// 使用宿主提供的真实 tokenizer 逐条计数，再按同一确定性规则装入预算。
+    ///
+    /// `token_counter(text)` 只接收最终会被注入的候选正文，返回错误时整个回忆失败且
+    /// 不返回半成品。它不是 Core 的模型调用：计数器可以是本地 `/tokenize` 的缓存、
+    /// 模型 tokenizer 库或宿主自己的精确实现。仅正文计入预算；条目标签、引用、分隔符、
+    /// 系统提示和输出 token 仍须宿主预留。不同条目拼接后可能有 BPE 边界合并，严格保证
+    /// 整段渲染提示不超窗时，宿主还应给拼接边界留少量余量。
+    pub fn recall_evidence_with_token_counter<F>(
+        &self,
+        query: &str,
+        options: &EvidenceOptions,
+        token_counter: F,
+    ) -> Result<EvidencePack>
+    where
+        F: FnMut(&str) -> Result<usize>,
+    {
+        recall_evidence_with_token_counter_scoped(self, query, options, None, token_counter)
     }
 }

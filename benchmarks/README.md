@@ -264,17 +264,65 @@ target/release/examples/jsonl_sync_bench --out benchmarks/results/jsonl-sync-cos
 它们只量化新默认在当前机器上的成本：约几十次每秒量级下，为每条已确认流水增加稳定存储屏障会降低吞吐约四分之一到三分之一；
 吞吐敏感的宿主可显式关闭，但不能同时要求该模式提供掉电后已确认记录不丢的保证。
 
+## 本地 token 预算与同义召回反例（2026-12-31）
+
+[`basalt-qwen4-gaps-before.json`](results/basalt-qwen4-gaps-before.json) 与
+[`basalt-qwen4-gaps-after.json`](results/basalt-qwen4-gaps-after.json) 使用同一套 Basalt-Ada 本地服务：模型
+`Qwen4-35B-A3B-Abliterated-NVFP4.basalt`，别名 `qwen4`，RTX 4060 Laptop 8 GiB，本次启动 `max_context=131072`。
+不是前面 2.000 bpw 报告的另一份权重。宿主服务已运行，脚本没有下载模型、另起进程或重启服务。
+
+Before 是干净的 `67e4178`（0.11.1 已发布树）重新构建的二进制，After 是本次修改后的工作树；两者都通过同一套 AGFM CLI、
+相同临时语料与相同 Basalt 请求。复现（`--agfm` 分别指向 before / after 构建）：
+
+```bash
+node scripts/basalt-local-gaps.mjs --chat-base=http://127.0.0.1:8080 --chat-model=qwen4 \
+  --agfm=target/debug/agfm --out=benchmarks/results/basalt-qwen4-gaps-after.json
+```
+
+脚本从所测二进制的实际 `evidence` 返回读取 `token_estimate`，用同一服务的 `POST /tokenize`（`parse_special=false`）
+量真实 token；不是仅凭文档公式在 JS 里重算。四道边界：
+
+| 探针 | 修复前 | 修复后 | 说明 |
+|---|---|---|---|
+| 41 条既有 QA 记忆的正文估算 | 总估 **631**，Basalt 实际 **708**，**26** 条低估 | 总估 **1004**，实际仍 **708**，**0** 条低估 | 两条实际均独立调用 `/tokenize` 得到；新估算约高 42%，是安全余量，不是精确计数 |
+| 最差旧例 `引擎默认监听 0.0.0.0:8080。` | 估 **7**、实际 **17** | 新公式估高，未再低估 | 旧公式把数字与点号当普通字符均摊 |
+| 69 字符配置正文，预算 **22** | 估 **17**，返回 1 条；Basalt 实际需 **34** | 估 **44**，返回 0 条；实际仍只需 **34** | 修复前估算声称已用 17/22，真实正文却超预算 12；修复后不会用 22 的预算装入 |
+| `recall_evidence`：已知事实 vs 同义改写 | 关键词对照返回 1 条并答对；同义改写 **0 候选 / 0 条**，模型答“不知道” | 完全相同 | `CEDAR-4817` 的事实是 “The emergency access credential for the cold archive is CEDAR-4817.”；改写问题是 “Which passcode unlocks your secondary strongroom now?”，没有可用词面交集，图通道关闭 |
+
+同义探针还做了两个对照：不给证据时 qwen4 答“不知道”；直接给证据或原词查询经 Core 召回后都答出 `CEDAR-4817`。
+因此这里测到的是 **Core 的词面／哈希检索缺口**，不是模型不会读证据。修复后 `lexicalParaphraseGap` 仍为 `true`；
+需要语义召回时由宿主提供 embedding / rerank 或改写查询，Core 默认不暗藏另一个模型。
+
+估算变保守也会改变活动窗口的淘汰时机。用新二进制复跑原有的真实 qwen4 续聊验收，
+[`basalt-qwen4-continuation-after-token-fix.json`](results/basalt-qwen4-continuation-after-token-fix.json) 的 14 项检查全部通过：
+第 9 轮开始时即淘汰到 190/360（旧估算下能多保留若干轮），窗口内旧暗号消失、模型答“不知道”；从 staging 显式重注后模型答出
+`AMBER-7391`，清空、快照精确恢复、重启 Core 进程后继续对话也都正常。新报告共 14 次模型调用、109 次独立 CLI 调用，最大真实
+prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basalt；这里的“重启”仍只指每个操作新建 Core 进程。
+
+**如何读这组数字：**
+
+- 这是当前机器、当前 Qwen4 权重的功能探针，不是模型排行榜、tokenizer 普适上界或统计置信区间。41 条语料也在校准集中，
+  不能当作未见测试集；“零条低估”只描述本次读到的样本，不应推广为任意文本保证。
+- 保守默认估算会浪费部分真实窗口；能拿到引擎 tokenizer 的 Rust 宿主应使用本轮新增的
+  `recall_evidence_with_token_counter`。逐条正文计数仍不含模板、引用、分隔符、系统提示和输出，也不是拼接后整段的精确计数，
+  宿主必须另留边界与输出余量。CLI 与线协议 v10 没有增加该回调，仍使用保守估算。
+- 测试中改写问题一度共享了英文停词 `the`，旧 Core 竟能成功召回，说明“看起来是同义句”不等于“没有词面交集”；最终反例特意
+  去除了停词重叠。还观察到 qwen4 对带有歧义的改写问题即使给证据也会偶发拒答，所以 oracle 对照改为同一事实的直接问法，
+  不用模型拒答充当检索失败的证据。模型调用是单次观测，不是准确率测量。
+- 这次只修了有证据的预算低估，没有把同义检索、自动从原始流水提炼事实、多进程宿主并发或引擎缓存擦除说成已解决。
+
 ## 覆盖矩阵与未声称的保证
 
 | 范围 | 真实验证入口 | 本次状态 |
 |---|---|---|
 | 证据信任排序 / `min_trust`、当前与历史主张、显式取代 | [min-trust 0](results/qwen4-2.000bpw-min-trust-0.json)、[min-trust 1](results/qwen4-2.000bpw-min-trust-1.0.json)、[dialogue](results/qwen4-2.000bpw-dialogue.json) | 真实 qwen4 |
+| token 估算、预算超支与同义词零召回反例 | [before](results/basalt-qwen4-gaps-before.json)、[after](results/basalt-qwen4-gaps-after.json) | 真实 Basalt-Ada Qwen4；估算修复、语义缺口保留 |
 | 有界窗口、自动淘汰、staging / archival、清空快照、恢复与续聊 | [continuation](results/qwen4-2.000bpw-continuation.json) | 真实 qwen4 |
 | 冲突确认、检查点分支、定向擦除、图关联、Episode 使用 / 撤回 | [features](results/qwen4-2.000bpw-features.json) | 真实 qwen4 |
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（48 个测试目标，311 项）；release 模式同样 311 项 | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（48 个测试目标，313 项；含本轮估算器与宿主计数器回归）；本次 debug 门禁全部通过 | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。
@@ -282,4 +330,4 @@ target/release/examples/jsonl_sync_bench --out benchmarks/results/jsonl-sync-cos
 **缺口审计：** [TEST_AUDIT.md](TEST_AUDIT.md) 记录了新增的 FFI 误用边界、真实 CLI `cleanup`、跨 OS
 进程锁、schema 3/4/6 旧形状迁移、同步失败 / 只读文件回归和逐条同步实测，也逐项列出仍缺少真实验证的内容：物理断电 / 存储栈故障、真实磁盘满 / 内核 I/O 故障、
 Linux / macOS 分支、C 内存安全工具、跨历史二进制的完整升级矩阵、大规模长期性能和非固定模型题集。没有 LLVM 行 / 分支
-覆盖率数字，不把“311 项通过”写成全面覆盖。
+覆盖率数字，不把“313 项通过”写成全面覆盖。

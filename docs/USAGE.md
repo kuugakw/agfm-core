@@ -169,8 +169,17 @@ Episode 的 trust / confidence 中性为 0.5；知识缺省 confidence 也中性
 让宿主检查“为什么选了它”。
 
 候选按总分、来源优先级（Knowledge → Graph → Episode → Passage）、ID 与偏移排序，单趟装入 `top_k=12` 与预算。同一文档只取一个粒度，
-同一 Episode 一次；超预算的大项可让位给较小 passage。`used_tokens` 是应用近似估算（中文约 1.5 字符/token，其它约 4），不含引用 / JSON 开销，
-也不是模型真实 tokenizer。结果是确定性贪心，不是背包最优、不会调用模型或写盘；不生成摘要、不改知识、不按历史命中强化。
+同一 Episode 一次；超预算的大项可让位给较小 passage。`used_tokens` 默认使用偏保守的启发式估算（CJK 约 1.4 字符/token，
+ASCII 字母串约 3 字符/token，数字、标点和符号分别计入），不会像旧公式那样把 JSON、路径与长数字按每 4 个 ASCII 字符一个 token
+计算。它仍不是模型真实 tokenizer，也不保证严格上界；估算值明显高于旧版，同样预算可能装入更少证据。`used_tokens` 不含引用 /
+标签 / JSON 包装、系统提示和输出，结果是确定性贪心，不是背包最优、不会调用模型或写盘；不生成摘要、不改知识、不按历史命中强化。
+
+Rust 宿主有真实计数器时，可调用 `MemoryHub::recall_evidence_with_token_counter(query, options, counter)`，受限会话使用同名的
+`MemorySession` 方法。`counter(&str) -> Result<usize>` 接收每个候选的最终正文并返回其 token 数，选中的 `token_estimate` 与
+`used_tokens` 都使用同一结果；非空正文返回 0 按 1 处理，返回错误会终止整次回忆而不降级成估算或返回半包。计数器只覆盖正文，
+宿主仍须为模板、引用、分隔符和输出留出余量；逐条计数之和也不保证等于拼接后整段提示的精确 BPE token 数。该接口只在 Rust API
+提供，CLI `evidence --token-budget` 与线协议 v10 仍使用默认估算；本地 Basalt 实测见
+[真实模型闭环观测](../benchmarks/README.md#本地-token-预算与同义召回反例2026-12-31)。
 
 `EvidencePack` 回显预算、用量、权重与 `omitted_by_budget / omitted_by_limit / omitted_duplicates`；它们与入选条数相加等于候选数。
 CLI `agfm evidence QUERY --token-budget N ...`，协议 `recall_evidence`（v8 起；v10 增加 `as_of`）。

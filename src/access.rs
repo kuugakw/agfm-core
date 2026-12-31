@@ -1092,6 +1092,33 @@ impl<'a> MemorySession<'a> {
         crate::recall::recall_evidence_scoped(self.hub, query, options, Some(&readable))
     }
 
+    /// 在令牌可读命名空间内，用宿主提供的 tokenizer 计数后组织预算受限的证据包。
+    ///
+    /// 权限、隐藏计数与错误语义和 [`Self::recall_evidence`] 相同；仅把正文预算计数
+    /// 换成 `token_counter`。计数器错误会终止回忆，不会退回估算或返回半包。
+    pub fn recall_evidence_with_token_counter<F>(
+        &mut self,
+        query: &str,
+        options: &crate::recall::EvidenceOptions,
+        token_counter: F,
+    ) -> Result<crate::recall::EvidencePack>
+    where
+        F: FnMut(&str) -> Result<usize>,
+    {
+        self.ensure_active()?;
+        if let Some(namespace) = &options.namespace {
+            self.check(AccessRight::Read, namespace, None)?;
+        }
+        let readable = self.capability.namespaces.clone();
+        crate::recall::recall_evidence_with_token_counter_scoped(
+            self.hub,
+            query,
+            options,
+            Some(&readable),
+            token_counter,
+        )
+    }
+
     /// 长文档固定字符窗口的词面 passage 检索；只在令牌可读命名空间内返回窗口，不返回 hidden 计数。
     /// 仅支持 BM25、不使用向量；结果与窗口词频索引在内存中各自有界，容量由 `search_cache_entries` 控制。
     /// 只读加载已有有效持久索引、不写盘；不返回 hidden 计数。

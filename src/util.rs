@@ -67,24 +67,45 @@ pub fn dedup_id(source_file: &str, entry_index: u64) -> String {
     sha256_hex(raw)[..40].to_string()
 }
 
-/// 粗略估算文本 token 数：中文约 1.5 字符/token，其他约 4 字符/token。
+/// 保守估算文本 token 数，供没有 tokenizer 的宿主控制窗口预算。
 ///
-/// 只用于上下文窗口的相对控制，不要求精确，也不是任何模型的真实 tokenizer。
+/// 旧版把所有非汉字都按每 4 个字符一个 token 计，会低估 JSON、路径、标点密集
+/// 文本和长数字。这里按常见 BPE 的切分倾向估算：CJK 字符约 1.4 字符/token，
+/// ASCII 字母串约 3 字符/token，数字、标点及符号各占一个单位，非 ASCII
+/// 符号更保守。结果不是任何模型的真实 tokenizer，也不保证是严格上界；能接入
+/// `/tokenize` 或其他真实计数器的宿主应使用 [`crate::MemoryHub::recall_evidence_with_token_counter`]。
 pub fn estimate_tokens(text: &str) -> usize {
     if text.is_empty() {
         return 0;
     }
     let mut chinese = 0usize;
     let mut other = 0usize;
+    let mut ascii_letters = 0usize;
+    let flush_letters = |run: &mut usize, other: &mut usize| {
+        *other += run.div_ceil(3);
+        *run = 0;
+    };
     for ch in text.chars() {
         if ('\u{4e00}'..='\u{9fff}').contains(&ch) {
+            flush_letters(&mut ascii_letters, &mut other);
             chinese += 1;
-        } else {
+        } else if ch.is_ascii_alphabetic() {
+            ascii_letters += 1;
+        } else if ch.is_ascii() && ch != ' ' {
+            // 数字、标点和换行等非空格 ASCII 各自计一个单位。
+            flush_letters(&mut ascii_letters, &mut other);
             other += 1;
+        } else if !ch.is_ascii() {
+            // Kana、emoji、变体选择符、组合字符等可能占多个 BPE 单元。
+            flush_letters(&mut ascii_letters, &mut other);
+            other += 3;
+        } else {
+            // 普通空格通常与前一个词合并，不单独收费。
         }
     }
-    let raw = chinese as f64 / 1.5 + other as f64 / 4.0;
-    (raw as usize).max(1)
+    flush_letters(&mut ascii_letters, &mut other);
+    let cjk = (chinese as f64 / 1.4).ceil() as usize;
+    (cjk + other).max(1)
 }
 
 /// 把任意标识符转换为稳定、安全、可跨平台的文件名主干。
@@ -386,11 +407,24 @@ mod tests {
     #[test]
     fn estimate_tokens_handles_empty_chinese_and_ascii() {
         assert_eq!(estimate_tokens(""), 0);
-        assert_eq!(estimate_tokens("超时"), 1);
-        assert_eq!(estimate_tokens("超时处理"), 2);
-        assert_eq!(estimate_tokens("timeout"), 1);
-        assert_eq!(estimate_tokens("abcdefgh"), 2);
+        assert_eq!(estimate_tokens("超时"), 2);
+        assert_eq!(estimate_tokens("超时处理"), 3);
+        assert_eq!(estimate_tokens("timeout"), 3);
+        assert_eq!(estimate_tokens("abcdefgh"), 3);
         assert!(estimate_tokens("你好，世界") >= 2);
+    }
+
+    #[test]
+    fn estimate_tokens_stays_conservative_for_local_tokenizer_pressure_cases() {
+        // Basalt Qwen4 `/tokenize` 实测：旧公式分别估 17/17/17/6，真实 34/60/20/28。
+        // 带模型名的完整配置行新估 44；纯配置正文实测 29，新估 29。
+        assert!(estimate_tokens(r#"config={"kv":"nvfp4","max_context":131072}"#) >= 29);
+        assert!(estimate_tokens("a=1;b=2;c=3;d=4;e=5;f=6;g=7;h=8;") >= 30);
+        assert!(estimate_tokens("12345678901234567890") >= 20);
+        assert!(estimate_tokens("暗号🔐🌿🧩🦊🚀🧭🛰️，不要忘记🫡") >= 28);
+        // 放大不应改变空文本和最短输入的约定。
+        assert_eq!(estimate_tokens("A"), 1);
+        assert_eq!(estimate_tokens("   "), 1);
     }
 
     #[test]
