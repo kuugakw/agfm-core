@@ -393,7 +393,7 @@ unloaded→loaded 确认和重载后实际 `reused=0`。这是控制面验证，
 真模型探针验证的是完成流程和完成后 guard 放行。失败恢复另由 `node --test tests/js/host-erase-intent.test.mjs` 的八项本地
 HTTP mock 测试覆盖：缺所有权／多 loaded 模型在写意图前拒绝；Core 失败保持 prepared；clear 失败停在 core_erased；unload
 成功但回复丢失从 status 认出已卸载；reload 失败保持 guard；load 成功但回复丢失不重复加载；损坏或未知阶段状态失败关闭；
-成功后删除意图并放行。**这是当时 0.11.2 的观测；发布后改为 completed 初始化标记和缺失失败关闭，见当版勘误与当前 OPERATIONS。**
+成功后删除意图并放行。**这是 0.11.2 当时的观测；0.11.3 起改为 completed 初始化标记和缺失失败关闭，见 0.11.2 当版勘误、0.11.3 发布说明与当前 OPERATIONS。**
 测试检查真实磁盘状态文件、真实子进程 CLI guard 退出码和 mock 引擎调用次数。它没有在真 qwen4 上主动
 杀进程，也不声称验证 Windows 断电后的目录元数据持久性；默认状态文件若被删除，guard 只能把“没有意图”当作无 pending。
 
@@ -440,7 +440,7 @@ prompt 385 tokens、输出上限 96，远低于服务 131072。没有重启 Basa
 | 预算 passage、namespace / token、TTL、软归档复活、派生隔离、Episode 巩固、完整维护 | [knowledge-maintenance](results/qwen4-2.000bpw-knowledge-maintenance.json) | 真实 qwen4 |
 | 决策、行为、写入门槛、doctor / recover、stats / usage、坏行检测 | [host-capabilities](results/host-capabilities-smoke.json) | 真实 CLI / 磁盘，不调用模型 |
 | 强制终止批写进程、未收尾事务、doctor / recover、整批原子恢复 | [process-kill-recovery](results/process-kill-recovery.json) | 真实 OS 进程强杀，不是断电 |
-| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（当前 `main` debug 与 release 各 49 个目标、335 项；0.11.2 发布时为 330 项，新增渲染越权、名称残留、快照身份、审计尾读与上下文计数五项回归；宿主 intent 的九项 Node 测试另计）；本次门禁全部通过 | 自动门禁，不逐项接真实模型 |
+| 配额策略 / 批处理原子性、快照与线协议兼容、FFI 内存约定与错误边界、I/O 失败注入、进程锁、旧 schema 3/4/6 形状升级等 | `cargo test --workspace --locked`（0.11.3 的 stable debug／release 与 MSRV debug 各 49 个目标、335 项；0.11.2 发布时为 330 项，本版新增渲染越权、名称残留、快照身份、审计尾读与上下文计数五项回归；宿主 intent 的九项 Node 测试另计）；本次门禁全部通过 | 自动门禁，不逐项接真实模型 |
 
 到这里，公开的主要命令族都有至少一条真实 CLI 运行证据；需要模型理解或使用记忆的路径都已接 qwen4，纯宿主治理走真实磁盘验证。
 这不等于穷举所有参数组合、竞态、断电恢复、升级迁移或外部证据正确性；那些仍由 Rust 自动测试与各版发布说明定义边界。

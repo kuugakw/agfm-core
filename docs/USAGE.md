@@ -1,7 +1,7 @@
 # AGFM Core 使用手册
 
-> 面向集成者：每一层解决什么问题、常用 API、行为与边界。本文对应最新发布 **0.11.2**（2026-12-31）。
-> 第一次接入先读[根 README](../README.md)；0.11.2 的检索预算、宿主协作与边界见[发布说明](release-notes-agfm-core-v0.11.2.md)，0.11.1 的持久化与信任下限见[上一版发布说明](release-notes-agfm-core-v0.11.1.md)。命令行见 [CLI 参考](CLI.md)，
+> 面向集成者：每一层解决什么问题、常用 API、行为与边界。本文对应最新发布 **0.11.3**（2027-01-02）。
+> 第一次接入先读[根 README](../README.md)；0.11.3 的安全、擦除、审计与 guard 升级见[发布说明](release-notes-agfm-core-v0.11.3.md)，0.11.2 的检索预算、宿主协作与限制见[上一版发布说明](release-notes-agfm-core-v0.11.2.md)。命令行见 [CLI 参考](CLI.md)，
 > 协议见[协议参考](PROTOCOL.md)，配置与运维见[运行与数据](OPERATIONS.md)。精确字段、方法和错误类型以
 > [docs.rs 的 Rust API 文档](https://docs.rs/agfm-core)或本地 `cargo doc --workspace --no-deps --open` 为准。
 

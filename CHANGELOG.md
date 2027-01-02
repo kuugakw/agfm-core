@@ -1,11 +1,13 @@
 # 更新记录
 
-> 按时间倒序记录全部变化。最新已发布版本是 **0.11.2**（2026-12-31，crates.io / GitHub Release `agfm-core-v0.11.2`）。
+> 按时间倒序记录全部变化。最新已发布版本是 **0.11.3**（2027-01-02，crates.io / GitHub Release `agfm-core-v0.11.3`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
-## 未发布 — 0.11.2 后整体审计修复
+<a id="release-0113"></a>
+## agfm-core 0.11.3 — 2027-01-02 · 安全与耐久性审计修复
 
-> 仅存在于当前 `main`，**不包含在 0.11.2 标签或 crates.io 0.11.2**；待下一次补丁发布。
+> 已发布核心与随源码协议 crate 0.11.3；磁盘 schema 7、线协议 v10 与命令集不变，FFI 预览仍为独立版本 0.1.0。
+> 这是 0.11.2 的安全、隐私、耐久性与发布文档修复，安装／升级／guard 初始化步骤见[0.11.3 发布说明](docs/release-notes-agfm-core-v0.11.3.md)。
 
 - `MemorySession::render_evidence_for_model` 现在只解析令牌可读命名空间内的概念和关系。即使传入手工构造／反序列化的
   `EvidencePack`，隐藏命名空间的名称、关系类型、权重和备注也不会由渲染器读出；新增越权回归并保留合法命名空间渲染。
@@ -23,7 +25,7 @@
   `--init-guard` 不覆盖 pending，文档示例补齐必需的
   `--workspace`／`--state-file` 与脚本前提。此运维语义比 0.11.2 更严格，升级步骤见当前 OPERATIONS／USAGE。
 - 清理已发布 CLI 功能仍标“未发布”的文案，补全受限协议 `recall_evidence` 文档；0.11.2 标签的 CI/门禁勘误保留在当版发布说明。
-- 当前 `main` 验证：Windows 本地 stable 与 Rust 1.85.1 MSRV 的严格 clippy、debug 全量均为 **49 个目标、335 项通过**，
+- 0.11.3 验证：Windows 本地 stable 与 Rust 1.85.1 MSRV 的严格 clippy、debug 全量均为 **49 个目标、335 项通过**，
   stable release 同样 335 项；宿主擦除 Node 测试现为 **9 项全部通过**，CI 改为 MSRV／stable 双矩阵。
 
 ## agfm-core 0.11.2 — 2026-12-31 · token 预算校准、宿主协作与有界扫描
