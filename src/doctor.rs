@@ -288,7 +288,21 @@ fn check_transactions(
             match entry {
                 Ok(entry) => {
                     let path = entry.path();
-                    if !path.is_dir() {
+                    let kind = match entry.file_type() {
+                        Ok(kind) => kind,
+                        Err(err) => {
+                            push_issue(
+                                issues,
+                                root,
+                                "transactions",
+                                &path,
+                                None,
+                                format!("无法读取事务目录项类型: {err}"),
+                            );
+                            continue;
+                        }
+                    };
+                    if !kind.is_dir() {
                         continue;
                     }
                     *checked += 1;
@@ -923,7 +937,7 @@ fn diagnose_workspace_unlocked(
         "snapshots",
         &mut issues,
     ) {
-        check_json_file::<Snapshot>(root, &path, "snapshots", &mut checked, &mut issues);
+        check_snapshot_file(root, &path, &mut checked, &mut issues);
     }
     let knowledge_dir = root.join("knowledge");
     let knowledge_paths = list_files(root, &knowledge_dir, "json", "knowledge", &mut issues);
@@ -1031,6 +1045,32 @@ fn diagnose_workspace_unlocked(
         checked_files: checked,
         issues,
         workspace_usage,
+    }
+}
+
+fn check_snapshot_file(
+    root: &Path,
+    path: &Path,
+    checked: &mut usize,
+    issues: &mut Vec<HealthIssue>,
+) {
+    *checked += 1;
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            push_issue(issues, root, "snapshots", path, None, err.to_string());
+            return;
+        }
+    };
+    let snapshot = match serde_json::from_slice::<Snapshot>(&bytes) {
+        Ok(snapshot) => snapshot,
+        Err(err) => {
+            push_issue(issues, root, "snapshots", path, None, err.to_string());
+            return;
+        }
+    };
+    if let Some(detail) = crate::snapshot::embedded_identity_issue(path, &snapshot) {
+        push_issue(issues, root, "snapshots", path, None, detail);
     }
 }
 

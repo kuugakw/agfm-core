@@ -5,7 +5,7 @@
 
 **状态**：0.7.0 发布了协议 **v1**（18 个命令；源码在 `protocol/`，协议 crate 0.1.0，`publish = false`，不单独发布到 crates.io）。
 0.8.0 随源码发布独立 opt-in crate [`agfm-core-protocol`](https://github.com/kuugakw/agfm-core/blob/main/protocol/Cargo.toml) 与线协议 v6；
-**最新发布核心 0.11.2 的协议为 `protocol_version = 10`**，与 0.11.0 相同。协议 crate 与核心 Cargo 版本均为 **0.11.2**（协议仍 `publish = false`，随核心源码与 GitHub Release 标签提供，不单独进入 crates.io）。上一版 0.10.0 使用协议 v9。
+**最新发布核心 0.11.2 的协议为 `protocol_version = 10`**，与 0.11.0 相同。协议 crate 与核心 Cargo 版本均为 **0.11.2**（协议仍 `publish = false`，随核心源码与 GitHub Release 标签提供，不单独进入 crates.io）。上一协议版本 0.10.0 使用 v9。
 0.8.1 曾把确认字段权限收紧留在 v6，该选择已被 0.8.2 纠正：v7 不新增字段 / 命令，正式纳入 0.8.1 的确认字段语义和本版作用域错误边界。
 0.7.0 引入协议 v1（18 个命令）；v2 增加 `write_batch` 与 `quota_exceeded`（19 个）；v3 增加
 `get_quota` 与 `set_quota_policy`（21 个）；v4 增加 `get_workspace_usage`（共 22 个命令）；v5 为
@@ -106,7 +106,8 @@ assert!(wire.contains(r#""protocol_version":10"#));
 `MemorySession` 校验当前权利、命名空间与撤销状态；令牌撤销 / 过期后后续命令被拒绝。同一 workspace 仍只有一个持有者。
 
 该句柄不暴露 `hub()`，只接受令牌可授权范围内的知识与 Episode 单条命令及 `write_batch`（v6 起包括概念图操作）：
-`remember`、`recall`、`get_knowledge`、`list_knowledge`、`confirm_knowledge`、`record_episode`、`search_episodes`、`write_batch`。
+`remember`、`recall`、`recall_evidence`、`get_knowledge`、`list_knowledge`、`confirm_knowledge`、`record_episode`、
+`search_episodes`、`write_batch` 与已支持的概念图操作。会话过期或撤销后，`list_knowledge` 等读取命令也返回权限错误，不再伪装成空列表。
 每次调用都会走核心的权限检查与访问审计：越权命名空间 / 文档返回 `permission_denied`；`recall`（含 `passages=true`
 的窗口数组）/ `search_episodes` 只返回令牌可读的 `hits` / `passages`，协议结果不携带核心 `SearchOutcome.hidden`，
 因此不会把未授权命中的数量回给调用方。
@@ -349,7 +350,7 @@ Rust 对应的参数类型都在 `agfm_core_protocol` 根模块中，字段注�
 
 [`protocol/ffi`](https://github.com/kuugakw/agfm-core/tree/main/protocol/ffi) 是独立、`publish = false` 的 `agfm-core-ffi` 0.1.0 crate，
 把同一套 JSON 请求 / 响应薄封为 C ABI（`rlib` / `cdylib` / `staticlib`）。它不新增命令、线字段或存储，
-0.11.1 的协议版本仍是 v10（0.11.0 引入，上一版 0.10.0 为 v9）；C ABI 版本与协议版本分开。
+0.11.2 的协议版本仍是 v10（0.11.0 引入，0.10.0 为 v9）；C ABI 版本与协议版本分开。
 
 六个导出函数：
 

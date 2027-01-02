@@ -17,6 +17,10 @@
 > **0.11.2 已发布（2026-12-31）。** Cargo 版本 `0.11.2`，磁盘 schema **7**，线协议 **v10**（与 0.11.0 相同）。
 > 安装、升级与行为变化见[0.11.2 发布说明](docs/release-notes-agfm-core-v0.11.2.md)。
 
+> **发布后维护提示（2027-01-02）**：当前 `main` 已有整体审计修复，**未包含在 0.11.2 标签或 crates.io 0.11.2**。
+> 其中包含受限渲染命名空间隔离、擦除报告／快照身份与 host guard 失败关闭的修正；guard 现在需要显式 `--init-guard`。
+> 变更清单见[未发布 CHANGELOG](CHANGELOG.md#未发布--0112-后整体审计修复)，实际安装行为仍以已发布版本说明为准。
+
 | 通道 | 版本 | 磁盘 schema | 线协议 | 说明 |
 |---|---|---|---|---|
 | **最新发布** | **0.11.2**（2026-12-31） | **7** | **v10**（28 个命令） | [crates.io](https://crates.io/crates/agfm-core/0.11.2) · [GitHub Release](https://github.com/kuugakw/agfm-core/releases/tag/agfm-core-v0.11.2)。保守 token 估算与宿主精确计数、查询融合、原始历史回找、可读图证据及有界扫描。 |
@@ -111,7 +115,7 @@ agfm -w project_memory doctor
 `agfm-core-protocol` 是独立、`publish = false` 的单向依赖 crate，提供类型化命令与带 `protocol_version` 的 JSON 信封。
 
 - 最新发布的 **0.11.2** 随附协议 **v10**（28 个命令，与 0.11.0 相同）：`run_maintenance`、`erase_knowledge`、`claim_timeline`，以及知识主张时间和 `as_of` 字段。
-- 上一版 **0.10.0** 使用协议 **v9**（25 个命令）；v1–v9 请求被 v10 明确拒绝。
+- 上一协议版本 **0.10.0** 使用 **v9**（25 个命令）；v1–v9 请求被 v10 明确拒绝。
 
 `EngineMemory` 是全权宿主句柄；`ScopedEngineMemory` 只允许令牌权限内的知识 / Episode 命令和批次写入，拒绝管理命令。非 Rust 宿主可使用同一源码树里的 C ABI 预览 `protocol/ffi`；它不是额外沙箱。详见[协议参考](docs/PROTOCOL.md)。
 
@@ -163,11 +167,11 @@ agfm -w project_memory doctor
 ## 开发与许可
 
 ```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo run --example demo
-cargo run --example memory_quality -- --json
+cargo +1.85.1 fmt --all -- --check
+cargo +1.85.1 clippy --workspace --all-targets --locked -- -D warnings
+cargo +1.85.1 test --workspace --locked
+cargo +1.85.1 run --example demo --locked
+cargo +1.85.1 run --example memory_quality --locked -- --json
 ```
 
 MIT License，见 [LICENSE](LICENSE)。

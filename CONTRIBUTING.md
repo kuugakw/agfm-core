@@ -16,9 +16,9 @@
 新增依赖要有明确理由并更新 lockfile。`#![forbid(unsafe_code)]` 是核心约束，C ABI 预览只封装同一协议，不复制业务规则。
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo +1.85.1 fmt --all -- --check
+cargo +1.85.1 clippy --workspace --all-targets --locked -- -D warnings
+cargo +1.85.1 test --workspace --locked
 cargo run --example demo --locked
 cargo run --example memory_quality --locked -- --json
 ```
@@ -65,8 +65,9 @@ CI 工作流在 `.github/workflows/tests.yml`。提交前检查 `git diff --chec
 1. **定版本与状态**：确认 `Cargo.toml`、`protocol/Cargo.toml` 与 `Cargo.lock`；FFI 的 `0.1.0` 是独立 ABI 预览版本，协议仍是 `publish = false`。
    把 README、文档索引、使用手册、CLI / 协议参考、运行文档、CHANGELOG 和发布说明里的预览 / 未发布口径改为实际版本与日期，
    文件名用 `docs/release-notes-agfm-core-v<version>.md`。搜索残留的“未发布 / 仅本地源码 / 0.10 是当前版”等矛盾声明。
-2. **跑完整门禁**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
-   `cargo test --workspace --locked`、`cargo run --example demo --locked` 与质量示例 `--json`；检查本地 Markdown 链接 / 锚点与 `git diff --check`。
+2. **跑完整门禁**：MSRV `1.85.1` 与当前 stable 都运行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
+   `cargo test --workspace --locked`、release 模式全量测试、`cargo run --example demo --locked` 与质量示例 `--json`；检查本地 Markdown 链接 / 锚点与 `git diff --check`。
+   本地 stable 通过不能替代 MSRV；发布前还必须有待发布提交的 GitHub CI 两条矩阵均通过，不能先发布再修门禁。
    测试数写入文档时必须来自这次实际输出，旧版本数字不能沿用。
 3. **检查发布物**：核对 `cargo package --list --locked -p agfm-core` 的文件范围与 `cargo publish -p agfm-core --dry-run --locked`。
    根 crate 的打包范围不包含作为独立 workspace 成员的 `protocol/`；发布说明、许可证与 README 必须进包，`target/`、凭据、临时 workspace 不得进包。

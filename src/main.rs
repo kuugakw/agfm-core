@@ -2218,7 +2218,7 @@ fn run(cli: Cli) -> CliResult {
             } => {
                 let mut docs = if let Some(token) = &token {
                     let session = hub.session(token)?;
-                    session.list(category.as_deref())
+                    session.try_list(category.as_deref())?
                 } else {
                     hub.list_knowledge(category.as_deref())
                 };
@@ -2834,17 +2834,15 @@ fn run(cli: Cli) -> CliResult {
                 Ok(0)
             }
             CapabilityCommand::Audit { limit } => {
-                let events = hub.access_audit()?;
-                let start = events.len().saturating_sub(limit);
-                let slice = &events[start..];
+                let events = hub.access_audit_tail(limit)?;
                 if as_json {
-                    return emit_json(&slice);
+                    return emit_json(&events);
                 }
-                if slice.is_empty() {
+                if events.is_empty() {
                     println!("（没有访问审计事件）");
                     return Ok(0);
                 }
-                for event in slice {
+                for event in &events {
                     let mut line = format!("{} {:?}", event.at, event.kind);
                     if let Some(token_id) = &event.token_id {
                         line.push_str(&format!(" token={token_id}"));
@@ -2918,7 +2916,7 @@ fn run(cli: Cli) -> CliResult {
                 EpisodeCommand::List { namespace } => {
                     let mut episodes = if let Some(token) = &token {
                         let session = hub.session(token)?;
-                        session.list_episodes()
+                        session.try_list_episodes()?
                     } else {
                         hub.list_episodes(None)
                     };
@@ -3201,7 +3199,7 @@ fn run(cli: Cli) -> CliResult {
                 GraphConceptCommand::List { namespace } => {
                     let mut concepts = if let Some(token) = &token {
                         let session = hub.session(token)?;
-                        session.list_concepts()
+                        session.try_list_concepts()?
                     } else {
                         hub.list_concepts(None)
                     };
@@ -3304,7 +3302,7 @@ fn run(cli: Cli) -> CliResult {
                 GraphRelationCommand::List { namespace } => {
                     let mut relations = if let Some(token) = &token {
                         let session = hub.session(token)?;
-                        session.list_relations()
+                        session.try_list_relations()?
                     } else {
                         hub.list_relations(None)
                     };

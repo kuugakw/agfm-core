@@ -5,9 +5,9 @@ mod common;
 use std::fs;
 
 use agfm_core::{
-    AccessAuditKind, AccessRight, BatchWrite, EpisodeRequest, GrantRequest, MemoryError,
-    RememberRequest, RememberStatus, SearchMode, SearchOptions, SearchOutcome, DEFAULT_NAMESPACE,
-    SCHEMA_VERSION,
+    AccessAuditKind, AccessRight, BatchWrite, ConceptRequest, EpisodeRequest, EvidenceOptions,
+    GrantRequest, MemoryError, RelationRequest, RememberRequest, RememberStatus, SearchMode,
+    SearchOptions, SearchOutcome, DEFAULT_NAMESPACE, SCHEMA_VERSION,
 };
 use serde_json::{json, Value};
 
@@ -907,4 +907,92 @@ fn session_write_batch_preflights_every_operation_before_committing() {
     assert!(matches!(denied_beta, Err(MemoryError::PermissionDenied(_))));
     drop(session);
     assert!(hub.get_knowledge("beta_new").is_none());
+}
+
+#[test]
+fn scoped_model_render_never_resolves_graph_metadata_from_hidden_namespaces() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.create_namespace("alpha").unwrap();
+    hub.create_namespace("beta").unwrap();
+    remember_in(&mut hub, "alpha", "visible alpha evidence");
+    for (id, name, namespace) in [
+        ("visible_a", "ALLOWED-NAME-A", "alpha"),
+        ("visible_b", "ALLOWED-NAME-B", "alpha"),
+        ("hidden_a", "HIDDEN-NAME-A", "beta"),
+        ("hidden_b", "HIDDEN-NAME-B", "beta"),
+    ] {
+        hub.upsert_concept(ConceptRequest::new(id, name).namespace(namespace))
+            .unwrap();
+    }
+    hub.relate(
+        RelationRequest::new("visible_a", "visible_b", "allowed_relation")
+            .weight(0.8)
+            .note("ALLOWED-NOTE"),
+    )
+    .unwrap();
+    hub.relate(
+        RelationRequest::new("hidden_a", "hidden_b", "HIDDEN-RELATION")
+            .weight(0.9)
+            .note("HIDDEN-NOTE"),
+    )
+    .unwrap();
+    let granted = hub
+        .grant_capability(
+            GrantRequest::new("alpha-render-reader")
+                .right(AccessRight::Read)
+                .namespace("alpha"),
+        )
+        .unwrap();
+    let mut session = hub.session(&granted.token).unwrap();
+    assert_eq!(session.namespaces(), vec!["alpha".to_string()]);
+    assert!(session
+        .list_relations()
+        .iter()
+        .all(|relation| relation.namespace == "alpha"));
+    let mut pack = session
+        .recall_evidence("visible", &EvidenceOptions::new(1_000))
+        .unwrap();
+    assert_eq!(pack.items.len(), 1);
+
+    pack.items[0].graph_path = vec!["visible_a".into(), "visible_b".into()];
+    let visible = session.render_evidence_for_model(&pack).unwrap();
+    assert!(visible.contains("ALLOWED-NAME-A"));
+    assert!(visible.contains("ALLOWED-NAME-B"));
+    assert!(visible.contains("allowed_relation"));
+    assert!(visible.contains("ALLOWED-NOTE"));
+
+    pack.items[0].graph_path = vec!["hidden_a".into(), "hidden_b".into()];
+    let hidden = session.render_evidence_for_model(&pack).unwrap();
+    assert!(!hidden.contains("HIDDEN-NAME-A"), "{hidden}");
+    assert!(!hidden.contains("HIDDEN-NAME-B"), "{hidden}");
+    assert!(!hidden.contains("HIDDEN-RELATION"), "{hidden}");
+    assert!(!hidden.contains("HIDDEN-NOTE"), "{hidden}");
+}
+
+#[test]
+fn audit_tail_keeps_only_the_last_valid_events() {
+    let dir = temp_workspace();
+    let mut hub = open_hub(&dir);
+    hub.create_namespace("alpha").unwrap();
+    hub.create_namespace("beta").unwrap();
+    let granted = hub
+        .grant_capability(
+            GrantRequest::new("tail-reader")
+                .right(AccessRight::Read)
+                .namespace("alpha"),
+        )
+        .unwrap();
+    hub.revoke_capability(&granted.capability.token_id).unwrap();
+    let full = hub.access_audit().unwrap();
+    assert!(full.len() >= 4);
+    assert!(hub.access_audit_tail(0).unwrap().is_empty());
+    for limit in 0..=full.len() + 1 {
+        let expected = if limit == 0 {
+            &[][..]
+        } else {
+            &full[full.len().saturating_sub(limit)..]
+        };
+        assert_eq!(hub.access_audit_tail(limit).unwrap(), expected);
+    }
 }

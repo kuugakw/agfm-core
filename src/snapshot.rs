@@ -175,7 +175,15 @@ impl SnapshotStore {
             Err(err) => return Err(err.into()),
         };
         match serde_json::from_slice::<Snapshot>(&bytes) {
-            Ok(snapshot) => Ok(Some(snapshot)),
+            Ok(snapshot) => {
+                if let Some(detail) = embedded_identity_issue(&path, &snapshot) {
+                    return Err(MemoryError::Corrupt(format!(
+                        "{}: {detail}",
+                        path.display()
+                    )));
+                }
+                Ok(Some(snapshot))
+            }
             Err(err) => Err(MemoryError::Corrupt(format!(
                 "解析快照 {} 失败: {err}",
                 path.display()
@@ -331,6 +339,19 @@ impl SnapshotStore {
         }
         Ok(removed)
     }
+}
+
+/// Report a snapshot whose embedded ID does not match the file it was read from.
+/// Callers must not resolve deletion or restore targets through the embedded ID
+/// until this identity check has passed.
+pub(crate) fn embedded_identity_issue(path: &Path, snapshot: &Snapshot) -> Option<String> {
+    let filename_id = path.file_stem().and_then(|stem| stem.to_str());
+    (filename_id != Some(snapshot.snapshot_id.as_str())).then(|| {
+        format!(
+            "快照内嵌 snapshot_id={:?} 与文件名 {:?} 不一致；拒绝按内嵌 ID 使用或删除",
+            snapshot.snapshot_id, filename_id
+        )
+    })
 }
 
 /// 排序依次使用：绝对时刻的秒、绝对时刻的纳秒、同一名称族内的冲突序号、ID。

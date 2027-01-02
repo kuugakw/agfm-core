@@ -45,7 +45,7 @@ pub struct ErasureReport {
     pub checkpoint_history_cleared: bool,
     /// 清空前存在的检查点 ID；没有清空则为空。
     pub checkpoints_deleted: Vec<String>,
-    /// 擦除后仍包含目标标识的 workspace 常规文件相对路径；健康完成时应为空。
+    /// 擦除后仍包含目标标识的 workspace 常规文件或目录相对路径；名称命中目录或文件也会报告，健康完成时应为空。
     pub residual_files: Vec<String>,
     /// 擦除后的进程内复核：活知识、证据引用、staging / archival / 访问审计、快照与检查点副本均未再发现目标 ID。
     pub verified_clean: bool,
@@ -68,12 +68,18 @@ pub(crate) fn residual_files(workspace: &Path, identifier: &str) -> std::io::Res
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let name_hit = text_contains_identifier(&name, identifier);
             let kind = entry.file_type()?;
             if kind.is_dir() {
+                if name_hit {
+                    let relative = path.strip_prefix(root).unwrap_or(&path);
+                    out.push(relative.to_string_lossy().replace('\\', "/"));
+                }
                 walk(root, &path, identifier, out)?;
             } else if kind.is_file()
-                && path.file_name().is_none_or(|name| name != ".agfm.lock")
-                && file_contains_identifier(&path, identifier)?
+                && entry.file_name() != ".agfm.lock"
+                && (name_hit || file_contains_identifier(&path, identifier)?)
             {
                 let relative = path.strip_prefix(root).unwrap_or(&path);
                 out.push(relative.to_string_lossy().replace('\\', "/"));
@@ -89,6 +95,14 @@ pub(crate) fn residual_files(workspace: &Path, identifier: &str) -> std::io::Res
 
 pub(crate) fn file_contains_identifier(path: &Path, identifier: &str) -> std::io::Result<bool> {
     reader_contains_identifier(std::fs::File::open(path)?, identifier)
+}
+
+fn text_contains_identifier(text: &str, identifier: &str) -> bool {
+    let quote = serde_json::to_string(identifier).unwrap_or_default();
+    let escaped = quote
+        .get(1..quote.len().saturating_sub(1))
+        .unwrap_or_default();
+    text.contains(identifier) || text.contains(escaped)
 }
 
 const SCAN_CHUNK_BYTES: usize = 64 * 1024;
@@ -180,6 +194,9 @@ pub(crate) fn dir_contains_identifier(dir: &Path, identifier: &str) -> std::io::
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
+        if text_contains_identifier(&entry.file_name().to_string_lossy(), identifier) {
+            return Ok(true);
+        }
         let kind = entry.file_type()?;
         if kind.is_dir() {
             if dir_contains_identifier(&path, identifier)? {

@@ -153,29 +153,37 @@ staging、archival 与访问审计的 JSONL 完整性检查按行流式读取，
 Core 的擦除范围止于它管理的持久副本。若宿主模型（例如 Basalt）曾把秘密载入 KV／提示缓存，宿主必须先持闸；可选协作脚本
 `scripts/erase-with-basalt.mjs` 会先确认只有一个 loaded 模型和调用方 `--i-own-engine` 所有权的自述，把待处理意图原子写到
 workspace 外（默认 `<workspace>.agfm-host-erase.json`），再在 Core erase 后调用引擎 cache clear、unload 并确认 loaded=false；
-`--reload` 还会确认 loaded=true。每阶段确认后才推进 intent，完成时删除。宿主流量闸必须在每个推理请求前运行 `--guard`：
-无 pending 才退出 0，pending、状态损坏或不可读都退出 2，不能把它当观测日志继续发请求。未完成事务用 `--resume` 恢复，它从
-最后确认阶段继续，并从 loaded 状态识别响应丢失但操作已成功的 unload／reload；`--status` 只读查看。
+`--reload` 还会确认 loaded=true。每阶段确认后才推进 intent；完成时不再删除文件，而是替换为不含目标 ID、模型名或引擎／CLI
+路径细节的 `completed` 标记（只保留 workspace 初始化元数据）。首次部署或状态丢失后，宿主必须在确认引擎干净且无待处理擦除后显式运行 `--init-guard --workspace DIR`
+（或同一显式 `--state-file`）。宿主流量闸必须在每个推理请求前运行 `--guard --workspace DIR`：只有已初始化、无 pending 且
+文件可读才退出 0；**未初始化、pending、状态丢失、损坏或不可读都退出 2**，不能把它当观测日志继续发请求。待处理状态存在时
+`--init-guard` 拒绝覆盖。未完成事务用 `--resume --workspace DIR` 恢复，它从最后确认阶段继续，并从 loaded 状态识别响应丢失但
+操作已成功的 unload／reload；`--status` 只读查看。
 
 单独 clear 不清活动 slot 与实时 checkpoints，实测仍会复用旧前缀，所以不要把 HTTP 200 的 clear 当作引擎已擦除。卸载／重载是
 控制面操作，不是跨资源事务；中途失败要继续持闸、按报告重试。该脚本只保护接入 guard 的流量，不知道绕过闸门的客户端；默认状态
-文件如果被删除，guard 会视为从未有待处理操作，所以必须保护它的存储与备份。Node 故障注入测试覆盖 clear 失败、unload／reload
+文件如果被删除，guard 会因缺少初始化证据失败关闭，不再视为从未有待处理操作；必须保护它的存储与备份，且显式重新初始化前
+先确认不再有 pending 或引擎残留。Node 故障注入测试覆盖 clear 失败、unload／reload
 响应丢失、reload 失败、Core 失败与状态损坏；它不声称已实测断电、目录元数据丢失或硬件清零。
 
 Core 自己的擦除前置探测与末尾残留扫描同样不再整文件转码：每个普通文件流式读块，同时跟踪原文和 JSON 转义 ID 的跨块匹配。
 因此单个大文件不会直接变成同等大小的堆分配；它仍被完整读取（除非提前命中），且擦除各阶段可能重复扫描同一文件，I/O 时间并未
 被消除。读取／打开错误仍使擦除报告失败，不把不可读文件当作干净；字面字节匹配也不能发现被外部压缩、加密或重编码的副本。
+未知常规文件或目录的**名称**命中目标 ID 同样列入 `residual_files`；命中目录会列入，其内部仍继续扫描。擦除不会擅自删除这些
+未知导出；`verified_clean` 因名称残留而为 false。快照内嵌 `snapshot_id` 与文件名不一致时拒绝恢复／按内嵌 ID 删除并由 doctor
+报告，避免把扫描命中的损坏快照误操作为另一个有效快照。
 
 ## 7. 测试与发布门禁
 
-本仓库以 Windows `x86_64-pc-windows-msvc` 为主要开发 / 验证平台，MSRV 是 **Rust 1.85.1**；CI 与本地仍可能使用不同 stable 工具链。
+本仓库以 Windows `x86_64-pc-windows-msvc` 为主要开发 / 验证平台，MSRV 是 **Rust 1.85.1**；CI 同时验证 MSRV 与当前 stable。
+本地较新 stable 的 clippy 通过不能代替 MSRV 门禁，发布前必须等发布提交的两条 CI 都成功。
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo run --example demo --locked
-cargo run --example memory_quality --locked -- --json
+cargo +1.85.1 fmt --all -- --check
+cargo +1.85.1 clippy --workspace --all-targets --locked -- -D warnings
+cargo +1.85.1 test --workspace --locked
+cargo +1.85.1 run --example demo --locked
+cargo +1.85.1 run --example memory_quality --locked -- --json
 ```
 
 0.11.2 发布 workspace 在 debug 与 release 模式均为 **49 个测试目标、330 项通过**：core 与两个可选子 crate 的单元 /

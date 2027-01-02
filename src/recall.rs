@@ -1075,10 +1075,31 @@ impl MemoryHub {
     /// 标题、标签、图解释、系统提示、相邻证据边界与输出预留 token。这里新增的展示文本
     /// 不计入 [`EvidencePack::used_tokens`]，也不调用模型。
     pub fn render_evidence_for_model(&self, pack: &EvidencePack) -> String {
-        let relations = self.list_relations(None);
+        self.render_evidence_for_model_scoped(pack, None)
+    }
+
+    pub(crate) fn render_evidence_for_model_scoped(
+        &self,
+        pack: &EvidencePack,
+        readable_namespaces: Option<&BTreeSet<String>>,
+    ) -> String {
+        let relations: Vec<_> = self
+            .list_relations(None)
+            .into_iter()
+            .filter(|relation| {
+                readable_namespaces.is_none_or(|allowed| allowed.contains(&relation.namespace))
+            })
+            .collect();
         let quote = |text: &str| serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
-        fn concept_name<'a>(hub: &'a MemoryHub, concept_id: &'a str) -> &'a str {
+        fn concept_name<'a>(
+            hub: &'a MemoryHub,
+            concept_id: &'a str,
+            readable_namespaces: Option<&BTreeSet<String>>,
+        ) -> &'a str {
             hub.get_concept(concept_id)
+                .filter(|concept| {
+                    readable_namespaces.is_none_or(|allowed| allowed.contains(&concept.namespace))
+                })
                 .map_or(concept_id, |concept| concept.name.as_str())
         }
         let mut rendered = String::new();
@@ -1122,18 +1143,18 @@ impl MemoryHub {
                             .map_or_else(String::new, |note| format!(", note={}", quote(note)));
                         explanations.push(format!(
                             "{} -[{} weight={:.3}{}]-> {}",
-                            quote(concept_name(self, &relation.from)),
+                            quote(concept_name(self, &relation.from, readable_namespaces)),
                             quote(&relation.kind),
                             relation.weight,
                             note,
-                            quote(concept_name(self, &relation.to))
+                            quote(concept_name(self, &relation.to, readable_namespaces))
                         ));
                     }
                     if !found {
                         explanations.push(format!(
                             "{} -> {}",
-                            quote(concept_name(self, from_id)),
-                            quote(concept_name(self, to_id))
+                            quote(concept_name(self, from_id, readable_namespaces)),
+                            quote(concept_name(self, to_id, readable_namespaces))
                         ));
                     }
                 }

@@ -263,3 +263,102 @@ fn erasing_absent_or_unbacked_doc_does_not_delete_unrelated_snapshots() {
         Err(agfm_core::MemoryError::InvalidInput(_))
     ));
 }
+
+#[test]
+fn erasure_reports_identifier_in_unknown_file_and_directory_names() {
+    let dir = temp_workspace();
+    let target = "erased-name-only-marker";
+    let mut hub = MemoryHub::open(dir.path()).unwrap();
+    hub.remember(RememberRequest::new("payload", "facts").doc_id(target))
+        .unwrap();
+    let named_directory = dir.path().join("exports").join(target);
+    fs::create_dir_all(&named_directory).unwrap();
+    let nested = named_directory.join("unrelated.txt");
+    fs::write(&nested, "no identifier in this content").unwrap();
+    let named_file = dir.path().join(format!("custom-{target}.txt"));
+    fs::write(&named_file, "also unrelated content").unwrap();
+
+    let report = hub.erase_knowledge(target).unwrap();
+    assert!(!report.verified_clean, "{report:?}");
+    assert_eq!(
+        report.residual_files,
+        vec![format!("custom-{target}.txt"), format!("exports/{target}"),]
+    );
+    assert!(named_file.exists());
+    assert!(nested.exists());
+}
+
+#[test]
+fn erasure_reports_context_entry_count_not_cleared_token_total() {
+    let dir = temp_workspace();
+    let target = "erased-context-count-marker";
+    let mut hub = MemoryHub::open(dir.path()).unwrap();
+    hub.remember(RememberRequest::new("payload", "facts").doc_id(target))
+        .unwrap();
+    hub.stage_action(
+        "ordinary context entry with several tokens",
+        StageOptions::default(),
+    )
+    .unwrap();
+    hub.stage_action(
+        &format!("this context entry mentions {target} and has a longer payload"),
+        StageOptions::default(),
+    )
+    .unwrap();
+    let before = hub.context_info();
+    assert!(before.entry_count >= 2);
+    assert_ne!(before.current_tokens, before.entry_count);
+
+    let report = hub.erase_knowledge(target).unwrap();
+    assert_eq!(report.context_entries_cleared, before.entry_count);
+    assert_eq!(hub.context_info().entry_count, 0);
+    assert_eq!(hub.context_info().current_tokens, 0);
+}
+
+#[test]
+fn erasure_never_deletes_a_different_snapshot_named_by_a_mismatched_embedded_id() {
+    let dir = temp_workspace();
+    let target = "erased-snapshot-identity-marker";
+    let mut hub = MemoryHub::open(dir.path()).unwrap();
+    hub.remember(RememberRequest::new("payload", "facts").doc_id(target))
+        .unwrap();
+    let unrelated = hub
+        .create_snapshot("unrelated", Some(json!({"ordinary": 42})), false, None)
+        .unwrap();
+    let damaged = hub
+        .create_snapshot(
+            "contains-target",
+            Some(json!({"copied": target})),
+            false,
+            None,
+        )
+        .unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&fs::read(&damaged.file_path).unwrap()).unwrap();
+    value["snapshot_id"] = json!(unrelated.snapshot_id);
+    // Keep the damaged copy after the unrelated snapshot so the old loop would
+    // scan it second, delete the unrelated file by its embedded ID, and return.
+    value["timestamp"] = json!("2999-01-01T00:00:00+00:00");
+    fs::write(&damaged.file_path, serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let report = hub.erase_knowledge(target).unwrap();
+    assert!(report.snapshots_deleted.is_empty(), "{report:?}");
+    assert!(unrelated.file_path.exists());
+    assert!(damaged.file_path.exists());
+    assert!(
+        report
+            .residual_files
+            .iter()
+            .any(|path| damaged.file_path.ends_with(path)),
+        "{report:?}"
+    );
+    assert!(!report.verified_clean);
+
+    let diagnosis = hub.doctor().unwrap();
+    assert!(!diagnosis.healthy);
+    assert!(diagnosis.issues.iter().any(|issue| {
+        issue.layer == "snapshots"
+            && issue.message.contains("snapshot_id")
+            && issue.message.contains("不一致")
+    }));
+}

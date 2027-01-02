@@ -1274,7 +1274,9 @@ impl MemoryHub {
         )
         .unwrap_or(true)
         {
-            self.context.clear()?
+            let entries = self.context.entry_count();
+            self.context.clear()?;
+            entries
         } else {
             0
         };
@@ -1993,9 +1995,14 @@ impl MemoryHub {
         Ok(MemorySession::new(self, capability))
     }
 
-    /// 读取访问审计事件（按写入顺序）。
+    /// 读取全部访问审计事件（按写入顺序）；会随日志增长占用内存，只需最近事件时用 [`Self::access_audit_tail`]。
     pub fn access_audit(&self) -> Result<Vec<AccessAuditEvent>> {
         self.access.read_audit()
+    }
+
+    /// 读取最后 `limit` 条有效访问审计事件（按写入顺序）；最多保留 `limit` 条，坏行照常跳过。
+    pub fn access_audit_tail(&self, limit: usize) -> Result<Vec<AccessAuditEvent>> {
+        self.access.read_audit_tail(limit)
     }
 
     // ------------------------------------------------------------------

@@ -99,6 +99,8 @@ async function fixture(t) {
 
 test('durable intent gates traffic, resumes an unload with a lost reply, and survives reload failure', async t => {
   const { engine, options, guard } = await fixture(t);
+  const initialized = await executeErase({ initGuard: true, stateFile: options.stateFile });
+  assert.equal(initialized.exitCode, 0);
   assert.equal((await guard()).exitCode, 0, 'no intent means traffic is allowed');
   engine.loseUnloadResponse = true;
   engine.failReload = true;
@@ -134,7 +136,10 @@ test('durable intent gates traffic, resumes an unload with a lost reply, and sur
   assert.equal(done.report.engine.unloadConfirmed, true, 'unload confirmation came from durable earlier phase');
   assert.equal(done.report.engine.reloadConfirmed, true);
   assert.equal(done.report.stateCleared, true);
-  assert.equal(fs.existsSync(options.stateFile), false);
+  const marker = JSON.parse(fs.readFileSync(options.stateFile, 'utf8'));
+  assert.equal(marker.phase, 'completed');
+  assert.equal(marker.docId, '');
+  assert.equal(marker.attemptId === done.report.attemptId, false, 'completed marker is not a pending intent');
   assert.equal(coreCalls, 1, 'a durably acknowledged Core erase is not repeated');
   assert.deepEqual(engine.calls, { clear: 1, unload: 1, load: 2, status: 7 });
   assert.equal((await guard()).exitCode, 0);
@@ -157,7 +162,7 @@ test('a reload that succeeded before its response was lost is reconciled without
   assert.equal(engine.loaded, true);
   assert.equal(engine.calls.load, 1);
   assert.equal(engine.calls.unload, 1);
-  assert.equal(fs.existsSync(options.stateFile), false);
+  assert.equal(JSON.parse(fs.readFileSync(options.stateFile, 'utf8')).phase, 'completed');
 });
 
 test('clear failure leaves a pending intent and retries only from the last acknowledged phase', async t => {
@@ -209,11 +214,23 @@ test('Core failure retries safely from prepared; residual Core files keep overal
   assert.equal(residual.report.stateCleared, true);
   assert.equal(calls, 2);
   assert.equal(engine.loaded, true);
-  assert.equal(fs.existsSync(options.stateFile), false, 'engine purge finished; Core residual remains a separate verdict');
+  assert.equal(
+    JSON.parse(fs.readFileSync(options.stateFile, 'utf8')).phase,
+    'completed',
+    'engine purge finished; Core residual remains a separate verdict',
+  );
 });
 
-test('guard fails closed on corrupt or unknown-phase state and missing state allows traffic', async t => {
+test('guard fails closed on uninitialized, corrupt, and unknown-phase state', async t => {
   const { engine, options } = await fixture(t);
+  const uninitialized = await executeErase({ guard: true, stateFile: options.stateFile });
+  assert.equal(uninitialized.exitCode, 2);
+  assert.equal(uninitialized.report.guard.allowTraffic, false);
+  assert.equal(uninitialized.report.guard.reason, 'guard_uninitialized');
+  const uninitializedStatus = await executeErase({ status: true, stateFile: options.stateFile });
+  assert.equal(uninitializedStatus.exitCode, 0);
+  assert.equal(uninitializedStatus.report.guard.allowTraffic, false);
+  assert.equal((await executeErase({ initGuard: true, stateFile: options.stateFile })).exitCode, 0);
   assert.equal((await executeErase({ guard: true, stateFile: options.stateFile })).exitCode, 0);
 
   fs.writeFileSync(options.stateFile, '{broken', 'utf8');
@@ -263,8 +280,27 @@ test('CLI --state-file drives guard exit codes and emits parseable fail-closed J
     encoding: 'utf8',
   });
   const missing = runGuard();
-  assert.equal(missing.status, 0, missing.stderr);
-  assert.deepEqual(JSON.parse(missing.stdout).guard, { allowTraffic: true, reason: 'no_pending_intent' });
+  assert.equal(missing.status, 2, missing.stderr);
+  assert.deepEqual(
+    JSON.parse(missing.stdout).guard,
+    { allowTraffic: false, reason: 'guard_uninitialized' },
+  );
+
+  const initialized = spawnSync(
+    process.execPath,
+    [script, '--init-guard', '--state-file', options.stateFile],
+    { encoding: 'utf8' },
+  );
+  assert.equal(initialized.status, 0, initialized.stderr);
+  assert.equal(JSON.parse(initialized.stdout).initialized, true);
+  assert.equal(runGuard().status, 0);
+
+  // Missing initialization evidence is not treated as permission even if the
+  // last state was completed and later deleted.
+  fs.unlinkSync(options.stateFile);
+  const lost = runGuard();
+  assert.equal(lost.status, 2);
+  assert.equal(JSON.parse(lost.stdout).guard.reason, 'guard_uninitialized');
 
   fs.writeFileSync(options.stateFile, '{broken', 'utf8');
   const corrupt = runGuard();
@@ -272,6 +308,31 @@ test('CLI --state-file drives guard exit codes and emits parseable fail-closed J
   const report = JSON.parse(corrupt.stdout);
   assert.equal(report.guard.allowTraffic, false);
   assert.equal(report.guard.reason, 'state_unreadable');
+});
+
+test('explicit initialization is idempotent and never overwrites a pending erase', async t => {
+  const { engine, options, guard } = await fixture(t);
+  const first = await executeErase({ initGuard: true, stateFile: options.stateFile });
+  assert.equal(first.exitCode, 0);
+  assert.equal(first.report.alreadyInitialized, false);
+  assert.equal(first.report.initialized, true);
+  assert.equal(first.report.guard.allowTraffic, true);
+  const idleBytes = fs.readFileSync(options.stateFile, 'utf8');
+  const again = await executeErase({ initGuard: true, stateFile: options.stateFile });
+  assert.equal(again.exitCode, 0);
+  assert.equal(again.report.alreadyInitialized, true);
+  assert.equal(fs.readFileSync(options.stateFile, 'utf8'), idleBytes);
+
+  engine.failClear = true;
+  const pending = await executeErase(options, { coreErase: cleanCore });
+  assert.equal(pending.exitCode, 2);
+  const pendingBytes = fs.readFileSync(options.stateFile, 'utf8');
+  const refused = await executeErase({ initGuard: true, stateFile: options.stateFile });
+  assert.equal(refused.exitCode, 2);
+  assert.equal(refused.report.guard.allowTraffic, false);
+  assert.match(refused.report.error, /拒绝用初始化覆盖 pending/);
+  assert.equal(fs.readFileSync(options.stateFile, 'utf8'), pendingBytes);
+  assert.equal((await guard()).exitCode, 2);
 });
 
 test('CLI aliases preserve hyphenated doc-id, state-file, and timeout options', () => {
@@ -284,6 +345,8 @@ test('CLI aliases preserve hyphenated doc-id, state-file, and timeout options', 
   assert.equal(parsed['timeout-ms'], '1234');
   assert.equal(parsed.iOwnEngine, true);
   assert.equal(parsed.reload, true);
+  assert.equal(parseCli(['--init-guard']).initGuard, true);
+  assert.throws(() => parseCli(['--init-guard=false']), /未知选项|不接受值/);
   assert.throws(() => parseCli(['--relaod', 'true']), /未知选项/);
   assert.throws(() => parseCli(['--reload=false']), /不接受值|未知选项/);
 });

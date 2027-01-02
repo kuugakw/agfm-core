@@ -3,6 +3,29 @@
 > 按时间倒序记录全部变化。最新已发布版本是 **0.11.2**（2026-12-31，crates.io / GitHub Release `agfm-core-v0.11.2`）。
 > 发布状态与入口见 [文档索引](docs/README.md)；逐版用户说明见 `docs/release-notes-*.md`。
 
+## 未发布 — 0.11.2 后整体审计修复
+
+> 仅存在于当前 `main`，**不包含在 0.11.2 标签或 crates.io 0.11.2**；待下一次补丁发布。
+
+- `MemorySession::render_evidence_for_model` 现在只解析令牌可读命名空间内的概念和关系。即使传入手工构造／反序列化的
+  `EvidencePack`，隐藏命名空间的名称、关系类型、权重和备注也不会由渲染器读出；新增越权回归并保留合法命名空间渲染。
+- `verified_clean` 的残留扫描同时检查未知文件名与目录名：名称命中目标 ID 即列入 `residual_files` 并使报告不干净，
+  目录命中后仍继续扫描内部文件；不会删除未知导出。`context_entries_cleared` 改回真实上下文条目数，不再误填 token 数。
+- 快照读取校验内嵌 `snapshot_id` 必须等于文件名派生 ID；不一致的快照拒绝恢复或按内嵌 ID 删除，`doctor` 明确报告。
+  擦除不再可能因损坏／手工改名快照而删除另一个有效快照。
+- `capability audit --limit` 改为流式保留最后 N 条有效事件，新增 `MemoryHub::access_audit_tail`；擦除统计审计事件数也逐行扫描，
+  不再为输出有限条数或计数而把整个追加日志和全部事件载入内存。`access_audit()` 全量 API 保留。
+- 受限会话新增可失败的 `try_list / try_list_episodes / try_list_concepts / try_list_relations`；CLI 与协议改用它们，
+  过期／撤销后返回权限错误而非成功空表。旧的无 `try_` 列表保留兼容签名但文档明确失效时返回空表。
+- doctor 遍历事务目录时传播目录项元数据／类型读取错误，不再用吞错的 `is_dir()` 把未检查事务跳过。
+- Basalt 宿主 guard 改为显式初始化、失败关闭：新增 `--init-guard`，完成后把 pending 意图替换为不含目标 ID、模型名或
+  引擎／CLI 路径细节的 `completed` 标记（只保留 workspace 初始化元数据）；缺失、未初始化、pending、损坏或不可读都阻止流量。
+  `--init-guard` 不覆盖 pending，文档示例补齐必需的
+  `--workspace`／`--state-file` 与脚本前提。此运维语义比 0.11.2 更严格，升级步骤见当前 OPERATIONS／USAGE。
+- 清理已发布 CLI 功能仍标“未发布”的文案，补全受限协议 `recall_evidence` 文档；0.11.2 标签的 CI/门禁勘误保留在当版发布说明。
+- 当前 `main` 验证：Windows 本地 stable 与 Rust 1.85.1 MSRV 的严格 clippy、debug 全量均为 **49 个目标、335 项通过**，
+  stable release 同样 335 项；宿主擦除 Node 测试现为 **9 项全部通过**，CI 改为 MSRV／stable 双矩阵。
+
 ## agfm-core 0.11.2 — 2026-12-31 · token 预算校准、宿主协作与有界扫描
 
 > 已发布核心与随源码协议 crate 0.11.2；磁盘 schema 7、线协议 v10 与命令集不变，FFI 预览仍为独立版本 0.1.0。

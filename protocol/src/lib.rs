@@ -1653,7 +1653,8 @@ impl ScopedEngineMemory {
             .map_err(EngineError::from)
     }
 
-    /// 执行一条类型化命令；只接受令牌作用域内的知识与 Episode 单条命令及 `write_batch`（v6 起批次可含概念图操作）。
+    /// 执行一条类型化命令；只接受令牌作用域内的知识／Episode 检索与单条命令、`recall_evidence` 和 `write_batch`
+    /// （v6 起批次可含概念图操作）。过期／撤销的会话返回权限错误。
     pub fn execute(&mut self, command: EngineCommand) -> Result<EngineReply, EngineError> {
         let reply = match command {
             EngineCommand::Remember { params } => {
@@ -1696,7 +1697,7 @@ impl ScopedEngineMemory {
             EngineCommand::ListKnowledge { params } => {
                 let session = self.session()?;
                 EngineReply::KnowledgeList {
-                    docs: session.list(params.category.as_deref()),
+                    docs: session.try_list(params.category.as_deref())?,
                 }
             }
             EngineCommand::ConfirmKnowledge { params } => {
@@ -1725,7 +1726,7 @@ impl ScopedEngineMemory {
             _ => {
                 return Err(EngineError::new(
                     ErrorCode::PermissionDenied,
-                    "令牌作用域协议句柄只允许权限内的知识与 Episode 单条命令及 write_batch（v6 批次可含概念图）；管理命令与其它层不接受能力令牌"
+                    "令牌作用域协议句柄只允许权限内的知识／Episode 检索与单条命令、recall_evidence 及 write_batch（v6 批次可含概念图）；管理命令与其它层不接受能力令牌"
                         .to_string(),
                 ));
             }

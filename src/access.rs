@@ -24,9 +24,10 @@
 //! 保护域覆盖**知识层、Episode 事件层与概念关系图**。staging / 上下文 / 快照 / 决策 / 行为不是能力令牌范围，
 //! 只能通过未受限的 [`MemoryHub`] 访问；同一 workspace 仍只有一个持锁写者，令牌也不是多用户身份认证。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -800,24 +801,58 @@ impl AccessStore {
         let _ = appended;
     }
 
-    /// 读取全部审计事件；坏行跳过（`doctor` 会报出）。
-    pub(crate) fn read_audit(&self) -> Result<Vec<AccessAuditEvent>> {
+    /// 流式访问审计事件；坏行跳过（`doctor` 会报出），不把整个日志读进内存。
+    fn visit_audit_events(&self, mut visit: impl FnMut(AccessAuditEvent)) -> Result<()> {
         let path = self.audit_path();
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(err) => return Err(err.into()),
         };
-        let mut events = Vec::new();
-        for line in bytes.split(|byte| *byte == b'\n') {
+        let mut reader = BufReader::new(file);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            let line = line.strip_suffix(b"\n").unwrap_or(&line);
             if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
             if let Ok(event) = serde_json::from_slice::<AccessAuditEvent>(line) {
-                events.push(event);
+                visit(event);
             }
         }
+        Ok(())
+    }
+
+    /// 读取全部审计事件；坏行跳过（`doctor` 会报出）。
+    pub(crate) fn read_audit(&self) -> Result<Vec<AccessAuditEvent>> {
+        let mut events = Vec::new();
+        self.visit_audit_events(|event| events.push(event))?;
         Ok(events)
+    }
+
+    /// 只保留最后 `limit` 条有效事件，读取内存不随整个追加日志增长。
+    pub(crate) fn read_audit_tail(&self, limit: usize) -> Result<Vec<AccessAuditEvent>> {
+        let mut events = VecDeque::new();
+        self.visit_audit_events(|event| {
+            if limit == 0 {
+                return;
+            }
+            if events.len() == limit {
+                events.pop_front();
+            }
+            events.push_back(event);
+        })?;
+        Ok(events.into_iter().collect())
+    }
+
+    fn count_audit_events(&self) -> Result<usize> {
+        let mut count = 0usize;
+        self.visit_audit_events(|_| count += 1)?;
+        Ok(count)
     }
 
     /// 定向擦除的隐私后备：审计自由文本含目标标识时整份删除审计日志并返回清除事件行数。
@@ -830,7 +865,7 @@ impl AccessStore {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(err) => return Err(err.into()),
         }
-        let events = self.read_audit()?.len();
+        let events = self.count_audit_events()?;
         match fs::remove_file(&path) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -1174,14 +1209,17 @@ impl<'a> MemorySession<'a> {
 
     /// 把本会话取得的证据包渲染成模型可读文本，并为图关联解析可读名称与关系。
     ///
-    /// 只读取证据包已经引用的概念 ID，不扩大命名空间权限，也不写盘。会话失效时拒绝。
+    /// 只解析证据包中位于本会话可读命名空间的概念与关系，不扩大命名空间权限，也不写盘。会话失效时拒绝。
+    /// 即使传入手工构造或反序列化的证据包，隐藏命名空间的名称、关系、权重与备注也不会被解析。
     /// 展示文本不计入 token 预算，宿主仍须另留提示包装与输出余量。
     pub fn render_evidence_for_model(
         &mut self,
         pack: &crate::recall::EvidencePack,
     ) -> Result<String> {
         self.ensure_active()?;
-        Ok(self.hub.render_evidence_for_model(pack))
+        Ok(self
+            .hub
+            .render_evidence_for_model_scoped(pack, Some(&self.capability.namespaces)))
     }
 
     /// 长文档固定字符窗口的词面 passage 检索；只在令牌可读命名空间内返回窗口，不返回 hidden 计数。
@@ -1218,17 +1256,22 @@ impl<'a> MemorySession<'a> {
         Ok(Some(doc))
     }
 
-    /// 列出令牌可读命名空间内的知识（可按分类过滤）；不可读命名空间静默排除。
-    pub fn list(&self, category: Option<&str>) -> Vec<KnowledgeDoc> {
-        if self.ensure_active().is_err() {
-            return Vec::new();
-        }
-        self.hub
+    /// 列出令牌可读命名空间内的知识（可按分类过滤）；会话失效或撤销时返回权限错误。
+    pub fn try_list(&self, category: Option<&str>) -> Result<Vec<KnowledgeDoc>> {
+        self.ensure_active()?;
+        Ok(self
+            .hub
             .knowledge
             .list(category)
             .into_iter()
             .filter(|doc| self.capability.namespaces.contains(&doc.namespace))
-            .collect()
+            .collect())
+    }
+
+    /// 列出令牌可读命名空间内的知识；兼容旧签名，失效／撤销会话返回空表，不能与真实空表区分。
+    /// 需要可靠区分时使用 [`Self::try_list`]。
+    pub fn list(&self, category: Option<&str>) -> Vec<KnowledgeDoc> {
+        self.try_list(category).unwrap_or_default()
     }
 
     /// 确认一条知识；需要目标命名空间的 `confirm` 权利。
@@ -1325,17 +1368,21 @@ impl<'a> MemorySession<'a> {
         Ok(Some(episode))
     }
 
-    /// 列出令牌可读命名空间内的 Episode（包含撤回 / 更正的旧事件）。
-    pub fn list_episodes(&self) -> Vec<Episode> {
-        if self.ensure_active().is_err() {
-            return Vec::new();
-        }
-        self.hub
+    /// 列出令牌可读命名空间内的 Episode（包含撤回 / 更正的旧事件）；会话失效或撤销时返回权限错误。
+    pub fn try_list_episodes(&self) -> Result<Vec<Episode>> {
+        self.ensure_active()?;
+        Ok(self
+            .hub
             .episodes
             .list(None)
             .into_iter()
             .filter(|episode| self.capability.namespaces.contains(&episode.namespace))
-            .collect()
+            .collect())
+    }
+
+    /// 列出令牌可读命名空间内的 Episode；兼容旧签名，失效／撤销会话返回空表。可靠区分用 [`Self::try_list_episodes`]。
+    pub fn list_episodes(&self) -> Vec<Episode> {
+        self.try_list_episodes().unwrap_or_default()
     }
 
     /// 检索 Episode：只返回令牌可读命名空间的命中，并在 `hidden` 中报告未授权命名空间里本应命中的数量。
@@ -1568,17 +1615,21 @@ impl<'a> MemorySession<'a> {
         Ok(Some(concept))
     }
 
-    /// 列出令牌可读命名空间内的概念，按概念 ID 排序。
-    pub fn list_concepts(&self) -> Vec<Concept> {
-        if self.ensure_active().is_err() {
-            return Vec::new();
-        }
-        self.hub
+    /// 列出令牌可读命名空间内的概念，按概念 ID 排序；会话失效或撤销时返回权限错误。
+    pub fn try_list_concepts(&self) -> Result<Vec<Concept>> {
+        self.ensure_active()?;
+        Ok(self
+            .hub
             .graph
             .list_concepts(None)
             .into_iter()
             .filter(|concept| self.capability.namespaces.contains(&concept.namespace))
-            .collect()
+            .collect())
+    }
+
+    /// 列出令牌可读命名空间内的概念；兼容旧签名，失效／撤销会话返回空表。可靠区分用 [`Self::try_list_concepts`]。
+    pub fn list_concepts(&self) -> Vec<Concept> {
+        self.try_list_concepts().unwrap_or_default()
     }
 
     /// 删除概念（并级联删除其关系）；需要概念所在命名空间的 `write` 权利。
@@ -1634,17 +1685,21 @@ impl<'a> MemorySession<'a> {
         Ok(Some(relation))
     }
 
-    /// 列出令牌可读命名空间内的关系，按 relation_id 排序。
-    pub fn list_relations(&self) -> Vec<Relation> {
-        if self.ensure_active().is_err() {
-            return Vec::new();
-        }
-        self.hub
+    /// 列出令牌可读命名空间内的关系，按 relation_id 排序；会话失效或撤销时返回权限错误。
+    pub fn try_list_relations(&self) -> Result<Vec<Relation>> {
+        self.ensure_active()?;
+        Ok(self
+            .hub
             .graph
             .list_relations(None)
             .into_iter()
             .filter(|relation| self.capability.namespaces.contains(&relation.namespace))
-            .collect()
+            .collect())
+    }
+
+    /// 列出令牌可读命名空间内的关系；兼容旧签名，失效／撤销会话返回空表。可靠区分用 [`Self::try_list_relations`]。
+    pub fn list_relations(&self) -> Vec<Relation> {
+        self.try_list_relations().unwrap_or_default()
     }
 
     /// 从文本 / 显式种子出发做有界多跳联想。

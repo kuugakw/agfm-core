@@ -210,6 +210,7 @@ Rust 宿主有真实计数器时，可调用 `MemoryHub::recall_evidence_with_to
 `evidence QUERY ... --prompt`。它保留原 `EvidencePack` 的 ID 供审计，但展示文本把图路径解析为概念主名称、关系实际存储方向、
 类型、权重和备注，逐一放在每条证据下方。正向／反向遍历只决定路径，显示箭头始终按关系的真实方向；缺少当前关系时退化为名称或
 ID 的箭头。名称、类型和备注按 JSON 字符串转义，避免嵌入换行伪造新的证据标题。该渲染不写盘、不调用模型，会话失效仍拒绝。
+受限会话即使收到手工构造／反序列化的证据包，也只解析令牌可读命名空间的概念和关系；隐藏空间的名称、关系类型、权重与备注不会出现在输出。
 渲染不替代宿主的安全提示：证据文字和关系备注依然只能当数据。`used_tokens` 只计正文，模型可读渲染新增的标题、图解释以及外层
 系统提示和输出都需另留预算；线协议 v10 的 JSON 没有增加这些展示字段。
 
@@ -293,9 +294,12 @@ min_score=.05，可按关系类型过滤），每个结果带分数、`hops` 与
 无明文。可设 RFC 3339 `expires_at` 并 `revoke_capability(token_id)`。`hub.session(&token)` 得 `MemorySession<'_>`，每次业务操作重新检查
 当前令牌记录和权利，过期 / 撤销立即生效。`session.search` 返回 `SearchOutcome { hits, hidden }`：hits 仅可读范围，hidden 是未授权范围本应命中的计数；
 不返回隐藏正文 / 归属。越权 `get` / 写返回 `PermissionDenied` 并记拒绝审计，错误正文不泄露隐藏命名空间。`session.write_batch` 写盘前逐项预检权限。
+列表优先使用可失败的 `try_list / try_list_episodes / try_list_concepts / try_list_relations`：过期或撤销返回 `PermissionDenied`。
+旧的无 `try_` 同名列表保留兼容签名，失效时返回空表，无法与真实空表区分，不应用于鉴权结论。
 
 保护域仅覆盖知识、Episode、图；staging / context / snapshot / decision / behavior 仍宿主私有。令牌是能力句柄，不是用户认证，也不阻止持有
-全权 `MemoryHub` 的宿主。`access/audit.log` 记录命名空间创建、令牌签发 / 撤销与拒绝，不记 secret 或正文。
+全权 `MemoryHub` 的宿主。`access/audit.log` 记录命名空间创建、令牌签发 / 撤销与拒绝，不记 secret 或正文。`MemoryHub::access_audit`
+返回全部事件并随日志增长；只需最近事件且不想整份载入时用流式 `access_audit_tail(limit)`，CLI `capability audit --limit N` 使用后者。
 
 ## 12. 检查点、分支与有限事务
 
@@ -356,19 +360,28 @@ min_score=.05，可按关系类型过滤），每个结果带分数、`hops` 与
   标识探测按 64 KiB 块流式读取，以 KMP 状态跨块匹配原始 UTF-8 或 JSON 转义后的 ID，不再把整份普通文件读入内存再转码；
   单次打开只保留固定读取缓冲与与 ID 等长的匹配状态。没有命中时仍要读完该文件的每个字节，命中可提前结束；总 I/O 仍随文件
   与扫描次数增长，不表示大文件免费或被跳过。检测是字面匹配（含 JSON 转义），不识别压缩、加密或其它编码后的秘密。
+  `residual_files` 也包含**文件名或目录名命中目标 ID** 的未知路径；命中目录本身会列入，其内部文件仍继续扫描但只有自身名称或内容命中才另列。
+  擦除不会删除这些未知导出。擦除后 `context_entries_cleared` 报告清空的上下文条目数（不是 token 数）；快照文件的内嵌 `snapshot_id` 必须与文件名一致，
+  不一致文件会被拒绝用于恢复或擦除并由 `doctor` 报告，擦除不会转而删除 ID 指向的另一个有效快照。
 
 Core 仍不能控制任意模型引擎。对 Basalt 0.12 的已验证宿主协作在 `scripts/erase-with-basalt.mjs`：调用方先暂停全部引擎流量并用
-`--i-own-engine` 确认独占、引擎只有一个 loaded 模型；脚本确认该前提后，**先在 workspace 外**原子写入待处理意图（默认
+`--i-own-engine` 确认独占、引擎只有一个 loaded 模型；首次部署或状态丢失后，必须先确认引擎处于可放行的干净、空闲状态，再由宿主
+显式运行 `node scripts/erase-with-basalt.mjs --init-guard --workspace DIR`（或 `--state-file FILE`）写入初始化完成标记。
+脚本确认擦除前提后，**先在 workspace 外**原子写入待处理意图（默认
 `<workspace>.agfm-host-erase.json`，可用 `--state-file` 指定），再执行 Core `erase`、Basalt `POST /v1/cache/clear`、
 `POST /v1/unload`，并核对控制面报告 `loaded=false`；传 `--reload` 时再 `POST /v1/load` 并核对重新 loaded。每推进一个阶段才持久
-更新意图，全部确认并清除模型状态后才删除意图并允许放行。**单独 clear 不够**：
+更新意图；全部确认并清除模型状态后，把意图替换为不含目标 ID、模型名或引擎／CLI 路径细节的 `completed` 初始化标记
+（只保留 workspace 初始化元数据）并允许放行。
+**单独 clear 不够**：
 Basalt 文档和实测都表明它只清 parked conversation cache，活动 slot 的 KV 与实时 checkpoints 保留；本机 clear 后继续对话仍
 `reused=134` 且复述了合成口令，确认 unload 后重载的引擎对同一问题 `reused=0` 并答“不知道”。卸载后不自动恢复服务；不加
 `--reload` 就保持 unloaded。Core 与引擎不是一个事务，失败须继续持闸和重试，不能把 `ErasureReport.verified_clean` 当引擎遗忘证明。
-宿主流量闸必须在每个推理请求前运行 `node scripts/erase-with-basalt.mjs --guard [--state-file FILE]`：没有待处理意图才退出 0；
-存在 pending 或意图不可读／损坏都退出 2，必须拒绝流量。`--status` 只查看；`--resume [--state-file FILE]` 从最后确认阶段继续，
+宿主流量闸必须在每个推理请求前运行 `node scripts/erase-with-basalt.mjs --guard --workspace DIR`（或显式 `--state-file FILE`）。
+只有状态已显式初始化、无 pending 且文件可读时才退出 0；**未初始化、pending、状态丢失、不可读或损坏都退出 2，必须拒绝流量**。
+`--status` 只查看并如实报告 `initialized / pending / guard`；`--resume --workspace DIR`（或 `--state-file FILE`）从最后确认阶段继续，
 不会重复已持久确认的 Core／clear／unload，并能从 loaded 状态识别“操作已成功但响应丢了”的 unload 或 reload。默认状态文件删除不
-可恢复地丢失放行证据；`--guard` 只检查这个文件，不知道被绕过闸门的客户端。宿主必须把 guard 真正接到推理入口，并在失败时继续
+会再被当作空闲放行，而是由 guard 失败关闭；待处理状态存在时 `--init-guard` 拒绝覆盖，确认引擎已清理且状态确实丢失后才可重新显式
+初始化。`--guard` 只检查这个文件，不知道被绕过闸门的客户端。宿主必须把 guard 真正接到推理入口，并在失败时继续
 持闸。进程崩溃后恢复有故障注入测试，未声称断电／文件系统丢失元数据的保证。
 该适配器只针对被测 Basalt endpoint、模型与服务；`models[].created` 重载后不变，不是新引擎 ID，控制面确认也不等于对显存或硬件
 做过取证清零。其它引擎、副本、备份、系统日志与 trace 仍由各自宿主治理。实测见[宿主引擎擦除](../benchmarks/README.md#宿主引擎缓存与-core-擦除协作2026-12-31)。

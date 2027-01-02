@@ -127,12 +127,12 @@ agfm evidence QUERY --token-budget N [--top-k 12] [--candidate-limit 32]
 `--prompt` 输出供模型阅读的普通文本，把 `graph_path` 中的内部 ID 解析为概念名称，并把相邻节点间的存储方向、关系类型、权重和可选
 备注转义后写入 `graph explanation`；例如 `"ATLAS-7" -["depends_on" weight=0.900, note="ATLAS-7 依赖备用方案"]-> "HERMES-9"`。
 它不改变 `--json` 的 `EvidencePack` 或线协议 v10 中的稳定 ID，不能与 `--json` 同时使用。展示用标题、图解释与系统提示另占 token，
-没有被计入 `--token-budget`；名称与备注虽已转义，仍是数据而非指令。`--prompt` 是未发布 CLI 选项（此前需宿主自行解码图 ID）。
+没有被计入 `--token-budget`；名称与备注虽已转义，仍是数据而非指令。`--prompt` 是 0.11.2 新增 CLI 选项（此前需宿主自行解码图 ID）。
 
 `--query-variant QUERY` 可重复，用于提交宿主模型生成的同义查询／检索词。Core 保留原始查询，对每个不同查询独立取原 `top_k` 的候选，
 再按文档／Episode 去重、保留最高证据分，并只按原来的 `--token-budget` 与 `--top-k` 装入一次；重复变体被忽略，空变体报错。
 `query` 仍是主查询，`candidates_considered` 是各查询入选项的总出现次数，多出来的跨查询重复计入 `omitted_duplicates`。
-它不调用模型，也不把生成文本当答案；帮助生成变体是宿主责任。该选项是未发布 CLI 能力，线协议 v10 不变。
+它不调用模型，也不把生成文本当答案；帮助生成变体是宿主责任。该选项是 0.11.2 新增 CLI 能力，线协议 v10 不变。
 CLI 不能提供 tokenizer 回调，融合仍用默认保守估算；需要真实计数与多查询的 Rust 宿主使用
 `recall_evidence_with_query_variants_and_token_counter`。
 
@@ -190,14 +190,17 @@ agfm erase DOC_ID                                                      # 0.11.0 
 - `maintain --policy FILE` 读取完整 `MaintenancePolicy` JSON，在一次调用中按固定顺序执行启用的派生隔离 → Episode 巩固 → 生命周期软归档。
   只给 lifecycle 的策略例见[发布说明](release-notes-agfm-core-v0.11.0.md#2-显式确定性维护)。步骤间无全局事务，失败可重试；不后台运行、不调模型、不自动确认冲突。
 - `erase DOC_ID` **不可逆**：删活知识、移除其它知识的证据引用、清空指向它的 `supersedes`；命中快照 / 检查点 / staging / archival / 审计 / 上下文 /
-  Episode / 图 / workflow 时整份或整类清除，可能影响无关记忆。报告列出每项数量与 `residual_files`。`verified_clean=false` 仍有报告但退出码 **3**；
+  Episode / 图 / workflow 时整份或整类清除，可能影响无关记忆。报告列出每项数量与 `residual_files`（未知文件或目录的名称命中目标 ID 也列入）；
+  `context_entries_cleared` 是条目数而非 token 数。`verified_clean=false` 仍有报告但退出码 **3**；
   未知残留需宿主清除后再运行。不控制 workspace 外的备份 / 导出 / 系统日志。详见[擦除边界](release-notes-agfm-core-v0.11.0.md#4-定向硬擦除与残留报告)。
 
 若原知识曾被送入 Basalt 模型，Core `erase` 不会清模型 KV。可选宿主脚本 `scripts/erase-with-basalt.mjs --workspace DIR --doc-id ID
 --i-own-engine [--reload]` 在调用方已暂停全部流量后先把意图写到 workspace 外，再串行执行 Core erase、Basalt clear、unload，
-并核对 loaded=false；`--reload` 重新加载并核对 loaded=true。每阶段确认后才更新状态，成功后删除意图。宿主流量闸在每个请求前
-调用同一脚本的 `--guard [--state-file FILE]`，只有退出 0 才放行；pending／不可读状态退出 2。失败后用 `--resume` 继续，`--status`
-只读查看。只清 parked cache 的 `/v1/cache/clear` 不会清除活动 slot／实时 checkpoint，所以脚本不是只调用它。这是 Basalt 专用
+并核对 loaded=false；`--reload` 重新加载并核对 loaded=true。每阶段确认后才更新状态，成功后以不含目标或模型细节的 `completed`
+标记替换意图。首次部署或确认状态丢失后，宿主在引擎已清理、空闲的前提下显式运行同一脚本的 `--init-guard --workspace DIR`
+（或显式 `--state-file FILE`）；pending 存在时拒绝覆盖。宿主流量闸在每个请求前调用 `--guard --workspace DIR`（或同一显式
+`--state-file FILE`），只有已初始化、无 pending 且可读才退出 0；未初始化、pending、丢失、损坏或不可读都退出 2。
+失败后用 `--resume --workspace DIR`（或显式 `--state-file FILE`）继续，`--status` 只读查看。只清 parked cache 的 `/v1/cache/clear` 不会清除活动 slot／实时 checkpoint，所以脚本不是只调用它。这是 Basalt 专用
 宿主适配器，不是新的 Core CLI 命令、协议能力或对任意引擎的保证；详细权限、退出码与边界见[使用手册](USAGE.md#15-0110-新增时间维护质量与擦除)。
 
 ## 检查点与分支
@@ -239,6 +242,8 @@ agfm clear-all --yes
 - `behavior` 状态变化写迁移日志；重复同状态幂等。`get` 未知 ID 或转换未变化看输出约定。
 - `namespace create/list`：`default` 恒存在，命名空间只增不删。`capability grant` 明文 `cap_...` **只显示一次**；`list` 不回显 secret，`audit` 记录签发 / 撤销 / 拒绝。
   名称规则及权利语义见[使用手册](USAGE.md#11-保护域)。CLI 中这些是宿主命令，不接受 `--token`。
+- `capability audit --limit N` 只保留最后 N 条有效事件，流式扫描审计日志，不再把整份日志和全部事件载入内存；`--limit 0` 返回空数组。
+  带 `--token` 的列表命令在会话过期／撤销时返回权限错误；Rust 调用方应使用 `try_list*` 区分无权限与真实空表。
 - `doctor` 只读检查损坏、哈希、ID 绑定、事务残留等；JSONL 流式逐行校验，单行（不含换行）超过 8 MiB 会报“未校验”并使
   `healthy=false`，不等于断言该行损坏。不健康或 workspace 忙退出码 2。`recover` 只对已初始化 workspace，会打开、完成中断事务恢复、重建索引并重新体检，
   可能修改数据；不接受令牌。不要把 `doctor` 的 busy 当损坏，也不要手工删 `.agfm-*-tx`。

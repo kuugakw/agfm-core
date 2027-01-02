@@ -205,6 +205,22 @@ fn existing_session_is_revalidated_after_expiry() {
     ));
     assert!(session.list(None).is_empty());
     assert!(matches!(
+        session.try_list(None),
+        Err(agfm_core::MemoryError::PermissionDenied(_))
+    ));
+    assert!(matches!(
+        session.try_list_episodes(),
+        Err(agfm_core::MemoryError::PermissionDenied(_))
+    ));
+    assert!(matches!(
+        session.try_list_concepts(),
+        Err(agfm_core::MemoryError::PermissionDenied(_))
+    ));
+    assert!(matches!(
+        session.try_list_relations(),
+        Err(agfm_core::MemoryError::PermissionDenied(_))
+    ));
+    assert!(matches!(
         session.remember(
             RememberRequest::new("after expiry", "facts")
                 .namespace("alpha")
